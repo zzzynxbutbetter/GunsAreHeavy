@@ -4,15 +4,9 @@ namespace RaycastUtils
 {
     static constexpr float kNoHit = 9999.0f;
 
-    // Layer-bit constants for the optional excludeMask param below. Inferred from this file's own
-    // already-confirmed layer indices (TRANSPARENT=3, SPELL=7, TRIGGER=12, CLOUDTRAP=16,
-    // ACTORZONE=22, GASTRAP=24, TRANSPARENT_SMALL=26, TRANSPARENT_SMALL_ANIM=28, CHARCONTROLLER=30
-    // — see TryInitLayer()'s kBlacklistMask), which match the classic Bethesda/Skyrim-shared
-    // low-layer table exactly — by that same numbering, WATER=11 and TERRAIN=13. NOT independently
-    // confirmed against FO4 specifically (the vendored CommonLibF4 COL_LAYER enum is
-    // forward-declared only, with no defined values) — verify in-game before trusting this
-    // elsewhere (see WaterRaise/ProximityLower's ground/water raycast suppression for the
-    // verification method: confirm a known water/terrain hit actually disappears when excluded).
+    // Layer-bit constants for the optional excludeMask param below. WATER=11 and TERRAIN=13 were
+    // obtained directly from FO4Edit and have been verified sound in-game (see WaterRaise/
+    // ProximityLower's ground/water raycast suppression, which relies on them).
     inline constexpr std::uint64_t kLayerWater   = 1ULL << 11;
     inline constexpr std::uint64_t kLayerTerrain = 1ULL << 13;
 

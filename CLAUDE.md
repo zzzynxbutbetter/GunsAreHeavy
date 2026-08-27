@@ -5,7 +5,6 @@
 ## What This Mod Does
 
 Overhauls weapon handling mechanics in Fallout 4 to be in-line with modern day tactical survival shooter games.
-Pure C++ F4SE plugin — theoretically no Papyrus nor ESP required for core function.
 
 ---
 
@@ -157,9 +156,105 @@ NiPoint3   translate;  // +0x30
 float      scale;      // +0x3C
 ```
 
+### Hook mechanism: vtable-write vs. MinHook
+
+The choice is dictated by the target, not style — this project applies the rule consistently:
+- Target is a **virtual method** with a vtable slot (e.g. `BSAnimationGraphEvent::ProcessEvent`, `DoGetMovementSpeed`) → vtable-write (`REL::safe_write`, see top-level CLAUDE.md). No trampoline needed; the original function is untouched.
+- Target is a **free/static function** with no vtable slot → MinHook (see `FireDeviationHook.cpp` below). Required specifically because of the pre-NG RIP-relative-prologue gotcha (top-level CLAUDE.md).
+
+### Function hook via MinHook (non-virtual target)
+
+```cpp
+// src/FireDeviationHook.cpp — hooks the engine's projectile-launch function directly.
+using LaunchFn_t = RE::ObjectRefHandle(*)(RE::ProjectileLaunchData*);
+static LaunchFn_t s_origLaunch{ nullptr };
+
+RE::ObjectRefHandle HookedLaunch(RE::ProjectileLaunchData* a_data) {
+    // RE::ProjectileLaunchData fields read/written here:
+    //   shooter (TESObjectREFR*), xAngle/zAngle (pitch/yaw floats),
+    //   origin (NiPoint3), useOrigin (bool), fromWeapon, coneOfFireRadiusMult
+    return s_origLaunch(a_data);
+}
+
+constexpr REL::ID kLaunchID{ 0x16292E };
+REL::Relocation<LaunchFn_t> launchFn{ kLaunchID };
+MH_CreateHook(reinterpret_cast<LPVOID>(launchFn.address()),
+              reinterpret_cast<LPVOID>(HookedLaunch),
+              reinterpret_cast<LPVOID*>(&s_origLaunch));
+MH_EnableHook(reinterpret_cast<LPVOID>(launchFn.address()));
+```
+
+### Global pointer/value via `REL::Relocation<T*>` / `T**`
+
+Same `REL::Relocation<T>` template used for "Address resolution" above, just pointed at a stored value or pointer instead of code — dereference once to read/use it.
+
+```cpp
+// src/CameraHooks.cpp — a global NiAVObject* pointer variable living in the exe
+static REL::Relocation<RE::NiAVObject**> s_ptr_1stPersonCamera{ REL::ID(380177) };
+if (auto* cam = *s_ptr_1stPersonCamera) { /* use cam */ }
+
+// A global float value (engine delta time)
+static REL::Relocation<float*> s_deltaTime{ REL::ID(1013228) };
+float dt = *s_deltaTime;
+```
+
+### Unwrapped-type shims
+
+CommonLibF4 doesn't wrap every engine type. When it doesn't, shim just the fields you need, with offsets confirmed against another shipping plugin's source or reverse engineering — see `src/SkyShim.h` (`RE::Sky` singleton + `Mode` enum + raw offset reads, confirmed against F4-RainSplashes) and the local `RE::NiCamera`/`NiFrustum` declaration in `CameraHooks.cpp`. Use these as the template for shimming other unwrapped types — don't add speculative offsets without a similar confirmation source.
+
+### Equipped weapon / OMOD instance-data pattern
+
+```cpp
+// src/AttachmentScaling.cpp
+for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
+    if (equip.item.object && equip.item.object->IsWeapon()) {
+        auto* weapon = static_cast<RE::TESObjectWEAP*>(equip.item.object);
+        auto* instData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
+        // OMOD-modified stat if present, else fall back to the weapon's base stat —
+        // this instance-data-with-base-fallback shape recurs wherever OMOD stats are read.
+        auto* aimModel = instData && instData->aimModel ? instData->aimModel : weapon->weaponData.aimModel;
+    }
+}
+```
+
+### Debug overlay entry per feature (`#ifdef GUNSAREHEAVY_OVERLAY`)
+
+`src/DebugOverlay.cpp` (D3D11 present hook + Dear ImGui, `src/imgui/`) is a single ImGui window built around an `ImGui::Combo("Active System Debug", ...)` picker (`systems[]`, ~line 649) rather than literal ImGui tabs — selecting an entry renders that one feature's debug branch below it. Whole thing only exists in the `debug` preset (`GUNSAREHEAVY_OVERLAY`); see "Build Order for Testing" above for why `debug` must be built *last* if both presets get built, or the overlay silently disappears from the deployed DLL.
+
+Nearly every feature system (`FireDeviationHook`, `SprintSpeedModulation`, `ProcRecoil`, `AttachmentScaling`, etc.) follows the same three-part convention to plug into it:
+
+```cpp
+// Feature.h
+#ifdef GUNSAREHEAVY_OVERLAY
+struct DebugData { /* whatever state is worth inspecting live */ };
+static DebugData GetDebugData();
+#endif
+
+// Feature.cpp
+#ifdef GUNSAREHEAVY_OVERLAY
+Feature::DebugData Feature::GetDebugData() {
+    DebugData d;
+    d.someState = s_someInternalState;
+    return d;
+}
+#endif
+
+// DebugOverlay.cpp — add the feature's name to systems[], then its branch:
+if (s_selectedSystemIndex == N) {
+    const auto data = Feature::GetDebugData();
+    ImGui::Text("someState: %.3f", data.someState);
+}
+```
+
+This is the project's normal way of making new or changed behavior inspectable in-game instead of relying on spdlog alone (see "Diagnostics & Stability" in the top-level CLAUDE.md). When adding a feature, or materially changing an existing one's internal state, add or update its `GetDebugData()` + combo entry the same way rather than leaving it overlay-blind.
+
+### Raycasting layer masks (`src/RaycastUtils.h`/`.cpp`)
+
+`TESObjectCELL::Pick`-based raycasting (`CastRay3D`, `CastHorizontalRay`, `CastDownRay`, `CastRayFraction`), used by `WaterRaise`/`ProximityLower`/`Flinch` for occlusion and ground/water detection. The `COL_LAYER` bit constants it defines (`kLayerWater = 1ULL<<11`, `kLayerTerrain = 1ULL<<13`) were obtained directly from FO4Edit and have been verified sound in-game.
+
 ---
 
 ## What Is Not In Scope
 
 - Papyrus scripting
-- Next-gen (NG) version of the game
+- NG (Next-gen) and AE (Anniversary edition) support
