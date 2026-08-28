@@ -11,6 +11,7 @@
 #include "ProximityBrace.h"
 #include "RaycastUtils.h"
 #include "FatigueSystem.h"
+#include "RaiseSuppression.h"
 #include <mutex>
 #include <unordered_map>
 #include <cmath>
@@ -23,6 +24,12 @@ namespace
 	static float s_sprintBlockTimer = 0.0f; // don't touch this
 	static float s_flinchAccumulation = 0.0f; // don't touch this
 	static float s_combatPressure = 0.0f;
+
+	// 0..1 blend easing grenade-whoosh's ADS attenuation toward RaiseSuppression::IsADSActive() —
+	// same idiom as StrafeRoll's s_adsBlend. See kGrenadeWhooshADSBlendSpringK for why this can't
+	// just gate on the raw bool.
+	static float s_grenadeADSBlend    = 0.0f;
+	static float s_grenadeADSBlendVel = 0.0f;
 
 	// Returns [0, 1]: 1.0 = fully open LOS, lower = attenuated by geometry.
 	float ComputeExplosionOcclusion(const RE::NiPoint3& a_eyePos, const RE::NiPoint3& a_blastCenter, float& a_outCoveredDist)
@@ -204,6 +211,15 @@ namespace
 			rollImpulse  *= (1.0f + kGrenadeWhooshBonusFrac);
 			transX       *= (1.0f + kGrenadeWhooshBonusFrac);
 			transZ       *= (1.0f + kGrenadeWhooshBonusFrac);
+
+			// Attenuate while ADS (eased via s_grenadeADSBlend, not a hard IsADSActive() gate — see
+			// kGrenadeWhooshADSBlendSpringK) so unattenuated whoosh doesn't disrupt aiming.
+			const float adsMult = 1.0f - kGrenadeWhooshADSBonusFrac * s_grenadeADSBlend;
+			pitchImpulse *= adsMult;
+			yawImpulse   *= adsMult;
+			rollImpulse  *= adsMult;
+			transX       *= adsMult;
+			transZ       *= adsMult;
 		} else {
 			// Bullet/beam accumulation: first near-miss is soft; sustained suppression escalates.
 			// Applied on top of flinchScale; grenades and explosions are exempt.
@@ -716,6 +732,19 @@ namespace Flinch
 
 		VignetteOverlay::UpdateAlpha(s_vignetteLevel);
 
+		// Ease the grenade-whoosh ADS attenuation toward the current ADS state — see
+		// kGrenadeWhooshADSBlendSpringK for why this can't be a hard bool gate.
+		{
+			const float blendTarget = RaiseSuppression::IsADSActive() ? 1.0f : 0.0f;
+			const float blendC = MathUtils::CriticalDamping(kGrenadeWhooshADSBlendSpringK, 1.0f);
+			MathUtils::ExecuteSubsteps(a_dt, [&](float stepDt) {
+				const float accel = kGrenadeWhooshADSBlendSpringK * (blendTarget - s_grenadeADSBlend) - blendC * s_grenadeADSBlendVel;
+				s_grenadeADSBlendVel += accel * stepDt;
+				s_grenadeADSBlend    += s_grenadeADSBlendVel * stepDt;
+			});
+			s_grenadeADSBlend = std::clamp(s_grenadeADSBlend, 0.0f, 1.0f);
+		}
+
 		if (s_flinchAccumulation > 0.0f)
 			s_flinchAccumulation = std::max(0.0f, s_flinchAccumulation - kFlinchAccumDecayRate * a_dt);
 
@@ -777,6 +806,7 @@ namespace Flinch
 		pd.flinchAccumulation = s_flinchAccumulation;
 		pd.sprintBlockTimer = s_sprintBlockTimer;
 		pd.accumRiseMult = s_accumRiseMult;
+		pd.grenadeADSBlend = s_grenadeADSBlend;
 
 		pd.hasLastFlinch = s_hasLastFlinch;
 		pd.lastFlinchVector = s_lastFlinchVector;

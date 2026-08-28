@@ -72,6 +72,17 @@ namespace Flinch
 	inline constexpr float kGrenadeWhooshBonusFrac = 0.70f;
 	inline constexpr float kGrenadeWhooshRefSpeed = 1400.0f;  // units/s — whoosh full intensity speed, NPCs and the player seem to throw grenades at this speed
 	inline constexpr float kMissileSpeedRef = 52500.0f;       // units/s — escalation ramp reference
+
+	// ---- Grenade whoosh ADS attenuation ----
+	// Unattenuated grenade whoosh is disruptive to aim while ADS'd. result = 1.0f - frac * s_grenadeADSBlend
+	// (frac=1.0 would fully silence it while fully ADS).
+	inline constexpr float kGrenadeWhooshADSBonusFrac = 0.80f; // reduction applied to grenade whoosh flinch during ADS
+	// Critically-damped 0..1 blend spring stiffness driving s_grenadeADSBlend toward
+	// RaiseSuppression::IsADSActive(). Grenades fire continuous per-tick impulses while in flight
+	// (see ProcessProjectile), so gating the attenuation on a hard bool would make in-flight whoosh
+	// impulses jump discontinuously in magnitude the instant ADS toggles — this eases it instead.
+	// Same idiom/value as StrafeRoll's kAdsBlendSpringK.
+	inline constexpr float kGrenadeWhooshADSBlendSpringK = 180.0f;
 	inline constexpr float kFlinchCrouchBonusFrac = 0.5f; // impulse reduction while crouched
 	inline constexpr bool  kFlinchOnDirectHit = true;     // flinch even on a direct hit
 
@@ -152,7 +163,8 @@ namespace Flinch
 		float flinchAccumulation = 0.f;
 		float sprintBlockTimer = 0.f;
 		float accumRiseMult = 1.f; // last bullet/beam near-miss event's accum-rise multiplier
-		
+		float grenadeADSBlend = 0.f; // 0 = full grenade whoosh, 1 = fully ADS-attenuated
+
 		// Last flinch parameters
 		bool hasLastFlinch = false;
 		RE::NiPoint3 lastFlinchVector; // direction relative to camera

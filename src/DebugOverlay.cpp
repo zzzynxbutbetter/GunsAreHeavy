@@ -3353,6 +3353,7 @@ namespace
                 ImGui::Text("  Suppression Accum: %.3f / 1.000", pd.flinchAccumulation);
                 ImGui::ProgressBar(pd.flinchAccumulation, ImVec2(-1.f, 12.f));
                 ImGui::Text("  Accum Rise Mult:   %.3fx (last near-miss event)", pd.accumRiseMult);
+                ImGui::Text("  Grenade ADS Blend: %.3f (0=hipfire whoosh, 1=fully ADS-attenuated)", pd.grenadeADSBlend);
 
                 ImGui::Text("  Sprint Block Time: %.2fs remaining", pd.sprintBlockTimer);
                 ImGui::Text("  Flinch Direct Hit: %s (Direct Hit processed? %s)",
