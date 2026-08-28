@@ -344,6 +344,10 @@ void FatigueSystem::Tick(float a_dt)
 				F4SE::log::info("FatigueSystem::Tick - Captured base jumpHeight: {:.3f}", s_baseJumpHeight);
 			}
 
+			// Read AP ratio before this tick's jump-start cost (below) is paid, so a jump's own
+			// height isn't penalized by the AP it just spent to trigger.
+			const float apRatio = GetAPRatio();
+
 			// Jump Edge Detection (AP Drain)
 			if (kEnabled && isJumping && !s_prevJumping) {
 				const float cost = kBaseJumpAPCost * FatigueSystem::GetDrainScale();
@@ -353,7 +357,6 @@ void FatigueSystem::Tick(float a_dt)
 			s_prevJumping = isJumping;
 
 			// Jump Height Scaling (Continuous)
-			const float apRatio = GetAPRatio();
 			const float weightLerp = (WeightScaling::GetWeaponWeightLerp() + WeightScaling::GetTotalArmorWeightLerp()) * 0.5f;
 
 			// Use a power curve for fatigue so it stays at 100% height longer, 
