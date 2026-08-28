@@ -199,11 +199,11 @@ namespace
 		TriggerSprintInterrupt(a_intensity);  // raw intensity — physical force, not player resistance
 
 		if (a_isGrenade) {
-			pitchImpulse *= (1.0f - kGrenadeWhooshBonusFrac);
-			yawImpulse   *= (1.0f - kGrenadeWhooshBonusFrac);
-			rollImpulse  *= (1.0f - kGrenadeWhooshBonusFrac);
-			transX       *= (1.0f - kGrenadeWhooshBonusFrac);
-			transZ       *= (1.0f - kGrenadeWhooshBonusFrac);
+			pitchImpulse *= (1.0f + kGrenadeWhooshBonusFrac);
+			yawImpulse   *= (1.0f + kGrenadeWhooshBonusFrac);
+			rollImpulse  *= (1.0f + kGrenadeWhooshBonusFrac);
+			transX       *= (1.0f + kGrenadeWhooshBonusFrac);
+			transZ       *= (1.0f + kGrenadeWhooshBonusFrac);
 		} else {
 			// Bullet/beam accumulation: first near-miss is soft; sustained suppression escalates.
 			// Applied on top of flinchScale; grenades and explosions are exempt.
