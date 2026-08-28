@@ -69,7 +69,7 @@ namespace Flinch
 	inline constexpr float kFlinchDamping   = 1.2f;
 	inline constexpr float kFlinchVignetteStrength = 1.0f; // peak IMOD strength (engine clamps [0,1])
 	inline constexpr float kFlinchVignetteDuration = 4.0f; // IMAD length; also controls level decay rate
-	inline constexpr float kGrenadeWhooshBonusFrac = 0.70f;
+	inline constexpr float kGrenadeWhooshBonusFrac = 1.20f; // how much extra impulse is applied for grenades compared to missiles/beams
 	inline constexpr float kGrenadeWhooshRefSpeed = 1400.0f;  // units/s — whoosh full intensity speed, NPCs and the player seem to throw grenades at this speed
 	inline constexpr float kMissileSpeedRef = 52500.0f;       // units/s — escalation ramp reference
 

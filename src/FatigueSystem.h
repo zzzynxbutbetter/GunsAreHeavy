@@ -41,13 +41,13 @@ namespace FatigueSystem
 
 	// ---- Jump scaling ----
 	inline constexpr float kBaseJumpAPCost = 5.0f; // AP cost at min weight / max stats
-	inline constexpr float kJumpHeightPenaltyFrac_Weight  = 0.60f; // jump height lost at max weight
+	inline constexpr float kJumpHeightPenaltyFrac_Weight  = 0.50f; // jump height lost at max weight
 	inline constexpr float kJumpHeightPenaltyFrac_Fatigue = 0.60f; // ... at 0 AP
 	inline constexpr float kJumpHeightPenaltyFrac_Leg     = 0.80f; // ... at 0% leg health
-	inline constexpr float kJumpHeightFatigueCurveExp = 3.0f;  // higher = height stays high longer, then drops at low AP
-	inline constexpr float kJumpHeightBonusFrac_Str   = 0.20f;
-	inline constexpr float kJumpHeightBonusFrac_Speed = 0.40f; // max jump height bonus at reference speed
-	inline constexpr float kJumpHeightSpeedCurveExp   = 2.0f;
+	inline constexpr float kJumpHeightFatigueCurveExp = 3.0f;  // >1 = slower start, faster finish (convex) for fatigue-based jump height penalty
+	inline constexpr float kJumpHeightBonusFrac_Str   = 0.20f; // max jump height bonus at STR 10
+	inline constexpr float kJumpHeightBonusFrac_Speed = 0.50f; // max jump height bonus at reference speed
+	inline constexpr float kJumpHeightSpeedCurveExp   = 2.0f;  // >1 = slower start, faster finish (convex) for speed-based jump height bonus
 
 	// ---- Fatigue curves ----
 	inline constexpr float kControlPenaltyFrac_Max       = 0.55f; // stiffness lost at 0 AP
