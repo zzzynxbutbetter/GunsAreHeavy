@@ -89,6 +89,26 @@ namespace
 		return RE::ActorValue::GetSingleton()->actionPoints;
 	}
 
+	// True base jump height, computed the same way the engine itself does (confirmed via Ghidra:
+	// bhkCharacterController::Jump writes controllerScale * height * kHavokUnitsPerGameUnit into
+	// jumpHeight, and Actor::Jump's normal player path sets height = fJumpHeightMin GMST for a
+	// non-swimming jump with no jump-height-modifying actor value set — the vanilla-default case).
+	// Reading the GMST directly means we never depend on charController->jumpHeight, which is an
+	// uninitialized placeholder until the engine's own Jump() has fired at least once (confirmed:
+	// observed 0.4408 pre-jump vs. the correct 1.2859 = 90 * 1.0 * kHavokUnitsPerGameUnit post-jump).
+	float GetTrueBaseJumpHeight(const RE::bhkCharacterController* a_charController)
+	{
+		constexpr float kHavokUnitsPerGameUnit = 0.0142875f;
+		float fJumpHeightMin = 90.0f;  // vanilla fallback if the GMST lookup ever fails
+		if (auto* gmsts = RE::GameSettingCollection::GetSingleton()) {
+			const auto it = gmsts->settings.find(RE::BSFixedString{ "fJumpHeightMin" });
+			if (it != gmsts->settings.end() && it->second) {
+				fJumpHeightMin = it->second->GetFloat();
+			}
+		}
+		return fJumpHeightMin * a_charController->scale * kHavokUnitsPerGameUnit;
+	}
+
 	float GetArmConditionFactor()
 	{
 		if (LimbPainOverride::IsActive()) return 1.0f;
@@ -336,13 +356,11 @@ void FatigueSystem::Tick(float a_dt)
 			using StateType = RE::hknpCharacterState::hknpCharacterStateType;
 			const bool isJumping = (charController->context.currentState == StateType::kJumping);
 
-			// Capture baseline jump height from the engine if we haven't yet.
-			// This ensures we respect user's fJumpHeightMin setting or other mods.
-			static float s_baseJumpHeight = -1.0f;
-			if (s_baseJumpHeight < 0.0f) {
-				s_baseJumpHeight = charController->jumpHeight;
-				F4SE::log::info("FatigueSystem::Tick - Captured base jumpHeight: {:.3f}", s_baseJumpHeight);
-			}
+			// Read live every tick from the engine's own fJumpHeightMin GMST (see
+			// GetTrueBaseJumpHeight) rather than charController->jumpHeight itself — that field is
+			// an uninitialized placeholder until the engine's Jump() has actually fired once, and a
+			// one-time cached read would also miss a runtime GMST change (e.g. via GCM/MCM).
+			const float baseJumpHeight = GetTrueBaseJumpHeight(charController);
 
 			// Read AP ratio before this tick's jump-start cost (below) is paid, so a jump's own
 			// height isn't penalized by the AP it just spent to trigger.
@@ -379,11 +397,11 @@ void FatigueSystem::Tick(float a_dt)
 			const float legCond = GetLegConditionFactor();
 			const float legMult = 1.0f - kJumpHeightPenaltyFrac_Leg * (1.0f - legCond);
 
-			charController->jumpHeight = s_baseJumpHeight * weightMult * fatigueMult * strMult * speedMult * legMult;
+			charController->jumpHeight = baseJumpHeight * weightMult * fatigueMult * strMult * speedMult * legMult;
 
 #ifdef GUNSAREHEAVY_OVERLAY
 			s_dbgIsJumping = isJumping;
-			s_dbgBaseJumpHeight = s_baseJumpHeight;
+			s_dbgBaseJumpHeight = baseJumpHeight;
 			s_dbgCurrentJumpHeight = charController->jumpHeight;
 			s_dbgJumpCost = kBaseJumpAPCost * FatigueSystem::GetDrainScale();
 			s_dbgWeightMult = weightMult;
