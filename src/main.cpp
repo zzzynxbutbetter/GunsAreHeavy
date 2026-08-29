@@ -4,6 +4,7 @@
 #include "InertiaUpdate.h"
 #include "FatigueSystem.h"
 #include "FatigueOscillator.h"
+#include "InstabilityLayer.h"
 #include "WeightScaling.h"
 #include "AttachmentScaling.h"
 #include "FireDeviationHook.h"
@@ -74,6 +75,7 @@ namespace
 			InertiaUpdate::Install();
 			FatigueSystem::Install();
 			FatigueOscillator::Install();
+			InstabilityLayer::Install();
 			WeaponDrift::Install();
 			WeightScaling::Install();
 			AttachmentScaling::Install();

@@ -105,6 +105,10 @@ namespace ClipSpeed
 	// "is the draw animation still playing" signal, independent of animation-event timing.
 	bool IsDrawActive();
 
+	// Same "confirmed active" signal as IsDrawActive(), for the sheathe clip instead of draw —
+	// previously only visible via the overlay-only DebugData::sheatheActive.
+	bool IsSheatheActive();
+
 	// --- Diagnostics (armed after first manual sheathe) ---
 	void Arm();
 	void DumpPlayerGraphState(const char* a_tag);

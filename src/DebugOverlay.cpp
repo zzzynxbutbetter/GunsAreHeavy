@@ -9,6 +9,7 @@
 #include "ProximityLower.h"
 #include "SprintSpeedModulation.h"
 #include "FatigueOscillator.h"
+#include "InstabilityLayer.h"
 #include "FatigueSystem.h"
 #include "LimbPainOverride.h"
 #include "VignetteOverlay.h"
@@ -653,11 +654,13 @@ namespace
             "Clip Speed",
             "CQB Aiming",
             "Crouch Lower",
+            "Fatigue Oscillator",
             "Fatigue System",
             "Fire Deviation",
             "Flinch",
             "FOV Smoothing",
             "Inertia & Springs",
+            "Instability Layer",
             "Jump Impulse",
             "Lean Positioning",
             "Look Inertia",
@@ -673,7 +676,6 @@ namespace
             "Sprint Modulation",
             "Sprint Transition",
             "Strafe Roll",
-            "Sway & Oscillator",
             "Viewmodel DoF",
             "Water Raise",
             "Weapon Drift",
@@ -685,7 +687,7 @@ namespace
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (s_selectedSystemIndex == 9) {
+        if (s_selectedSystemIndex == 10) {
                 const auto data = InertiaUpdate::GetDebugData();
 
                 // Rolling history buffers
@@ -808,7 +810,7 @@ namespace
             }
 
             // ── Jump Impulse ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 10) {
+            if (s_selectedSystemIndex == 12) {
                 ImGui::Checkbox("Jump Impulse Enabled", &JumpImpulse::kEnabled);
                 ImGui::Separator();
 
@@ -883,7 +885,7 @@ namespace
             }
 
             // ── Procedural Recoil ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 15) {
+            if (s_selectedSystemIndex == 17) {
                 ImGui::Checkbox("Procedural Recoil Enabled", &ProcRecoil::kEnabled);
                 ImGui::Separator();
 
@@ -1335,7 +1337,7 @@ namespace
             }
 
             // ── Proximity Lower ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 17) {
+            if (s_selectedSystemIndex == 19) {
                 ImGui::Checkbox("Proximity Lower Enabled", &ProximityLower::kEnabled);
                 ImGui::TextDisabled("  Also controls LoweringBlock's vanilla-lowering suppression (mirrors this toggle)");
                 ImGui::Separator();
@@ -1486,7 +1488,7 @@ namespace
             }
 
             // ── Proximity Brace ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 16) {
+            if (s_selectedSystemIndex == 18) {
                 ImGui::Checkbox("Proximity Brace Enabled", &ProximityBrace::kEnabled);
                 ImGui::Separator();
 
@@ -1705,7 +1707,7 @@ namespace
             }
 
             // ── Relaxed Lower ────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 18) {
+            if (s_selectedSystemIndex == 20) {
                 ImGui::Checkbox("Relaxed Lower Enabled", &RelaxedLower::kEnabled);
                 ImGui::TextDisabled("  IsGatingADS() is hard-gated false while disabled (ADS never blocked)");
                 ImGui::Separator();
@@ -1846,7 +1848,7 @@ namespace
             }
 
             // ── Speed Lower ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 21) {
+            if (s_selectedSystemIndex == 23) {
                 ImGui::Checkbox("Speed Lower Enabled", &SpeedLower::kEnabled);
                 ImGui::Separator();
 
@@ -1930,7 +1932,7 @@ namespace
             }
 
             // ── Strafe Roll ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 24) {
+            if (s_selectedSystemIndex == 26) {
                 ImGui::Checkbox("Strafe Roll Enabled", &StrafeRoll::kEnabled);
                 ImGui::Separator();
 
@@ -2087,7 +2089,7 @@ namespace
             }
 
             // ── Water Raise ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 27) {
+            if (s_selectedSystemIndex == 28) {
                 ImGui::Checkbox("Water Raise Enabled", &WaterRaise::kEnabled);
                 ImGui::Separator();
 
@@ -2256,7 +2258,7 @@ namespace
             }
 
             // ── Pitch Leveling ───────────────────────────────────────────────
-            if (s_selectedSystemIndex == 14) {
+            if (s_selectedSystemIndex == 16) {
                 ImGui::Checkbox("Pitch Leveling Enabled", &PitchLeveling::kEnabled);
                 ImGui::Separator();
 
@@ -2306,7 +2308,7 @@ namespace
             }
 
             // ── Lean Positioning ─────────────────────────────────────────────
-            if (s_selectedSystemIndex == 11) {
+            if (s_selectedSystemIndex == 13) {
                 ImGui::Checkbox("Lean Positioning Enabled", &LeanPositioning::kEnabled);
                 ImGui::Separator();
 
@@ -2379,7 +2381,7 @@ namespace
             }
 
             // ── Look Inertia ─────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 12) {
+            if (s_selectedSystemIndex == 14) {
                 ImGui::Checkbox("Look Inertia Enabled", &LookInertia::kEnabled);
                 ImGui::Separator();
 
@@ -2574,7 +2576,7 @@ namespace
             }
 
             // ── Weapon Drift ─────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 28) {
+            if (s_selectedSystemIndex == 29) {
                 ImGui::Checkbox("Weapon Drift Enabled", &WeaponDrift::kEnabled);
                 ImGui::Separator();
 
@@ -2894,7 +2896,7 @@ namespace
             }
 
             // ── Weight Scaling ───────────────────────────────────────────────
-            if (s_selectedSystemIndex == 29) {
+            if (s_selectedSystemIndex == 30) {
                 const auto wd = WeightScaling::GetDebugData();
 
                 // ── Section 1: Raw Weight Inputs ──
@@ -2953,7 +2955,7 @@ namespace
             }
 
             // ── Movement Scaling ─────────────────────────────────────────────
-            if (s_selectedSystemIndex == 13) {
+            if (s_selectedSystemIndex == 15) {
                 const auto md = MovementScaling::GetDebugData();
 
                 // ── Section 1: Raw Movement Data ──
@@ -3011,7 +3013,7 @@ namespace
             }
 
             // ── SPECIAL Scaling ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 20) {
+            if (s_selectedSystemIndex == 22) {
                 const auto sd = SpecialScaling::GetDebugData();
 
                 // Look Inertia SPECIAL scaling parameters and calculations
@@ -3222,7 +3224,7 @@ namespace
             }
 
             // ── Viewmodel DoF ────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 26) {
+            if (s_selectedSystemIndex == 27) {
                 ImGui::Checkbox("Viewmodel DoF Enabled", &ViewmodelDoF::kEnabled);
                 ImGui::Separator();
 
@@ -3316,7 +3318,7 @@ namespace
             }
 
             // ── Flinch ───────────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 7) {
+            if (s_selectedSystemIndex == 8) {
                 ImGui::Checkbox("Flinch Enabled", &Flinch::kEnabled);
                 ImGui::Separator();
 
@@ -3545,7 +3547,7 @@ namespace
             }
 
             // ── Sprint Transition ────────────────────────────────────────────
-            if (s_selectedSystemIndex == 23) {
+            if (s_selectedSystemIndex == 25) {
                 ImGui::Checkbox("Sprint Transition Enabled", &SprintTransition::kEnabled);
                 ImGui::Separator();
 
@@ -3796,7 +3798,7 @@ namespace
             }
 
             // ── Reload ADS Hold ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 19) {
+            if (s_selectedSystemIndex == 21) {
                 ImGui::Checkbox("Reload ADS Hold Enabled", &ReloadADSHold::kEnabled);
                 ImGui::Separator();
 
@@ -3990,7 +3992,7 @@ namespace
             }
 
             // ── Sprint Modulation ────────────────────────────────────────────
-            if (s_selectedSystemIndex == 22) {
+            if (s_selectedSystemIndex == 24) {
                 ImGui::Checkbox("Sprint Speed Modulation Enabled", &SprintSpeedModulation::kEnabled);
                 ImGui::Separator();
 
@@ -4036,8 +4038,8 @@ namespace
 
             }
 
-            // ── Sway & Oscillator ────────────────────────────────────────────
-            if (s_selectedSystemIndex == 25) {
+            // ── Fatigue Oscillator ───────────────────────────────────────────
+            if (s_selectedSystemIndex == 5) {
                 const auto sway = FatigueOscillator::GetDebugData();
 
                 ImGui::Checkbox("Fatigue Oscillator Enabled", &FatigueOscillator::kEnabled);
@@ -4154,8 +4156,137 @@ namespace
 
             }
 
+            // ── Instability Layer ────────────────────────────────────────────
+            if (s_selectedSystemIndex == 11) {
+                ImGui::Checkbox("Instability Oscillation Enabled", &InstabilityLayer::kEnabled);
+                ImGui::Separator();
+
+                const auto il = InstabilityLayer::GetDebugData();
+                const float radToDeg = MathUtils::RAD_TO_DEG;
+
+                // ── Section 1: External-Motion Speed Signal ──
+                // Source 1 (world-camera swing, CameraHooks::GetWeaponNodeCamRelRenderPos/
+                // GetBarrelPoseDeviation — see CameraHooks.cpp's "CAMERA IDENTITY" block) only
+                // accumulates while animGateOpen is true (ClipSpeed draw/chamber/reload,
+                // RelaxedLower::IsTransitioning, ReloadADSHold::IsActive/IsLingering,
+                // SprintTransition::IsTracking, or CameraHooks::IsADSTracking), further gated by
+                // stance-transition/fire below. Source 2 (twelve direct-read systems — CQB Aiming,
+                // WeaponDrift, SpeedLower, CrouchLower, Flinch, LeanPositioning, LookInertia,
+                // PitchLeveling, ProximityLower, JumpImpulse, StrafeRoll, WaterRaise) is ungated and
+                // always contributes. See Tick's comment in InstabilityLayer.cpp for the full
+                // rationale. Genuine unbounded units (game-units/sec, rad/sec), not a pre-normalized
+                // [0,1] fraction, so the ref-speed sliders below have real headroom.
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "External Motion Speed (gated world-camera swing + ungated direct-read systems):");
+                ImGui::Text("  Speed Trans:       %.2f u/s", il.externalSpeedTrans);
+                ImGui::Text("  Speed Rot:         %.2f deg/s", il.externalSpeedRot * radToDeg);
+                if (il.animGateOpen) {
+                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "  Anim Gate OPEN (ClipSpeed/RelaxedLower/ReloadADSHold/SprintTransition/ADS)");
+                } else {
+                    ImGui::TextDisabled("  Anim Gate: closed (world-camera source frozen)");
+                }
+                if (il.stanceTransitionGated) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f), "  Stance Transition Active — tracking frozen this frame");
+                } else {
+                    ImGui::TextDisabled("  Stance Transition: inactive");
+                }
+                if (il.fireGated) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f), "  Fire Suppress Active (RaiseSuppression) — tracking frozen this frame");
+                } else {
+                    ImGui::TextDisabled("  Fire Suppress: inactive");
+                }
+                ImGui::Spacing();
+
+                // Rolling history buffer for the speed signals
+                static float speedTransHist[128] = { 0.f }, speedRotHist[128] = { 0.f };
+                static int speedHistIdx = 0;
+                speedTransHist[speedHistIdx] = il.externalSpeedTrans;
+                speedRotHist[speedHistIdx] = il.externalSpeedRot * radToDeg;
+                speedHistIdx = (speedHistIdx + 1) % 128;
+
+                auto PlotTimelineLocal = [](const char* name, const float* hist, int histIdx, float maxVal) {
+                    float temp[128];
+                    for (int i = 0; i < 128; ++i) {
+                        temp[i] = hist[(histIdx + i) % 128];
+                    }
+                    ImGui::PlotLines(name, temp, 128, 0, nullptr, 0.f, maxVal, ImVec2(-1, 35));
+                };
+                PlotTimelineLocal("##SpeedTrans", speedTransHist, speedHistIdx, (std::max)(10.f, il.externalSpeedTrans * 1.5f));
+                PlotTimelineLocal("##SpeedRot", speedRotHist, speedHistIdx, (std::max)(10.f, il.externalSpeedRot * radToDeg * 1.5f));
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                // ── Section 2: Oscillation ──
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Oscillation:");
+                ImGui::Text("  Amplitude Mult:    %.3f (raw %.3f, smoothed via ampSmoothingTau)", il.ampMult, il.ampMultRaw);
+                ImGui::ProgressBar(il.ampMult, ImVec2(-1.f, 12.f));
+                ImGui::Text("  Phase 1 / 2:       %.3f / %.3f rad", il.oscPhase1, il.oscPhase2);
+                ImGui::Text("  Current R/P/Y:     %.3f / %.3f / %.3f deg", il.currentRoll * radToDeg, il.currentPitch * radToDeg, il.currentYaw * radToDeg);
+                ImGui::Spacing();
+
+                // ── Section 3: Live Tuning ──
+                if (ImGui::CollapsingHeader("Tuning (live, no rebuild needed)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    static InstabilityLayer::Params s_ilParams = InstabilityLayer::GetParams();
+                    static bool s_ilParamsInit = false;
+                    if (!s_ilParamsInit) {
+                        s_ilParams = InstabilityLayer::GetParams();
+                        s_ilParamsInit = true;
+                    }
+
+                    bool changed = false;
+                    changed |= ImGui::SliderFloat("Max Osc Roll (deg)", &s_ilParams.maxOscRollDeg, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Max Osc Pitch (deg)", &s_ilParams.maxOscPitchDeg, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Max Osc Yaw (deg)", &s_ilParams.maxOscYawDeg, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Osc Freq Primary (Hz)", &s_ilParams.oscFreqPrimary, 0.1f, 3.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Osc Freq Secondary (Hz)", &s_ilParams.oscFreqSecond, 0.1f, 3.f, "%.2f");
+                    changed |= ImGui::SliderFloat("External Ref Speed Trans (u/s)", &s_ilParams.externalRefSpeedTrans, 1.f, 200.f, "%.1f");
+                    {
+                        float refRotDeg = s_ilParams.externalRefSpeedRot * radToDeg;
+                        if (ImGui::SliderFloat("External Ref Speed Rot (deg/s)", &refRotDeg, 5.f, 500.f, "%.1f")) {
+                            s_ilParams.externalRefSpeedRot = MathUtils::DegToRad(refRotDeg);
+                            changed = true;
+                        }
+                    }
+                    changed |= ImGui::SliderFloat("Amplitude Smoothing Tau (s)", &s_ilParams.ampSmoothingTau, 0.01f, 1.f, "%.3f");
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Per-System Direct-Read Weights (0 = disable that system's contribution here only):");
+                    changed |= ImGui::SliderFloat("Weight: CQB Aiming", &s_ilParams.weightCQBAiming, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Weapon Drift", &s_ilParams.weightWeaponDrift, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Flinch", &s_ilParams.weightFlinch, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Flinch Explosion", &s_ilParams.weightFlinchExplosion, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Speed Lower", &s_ilParams.weightSpeedLower, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Crouch Lower", &s_ilParams.weightCrouchLower, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Lean Positioning", &s_ilParams.weightLeanPositioning, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Look Inertia", &s_ilParams.weightLookInertia, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Pitch Leveling", &s_ilParams.weightPitchLeveling, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Proximity Lower", &s_ilParams.weightProximityLower, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Jump Impulse", &s_ilParams.weightJumpImpulse, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Strafe Roll", &s_ilParams.weightStrafeRoll, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Water Raise", &s_ilParams.weightWaterRaise, 0.f, 5.f, "%.2f");
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Gate-System Weights (source 1, world-camera swing — largest applicable weight wins when gates overlap):");
+                    changed |= ImGui::SliderFloat("Weight: Clip Speed (draw/sheathe)", &s_ilParams.weightClipSpeedDraw, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Clip Speed (chamber)", &s_ilParams.weightClipSpeedChamber, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Clip Speed (reload)", &s_ilParams.weightClipSpeedReload, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Relaxed Lower", &s_ilParams.weightRelaxedLower, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Reload ADS Hold", &s_ilParams.weightReloadADSHold, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: Sprint Transition", &s_ilParams.weightSprintTransition, 0.f, 5.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Weight: ADS Follower", &s_ilParams.weightADSFollower, 0.f, 5.f, "%.2f");
+
+                    if (changed) {
+                        InstabilityLayer::SetParams(s_ilParams);
+                    }
+
+                    if (ImGui::Button("Reset to Defaults")) {
+                        s_ilParams = InstabilityLayer::Params{};
+                        InstabilityLayer::SetParams(s_ilParams);
+                    }
+                }
+            }
+
             // ── Fatigue System ───────────────────────────────────────────────
-            if (s_selectedSystemIndex == 5) {
+            if (s_selectedSystemIndex == 6) {
                 ImGui::Checkbox("Fatigue System Enabled", &FatigueSystem::kEnabled);
                 ImGui::TextDisabled("  Only gates AP-cost side effects; scaling factors stay live below regardless");
                 ImGui::Separator();
@@ -4241,7 +4372,7 @@ namespace
             }
 
             // ── Fire Deviation ───────────────────────────────────────────────
-            if (s_selectedSystemIndex == 6) {
+            if (s_selectedSystemIndex == 7) {
                 ImGui::Checkbox("Show Aim Reticle", &s_drawReticle);
                 ImGui::SameLine();
                 ImGui::Checkbox("Show Overhead Diagram", &s_drawOverhead);
@@ -4283,7 +4414,7 @@ namespace
             }
 
             // ── Wet Shiver ───────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 30) {
+            if (s_selectedSystemIndex == 31) {
                 const auto ws = WetShiver::GetDebugData();
 
                 ImGui::Checkbox("Draw fake-interior volumes (pink wireframe)", &s_drawShelterVolumes);
@@ -4684,7 +4815,7 @@ namespace
             }
 
             // ── FOV Smoothing ────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 8) {
+            if (s_selectedSystemIndex == 9) {
                 ImGui::Checkbox("FOV Smoothing Enabled", &FovSmoothing::kEnabled);
                 ImGui::Separator();
 

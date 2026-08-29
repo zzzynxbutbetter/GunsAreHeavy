@@ -70,6 +70,12 @@ namespace RelaxedLower
     bool IsActive() noexcept;
     bool IsFastRaise() noexcept;
     bool IsGatingADS() noexcept;
+    // True only during the brief lower/raise spring transition itself (internal s_lowering/
+    // s_raising, cleared once kTransitionDuration elapses) — NOT the same as IsActive(), which is
+    // the raw hotkey-toggle state and stays true for the whole held-down duration. Exposed for
+    // InstabilityLayer, which needs "is a pose transition actively in flight right now" rather
+    // than "is relaxed-lower currently toggled on."
+    bool IsTransitioning() noexcept;
     float GetLowerFactor() noexcept;
 
     void Update(const RE::NiPoint3& relPosScreen, const RE::NiMatrix3& relRotMatrix, float dt);

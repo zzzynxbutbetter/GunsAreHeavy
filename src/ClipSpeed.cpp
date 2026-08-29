@@ -424,6 +424,7 @@ namespace ClipSpeed
 
 	bool IsChamberActive() { return s_chamberActive; }
 	bool IsDrawActive() { return s_drawActive; }
+	bool IsSheatheActive() { return s_sheatheActive; }
 
 	void OnBeginReload()
 	{

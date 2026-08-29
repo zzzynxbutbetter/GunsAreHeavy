@@ -33,6 +33,7 @@
 #include "FovSmoothing.h"
 #include "WaterRaise.h"
 #include "PitchLeveling.h"
+#include "InstabilityLayer.h"
 
 // ============================================================
 //  Internal types and state
@@ -269,6 +270,12 @@ namespace
 	static RE::NiMatrix3 s_proceduralSwayRot;
 	static RE::NiPoint3  s_translationOscillatorTrans{ 0.f, 0.f, 0.f };
 	static RE::NiMatrix3 s_translationOscillatorRot;
+	// InstabilityLayer's oscillation output — cached each frame from its own Tick() call (same
+	// convention as s_proceduralSwayTrans/Rot above). An earlier "stutter" sub-feature (a fast,
+	// heavily-overdamped spring channel) was tried and removed after testing — InstabilityLayer is
+	// oscillation-only now.
+	static RE::NiPoint3  s_instabilityOscTrans{ 0.f, 0.f, 0.f };
+	static RE::NiMatrix3 s_instabilityOscRot;
 
 	void ResolveSpring(InertiaUpdate::SpringType type, SpringState*& stateOut, InertiaUpdate::SpringParams*& paramsOut)
 	{
@@ -450,6 +457,8 @@ namespace
 				RaiseSuppression::Tick(dtClamped);
 				ViewmodelDoF::Tick(dtClamped);
 				FatigueOscillator::Tick(dtClamped, s_proceduralSwayTrans, s_proceduralSwayRot);
+				InstabilityLayer::Tick(dtClamped);
+				InstabilityLayer::GetOscillationTransform(s_instabilityOscTrans, s_instabilityOscRot);
 				SpeedLower::Tick(dtClamped);
 				WaterRaise::Tick(dtClamped);
 				PitchLeveling::Tick(dtClamped);
@@ -540,6 +549,7 @@ void InertiaUpdate::Install()
 	s_explosionTransState.Reset();
 
 	s_proceduralSwayRot.MakeIdentity();
+	s_instabilityOscRot.MakeIdentity();
 
 	s_handler = new InertiaUpdateHandler(pc->data);
 	pc->RegisterHandler(s_handler);
@@ -798,9 +808,9 @@ void InertiaUpdate::GetProceduralTransform(RE::NiPoint3& a_translate, RE::NiMatr
 	AdrenalineJitter::GetContribution(jitterTrans, dummyRot); // rotate orbits — see GetOrbitedRotation
 
 	a_translate = {
-		(combined.x + s_proceduralSwayTrans.x + lowerTrans.x + jitterTrans.x) * s_pipboyFader,
-		(combined.y + s_proceduralSwayTrans.y + lowerTrans.y + jitterTrans.y) * s_pipboyFader,
-		(combined.z + s_proceduralSwayTrans.z + lowerTrans.z + jitterTrans.z) * s_pipboyFader
+		(combined.x + s_proceduralSwayTrans.x + s_instabilityOscTrans.x + lowerTrans.x + jitterTrans.x) * s_pipboyFader,
+		(combined.y + s_proceduralSwayTrans.y + s_instabilityOscTrans.y + lowerTrans.y + jitterTrans.y) * s_pipboyFader,
+		(combined.z + s_proceduralSwayTrans.z + s_instabilityOscTrans.z + lowerTrans.z + jitterTrans.z) * s_pipboyFader
 	};
 
 	// Safeguard: clamp upward Z translation
@@ -925,10 +935,12 @@ namespace
 		flinchYaw + explosionYaw
 	);
 
-	// FatigueOscillator (breathing sway) and WeaponDrift (idle drift) rotations are cached each
-	// frame from their own Tick() calls (see DoUpdate) — not recomputed here.
+	// FatigueOscillator (breathing sway), WeaponDrift (idle drift), and InstabilityLayer's
+	// oscillation rotations are cached each frame from their own Tick() calls (see DoUpdate) —
+	// not recomputed here.
 	const RE::NiMatrix3& swayRot  = s_proceduralSwayRot;
 	const RE::NiMatrix3& driftRot = s_translationOscillatorRot;
+	const RE::NiMatrix3& instabilityOscRot = s_instabilityOscRot;
 
 	// Re-invoke every GetNodeContribution-style system for its ROTATE out-param (idempotent reads
 	// of already-ticked state, same pattern as the original single-pass composition this replaced —
@@ -992,8 +1004,9 @@ namespace
 	a_rotate = MathUtils::MatMul(flinchExplosionRot,
 		MathUtils::MatMul(recoilRot,
 		MathUtils::MatMul(swayRot,
+		MathUtils::MatMul(instabilityOscRot,
 		MathUtils::MatMul(driftRot,
-		MathUtils::MatMul(lowerRot, lookInertiaRot)))));
+		MathUtils::MatMul(lowerRot, lookInertiaRot))))));
 
 		if (s_pipboyFader < 0.999f) {
 			a_rotate.MakeIdentity();
@@ -1064,8 +1077,10 @@ void InertiaUpdate::ResetSpring()
 	s_explosionTransState.Reset();
 
 	s_proceduralSwayRot.MakeIdentity();
+	s_instabilityOscRot.MakeIdentity();
 
 	FatigueOscillator::Reset();
+	InstabilityLayer::Reset();
 	AdrenalineJitter::Reset();
 	RaiseSuppression::Reset();
 	SpeedLower::Reset();
@@ -1096,8 +1111,10 @@ void InertiaUpdate::ResetWeaponSprings()
 	s_explosionTransState.Reset();
 
 	s_proceduralSwayRot.MakeIdentity();
+	s_instabilityOscRot.MakeIdentity();
 
 	FatigueOscillator::Reset();
+	InstabilityLayer::Reset();
 	AdrenalineJitter::Reset();
 	RaiseSuppression::Reset();
 	SpeedLower::Reset();
@@ -1131,6 +1148,37 @@ void InertiaUpdate::GetADSSpringOffset(RE::NiPoint3& outTrans, RE::NiPoint3& out
 {
 	outTrans = s_adsState.offset;
 	outRot   = s_adsRotState.offset;
+}
+
+void InertiaUpdate::GetWeaponDriftContribution(RE::NiPoint3& outTrans, RE::NiMatrix3& outRot)
+{
+	outTrans = s_translationOscillatorTrans;
+	outRot   = s_translationOscillatorRot;
+}
+
+void InertiaUpdate::GetFlinchContribution(RE::NiPoint3& outTrans, RE::NiPoint3& outRot)
+{
+	outTrans = s_flinchTransState.offset;
+	outRot = {
+		s_flinchRotState.offset.z * Flinch::kFlinchRotRadiansPerUnit, // roll
+		s_flinchRotState.offset.x * Flinch::kFlinchRotRadiansPerUnit, // pitch
+		s_flinchRotState.offset.y * Flinch::kFlinchRotRadiansPerUnit  // yaw
+	};
+}
+
+void InertiaUpdate::GetFlinchExplosionContribution(RE::NiPoint3& outTrans, RE::NiPoint3& outRot)
+{
+	// Same shape as GetFlinchContribution, but the Explosion channels (kExplosion_Trans/
+	// kExplosion_Rot) — a separate spring pair from Flinch's, sharing only the same composited
+	// matrix in ComputeOrbitedRotationNoJitter, converted with Flinch::kExplosionRotRadiansPerUnit
+	// (a bigger degrees-per-unit than kFlinchRotRadiansPerUnit — explosions are a larger-scale kick)
+	// instead of kFlinchRotRadiansPerUnit, same x=Pitch/y=Yaw/z=Roll axis convention.
+	outTrans = s_explosionTransState.offset;
+	outRot = {
+		s_explosionRotState.offset.z * Flinch::kExplosionRotRadiansPerUnit, // roll
+		s_explosionRotState.offset.x * Flinch::kExplosionRotRadiansPerUnit, // pitch
+		s_explosionRotState.offset.y * Flinch::kExplosionRotRadiansPerUnit  // yaw
+	};
 }
 
 void InertiaUpdate::SeedADSFollower(const RE::NiPoint3& a_transOffset, const RE::NiPoint3& a_rotOffset)

@@ -94,7 +94,8 @@ namespace InertiaUpdate
 	// Combined rotation from every system whose rotation orbits the real Weapon node instead of
 	// composing camera-local (ADS, recoil, Flinch, Explosion, FatigueOscillator sway, WeaponDrift,
 	// SpeedLower, CrouchLower, StrafeRoll, ProximityLower, JumpImpulse, LeanPositioning,
-	// LookInertia's Conventional-mode rotation, and AdrenalineJitter). CameraHooks applies this on top of
+	// LookInertia's Conventional-mode rotation, AdrenalineJitter, and InstabilityLayer's
+	// oscillation rotation). CameraHooks applies this on top of
 	// GetProceduralTransform's rotate via MathUtils::OrbitAroundPivot, pivoting around the real
 	// Weapon node instead of the camera's own eye, so the weapon appears to rotate about itself
 	// with genuine pivot displacement rather than arcing across the screen. Every listed system's
@@ -147,6 +148,32 @@ namespace InertiaUpdate
 
 	// Diagnostic: expose ADS spring translation and rotation offsets.
 	void GetADSSpringOffset(RE::NiPoint3& outTrans, RE::NiPoint3& outRot);
+
+	// WeaponDrift's cached contribution from its own Tick() call earlier this frame (DoUpdate calls
+	// WeaponDrift::Tick unconditionally; its own Tick has real side effects — advancing its internal
+	// oscillator phase — so it must never be called a second time just to read its output). Exposed
+	// so InstabilityLayer can add WeaponDrift's own motion into its external-motion signal directly,
+	// without going through either camera — see InstabilityLayer.cpp's Tick() comment for why it
+	// needs this rather than reading it off a camera the way most other systems are measured.
+	void GetWeaponDriftContribution(RE::NiPoint3& outTrans, RE::NiMatrix3& outRot);
+
+	// Flinch's current spring contribution (kFlinch_Trans/kFlinch_Rot only — does NOT touch the
+	// separate Explosion channels, kExplosion_Trans/kExplosion_Rot, which share the same composited
+	// matrix in ComputeOrbitedRotationNoJitter but remain a distinct spring pair). outTrans is raw
+	// game units (same convention already combined directly in GetProceduralTransform's `combined`
+	// sum). outRot is converted from the abstract spring "units" via Flinch::kFlinchRotRadiansPerUnit
+	// using the same x=Pitch/y=Yaw/z=Roll axis convention ComputeOrbitedRotationNoJitter uses, then
+	// re-expressed as a (roll, pitch, yaw) RE::NiPoint3 to match CameraHooks::GetBarrelPoseDeviation's
+	// convention — exists specifically so InstabilityLayer can track Flinch's own motion directly,
+	// the same way it already does for WeaponDrift (see GetWeaponDriftContribution above).
+	void GetFlinchContribution(RE::NiPoint3& outTrans, RE::NiPoint3& outRot);
+
+	// Same shape as GetFlinchContribution, for the separate Explosion channels (kExplosion_Trans/
+	// kExplosion_Rot) — the grenade/explosive DETONATION flinch, not the bullet/grenade-whoosh
+	// near-miss Flinch channel (see InstabilityLayer.h's Params::weightFlinchExplosion doc comment
+	// for the naming rationale). Converts via Flinch::kExplosionRotRadiansPerUnit (not
+	// kFlinchRotRadiansPerUnit), same x=Pitch/y=Yaw/z=Roll axis convention.
+	void GetFlinchExplosionContribution(RE::NiPoint3& outTrans, RE::NiPoint3& outRot);
 
 	// Seeds the kADS/kADS_Rot follower spring with an existing held offset (same sign convention as
 	// GetADSSpringOffset's translation, and the negated convention GetProceduralTransform reads for

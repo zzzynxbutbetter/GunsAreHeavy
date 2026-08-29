@@ -58,6 +58,7 @@ set(SOURCES
     src/PitchLeveling.cpp
     src/LimbPainOverride.cpp
     src/CQBAiming.cpp
+    src/InstabilityLayer.cpp
 )
 
 set(HEADERS
@@ -105,6 +106,7 @@ set(HEADERS
     src/DebugOverlay.h
     src/LimbPainOverride.h
     src/CQBAiming.h
+    src/InstabilityLayer.h
 )
 
 # ---- Plugin DLL ----

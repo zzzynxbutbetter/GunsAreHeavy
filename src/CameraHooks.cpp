@@ -239,6 +239,36 @@ namespace
 	//  renders firstPerson3D relative to wherever that real camera ends up. These
 	//  are two different mechanisms reaching two different things — do not
 	//  conflate them.
+	//
+	//  Worked example, confirmed by direct in-game testing: src/InstabilityLayer.cpp reads
+	//  GetWeaponNodeCamRelRenderPos/GetBarrelPoseDeviation (the "Camera" bone / world-camera side)
+	//  as its PRIMARY signal, specifically so it reacts to real animation-driven weapon swing
+	//  (firing kick, sprint/ADS/reload pose transitions) while staying blind to purely-cosmetic
+	//  viewmodel-only oscillators (FatigueOscillator's sway, WeaponDrift, AdrenalineJitter, and its
+	//  own output). An earlier version instead read the weapon node relative to s_ptr_1stPersonCamera
+	//  directly (a since-deleted GetWeaponRelToViewmodelCamera helper — do not re-add it without
+	//  re-reading this whole paragraph first) and that measurably lost sprint/ADS sensitivity
+	//  (because SprintTransition/the ADS follower/RelaxedLower actively smooth THAT camera to hide
+	//  the very swing being measured) and gained spurious motion while the player stood perfectly
+	//  idle (because the always-on cosmetic oscillators above all live on that camera and nowhere
+	//  else).
+	//
+	//  Thirteen other systems (CQB Aiming, WeaponDrift, Flinch, Flinch Explosion, SpeedLower,
+	//  CrouchLower, LeanPositioning, LookInertia, PitchLeveling, ProximityLower, JumpImpulse,
+	//  StrafeRoll, WaterRaise) are still meant to register, though, and none of them ever reach the
+	//  world-camera signal (all confirmed purely-viewmodel effects, per the system list above).
+	//  InstabilityLayer.cpp resolves this WITHOUT touching s_ptr_1stPersonCamera at all: it reads
+	//  each system's own GetNodeContribution-style API directly (or a small InertiaUpdate accessor
+	//  for the ones with no such API of their own — WeaponDrift, Flinch, Flinch Explosion) and sums
+	//  their combined delta on top of the (separately gated) world-camera delta — sidestepping the
+	//  two-camera question for these systems instead of re-litigating which camera to read. The
+	//  world-camera source itself is further gated to only accumulate while one of several systems
+	//  that interact with the game's own animations is actively mid-effect (ClipSpeed's draw/
+	//  sheathe, chamber, and reload clips independently, RelaxedLower, ReloadADSHold,
+	//  SprintTransition, the ADS follower) — see InstabilityLayer.cpp's Tick() for the full
+	//  writeup — read it before adding a similar feature that needs to pick one of these two
+	//  cameras (or, per this precedent, sidestep the choice by reading a specific system's own
+	//  contribution API directly instead).
 	// ============================================================================
 	static REL::Relocation<RE::NiAVObject**> s_ptr_1stPersonCamera{ REL::ID(380177) };
 
