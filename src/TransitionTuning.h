@@ -23,9 +23,9 @@ namespace TransitionTuning
     {
         // Spring physics pushed into kADS / kADS_Rot (translation / rotation) by AnimEventHook.
         inline constexpr InertiaUpdate::SpringParams kSpring{
-            .stiffness = 400.0f, .dampingMult = 0.5f, .maxOffset = 30.0f, .maxSpeed = 40.0f };
+            .stiffness = 400.0f, .dampingMult = 1.2f, .maxOffset = 30.0f, .maxSpeed = 40.0f };
         inline constexpr InertiaUpdate::SpringParams kSpringRot{
-            .stiffness = 400.0f, .dampingMult = 0.5f, .maxOffset = MathUtils::PI / 8.f, .maxSpeed = 40.0f };
+            .stiffness = 400.0f, .dampingMult = 1.2f, .maxOffset = MathUtils::PI / 8.f, .maxSpeed = 40.0f };
 
         // Per-frame K-scale (InertiaUpdate::GetEffectiveKScale, kADS / kADS_Rot case).
         // weightMult = (1 - kWeightPenaltyFrac * weaponCurve) * Lerp(1, 0.6, armLerp)
