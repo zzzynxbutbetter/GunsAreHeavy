@@ -906,11 +906,14 @@ namespace
 	static RE::NiPoint3  s_prevNoLeanPos{ 0.f, 0.f, 0.f };
 	static bool          s_prevNoLeanValid = false;
 
-	// Vanilla's crouch transition is a flat 0.25s, so the window is simply that long. A settle
-	// heuristic was tried first and is strictly worse: it has to infer a duration the game already
-	// fixes, and it cannot tell "the bone stopped because the crouch finished" from "the bone
-	// stopped because nothing is animating" — fragile exactly when something else IS animating the
-	// camera mid-transition. Value lives in TransitionTuning::Stance::kCrouchTransitionSec.
+	// Vanilla's crouch transition is a flat 0.25s of ANIMATION, so the window is simply that long —
+	// but the accumulator advances in animation-time (dt * animationMult), not wall-clock time, so
+	// a slowed graph (e.g. RelaxedLower's GunDown pose) still gets the full transition observed
+	// before the window closes. A settle heuristic was tried first and is strictly worse: it has to
+	// infer a duration the game already fixes, and it cannot tell "the bone stopped because the
+	// crouch finished" from "the bone stopped because nothing is animating" — fragile exactly when
+	// something else IS animating the camera mid-transition. Value lives in
+	// TransitionTuning::Stance::kCrouchTransitionSec.
 
 	// The full-negation transform from the previous frame. Differencing it gives this frame's
 	// stance-only camera delta, which is what the follower spring consumes.
@@ -1259,7 +1262,27 @@ namespace
 				s_prevStanceValid = true;
 
 				if (s_crouchWindowOpen && s_prevNoLeanValid) {
-					s_crouchWindowTimer += dt;
+					// kCrouchTransitionSec is 0.25s of ANIMATION, not 0.25s of wall-clock time. The
+					// animation graph's playback rate is scaled by the animationMult actor value —
+					// RelaxedLower's GunDown pose (and potentially other vanilla states) drives it
+					// below 1.0, which we must not touch (see TransitionTuning.h/CameraHooks.cpp
+					// callers of RelaxedLower). Left as a raw `dt` accumulator, the window closed on
+					// real-time schedule while the bone was still mid-descent under a slowed graph,
+					// which (a) visibly snapped the camera the remaining distance every time it
+					// happened, and (b) if it happened on the very first crouch, permanently latched
+					// a truncated s_crouchVec magnitude via the "learn on first completed descent"
+					// branch below — every later crouch then snapped to that wrong baseline even at
+					// normal playback speed. Scaling by animationMult converts the accumulator to
+					// animation-time, so the window keeps pace with however long the transition
+					// actually takes in real time. animationMult == 0 (e.g. paused graph) simply
+					// stalls the window open rather than risking a divide — it never closes early.
+					// ActorValues in this family are percent-scaled (100 == 1.0x — see
+					// SprintSpeedModulation.cpp's speedMult handling), not a literal multiplier.
+					auto* avs = RE::ActorValue::GetSingleton();
+					const float animMult = avs && avs->animationMult
+						? player->GetActorValue(*avs->animationMult) / 100.0f
+						: 1.0f;
+					s_crouchWindowTimer += dt * animMult;
 
 					// Track the bone: whatever it does this frame, undo it.
 					s_crouchNeg = s_crouchNeg - (rawNoLean.pos - s_prevNoLeanPos);

@@ -67,6 +67,10 @@ namespace TransitionTuning
         inline constexpr float kWeaponWeightCurveExp    = 1.5f;
 
         // CameraHooks stance-negation window + rest-recapture guards.
+        // kCrouchTransitionSec is 0.25s of ANIMATION time (vanilla's flat crouch transition), not
+        // wall-clock time — CameraHooks accumulates its window timer as dt * animationMult so a
+        // slowed animation graph (e.g. RelaxedLower's GunDown pose) still gets the full transition
+        // observed before the window closes. Do not compare it against a raw dt sum.
         inline constexpr float kCrouchTransitionSec = 0.25f; // vanilla flat crouch transition
         inline constexpr float kRestHealZ           = 1.0f;  // min rise meaning "was crouched, now standing"
         inline constexpr int   kRestStableFrames    = 5;     // stillness frames before rest recapture
