@@ -889,11 +889,6 @@ namespace
 	static RE::NiMatrix3 s_leanRestR;
 	static bool          s_leanRestValid = false;
 
-	// Rest capture must see the bone hold still, not merely see the stance flag say "standing".
-	// Rest-recapture guards live in TransitionTuning::Stance (kRestStableFrames / kRestHealZ).
-	static RE::NiPoint3    s_stanceRestProbePos{ FLT_MAX, FLT_MAX, FLT_MAX };
-	static int             s_stanceRestStillFrames = 0;
-
 	// Crouch: the offset currently being suppressed, and the bone displacement standing -> crouched.
 	static RE::NiPoint3  s_crouchNeg{ 0.f, 0.f, 0.f };
 	static RE::NiPoint3  s_crouchVec{ 0.f, 0.f, 0.f };
@@ -990,9 +985,7 @@ namespace
 	// negation may run again — otherwise it would drive the camera toward a pose from the old rig.
 	void ResetStanceNegation()
 	{
-		s_stanceRestValid       = false;
-		s_stanceRestStillFrames = 0;
-		s_stanceRestProbePos    = { FLT_MAX, FLT_MAX, FLT_MAX };
+		s_stanceRestValid  = false;
 
 		s_leanRestValid    = false;
 		s_crouchNeg        = { 0.f, 0.f, 0.f };
@@ -1125,26 +1118,31 @@ namespace
 
 			// ---- Rest-pose capture ----
 			// Rest is the basis of the whole negation: get it wrong and the camera is driven toward
-			// the wrong pose indefinitely. Three guards, each closing a different failure:
+			// the wrong pose indefinitely. Two guards, each closing a different failure:
 			//
-			// 1. STILLNESS. player->stance flips to standing on the frame the crouch key is RELEASED,
-			//    while the bone is still ~40 units down and rising. A gate that only checked the
-			//    stance flag re-captured that mid-transition pose as "rest": the target snapped down
-			//    to meet the bone, the Z offset collapsed in one frame, and the camera jumped.
+			// 1. TRANSITION COMPLETE. player->stance flips to standing on the frame the crouch key is
+			//    RELEASED, while the bone is still ~40 units down and rising. A gate that only checked
+			//    the stance flag re-captured that mid-transition pose as "rest": the target snapped
+			//    down to meet the bone, the Z offset collapsed in one frame, and the camera jumped.
 			//    (Crouching DOWN never did this — stance becomes 1 immediately and blocks the capture
-			//    for the whole descent.) The pose is never still mid-transition, so requiring it to
-			//    hold for TransitionTuning::Stance::kRestStableFrames closes that window.
+			//    for the whole descent.) s_crouchWindowOpen is already the authoritative "is the bone
+			//    still mid-transition" signal the crouch-negation block below tracks in animation-time
+			//    (dt * animationMult, so a slowed graph doesn't close it early) — reusing it here
+			//    instead of a separate frame-count/positional-stillness heuristic means this gate
+			//    closes exactly when the transition the game itself fixed at 0.25s of animation
+			//    actually finishes, at any playback speed.
 			//
 			// 2. NEUTRAL STANCE. Standing, un-crouched, un-leaned, body offset at zero. Loading in
 			//    while leaning therefore cannot capture, in either lean style: R6 still dips the lean
 			//    node, and the body offset is nonzero at any lean angle regardless of style.
 			//
-			// 3. UPWARD SELF-HEAL. Guard 2 leans on player->stance reading 1 when a save is loaded in
-			//    a crouch. That should hold — but the cost if it doesn't is a permanently wrong basis,
-			//    so it is not taken on trust: a still, standing, un-leaned pose sitting HIGHER than
-			//    the stored rest replaces it. Standing is always higher than crouching, so this can
-			//    only ever correct a crouched capture upward. Being one-directional, it can never
-			//    absorb a LOWER pose (sitting, furniture) the way an unconditional re-capture would.
+			// UPWARD SELF-HEAL. Guard 2 leans on player->stance reading 1 when a save is loaded in a
+			// crouch. That should hold — but the cost if it doesn't is a permanently wrong basis, so
+			// it is not taken on trust: a settled, standing, un-leaned pose sitting ANY amount higher
+			// than the stored rest replaces it outright (no minimum-rise threshold — standing is
+			// always higher than crouching, so any higher reading is by construction a better rest,
+			// never a false positive). Being one-directional, it can never absorb a LOWER pose
+			// (sitting, furniture) the way an unconditional re-capture would.
 			const bool neutral =
 				(!leanNode ||
 					(MathUtils::LenSq(leanNode->local.translate) < 1e-4f &&
@@ -1152,38 +1150,30 @@ namespace
 				MathUtils::LenSq(s_bodyLeanOffset) < 1e-4f &&
 				player->stance != 1u;
 
-			const bool still = MathUtils::DistSq(raw.pos, s_stanceRestProbePos) < 0.0001f;
-
-			if (neutral && still) {
-				if (s_stanceRestStillFrames < TransitionTuning::Stance::kRestStableFrames) {
-					++s_stanceRestStillFrames;
+			if (neutral && !s_crouchWindowOpen) {
+				// The lean node's rest local is what ComposeUpTo overrides with to isolate the
+				// lean. Captured under the same gate, since "un-leaned" is exactly the condition
+				// under which its live local IS its rest local.
+				if (leanNode && !s_leanRestValid) {
+					s_leanRestT     = leanNode->local.translate;
+					s_leanRestR     = leanNode->local.rotate;
+					s_leanRestValid = true;
 				}
-				if (s_stanceRestStillFrames >= TransitionTuning::Stance::kRestStableFrames) {
-					// The lean node's rest local is what ComposeUpTo overrides with to isolate the
-					// lean. Captured under the same gate, since "un-leaned" is exactly the condition
-					// under which its live local IS its rest local.
-					if (leanNode && !s_leanRestValid) {
-						s_leanRestT     = leanNode->local.translate;
-						s_leanRestR     = leanNode->local.rotate;
-						s_leanRestValid = true;
-					}
 
-					const bool healUpward = s_stanceRestValid && raw.pos.z > s_stanceRestPos.z + TransitionTuning::Stance::kRestHealZ;
-					if (!s_stanceRestValid || healUpward) {
-						F4SE::log::info(
-							"CameraHooks: stance rest pose {} at ({:.4f},{:.4f},{:.4f}) (previous z {:.4f})",
-							healUpward ? "RE-captured, healed upward" : "captured",
-							raw.pos.x, raw.pos.y, raw.pos.z,
-							s_stanceRestValid ? s_stanceRestPos.z : 0.f);
+				// 0.001f is a float-noise floor, not a tunable — this must accept effectively any
+				// higher reading, just without re-logging/re-capturing on bit-noise every frame.
+				const bool healUpward = s_stanceRestValid && raw.pos.z > s_stanceRestPos.z + 0.001f;
+				if (!s_stanceRestValid || healUpward) {
+					F4SE::log::info(
+						"CameraHooks: stance rest pose {} at ({:.4f},{:.4f},{:.4f}) (previous z {:.4f})",
+						healUpward ? "RE-captured, healed upward" : "captured",
+						raw.pos.x, raw.pos.y, raw.pos.z,
+						s_stanceRestValid ? s_stanceRestPos.z : 0.f);
 
-						s_stanceRestPos   = raw.pos;
-						s_stanceRestValid = true;
-					}
+					s_stanceRestPos   = raw.pos;
+					s_stanceRestValid = true;
 				}
-			} else {
-				s_stanceRestStillFrames = 0;
 			}
-			s_stanceRestProbePos = raw.pos;
 		}
 
 		// Read absolute lean yaw from COMInserted1st (written by US each frame).
