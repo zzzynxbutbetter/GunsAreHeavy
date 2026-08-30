@@ -58,6 +58,7 @@ namespace PitchLeveling
     {
         bool  suppressedADS      = false; // RaiseSuppression::IsADSActive()
         bool  suppressedMovement = false; // RaiseSuppression::IsMovementSuppressed()
+        bool  suppressedFire     = false; // RaiseSuppression::IsFireSuppressActive()
 
         float cameraPitchDeg = 0.f; // live, signed — positive = looking down
         float windowDeg      = 0.f;

@@ -18,9 +18,13 @@
 //  ReloadADSHold::kReloadHold_SustainFrac uses for its rotation-negation floor.
 //
 //  Suppressed entirely (engagement target forced to 0) during ADS — sight alignment must never be
-//  touched by an automatic correction — and during a counter-strafe reversal or crouch-just-started,
-//  via RaiseSuppression::IsMovementSuppressed(), mirroring how SpeedLower.cpp calls
-//  RaiseSuppression::IsFastRaiseTriggered() to force a fast response on those same triggers.
+//  touched by an automatic correction — during a counter-strafe reversal or crouch-just-started via
+//  RaiseSuppression::IsMovementSuppressed(), and while firing via
+//  RaiseSuppression::IsFireSuppressActive(): recoil pushes the camera's pitch around exactly the
+//  same way a deliberate look would, and without this leveling would fight recoil recovery by
+//  counter-rotating the viewmodel back toward level mid-string, which reads as the weapon fighting
+//  the player's own kick. Mirrors how SpeedLower.cpp calls RaiseSuppression::IsFastRaiseTriggered()
+//  to force a fast response on the same class of trigger.
 // ============================================================
 
 namespace
@@ -44,13 +48,14 @@ namespace
         pos += vel * stepDt;
     }
 
-    // Un-sprung [0,1] engagement target for this frame: 0 while suppressed (ADS or movement), else
-    // ramped from the deadzone window out to the max pitch angle via SmootherStep01.
-    float ComputeTarget(float pitchRad, bool& outSuppressedADS, bool& outSuppressedMovement)
+    // Un-sprung [0,1] engagement target for this frame: 0 while suppressed (ADS, movement, or
+    // firing), else ramped from the deadzone window out to the max pitch angle via SmootherStep01.
+    float ComputeTarget(float pitchRad, bool& outSuppressedADS, bool& outSuppressedMovement, bool& outSuppressedFire)
     {
         outSuppressedADS      = RaiseSuppression::IsADSActive();
         outSuppressedMovement = RaiseSuppression::IsMovementSuppressed();
-        if (outSuppressedADS || outSuppressedMovement) {
+        outSuppressedFire     = RaiseSuppression::IsFireSuppressActive();
+        if (outSuppressedADS || outSuppressedMovement || outSuppressedFire) {
             return 0.0f;
         }
 
@@ -85,7 +90,8 @@ namespace PitchLeveling
 
         bool suppressedADS      = false;
         bool suppressedMovement = false;
-        const float target = ComputeTarget(s_currentPitchRad, suppressedADS, suppressedMovement);
+        bool suppressedFire     = false;
+        const float target = ComputeTarget(s_currentPitchRad, suppressedADS, suppressedMovement, suppressedFire);
 
         const float c = MathUtils::CriticalDamping(kSpringK, kDampingRatio);
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
@@ -103,6 +109,7 @@ namespace PitchLeveling
         s_lastDebug = DebugData{
             .suppressedADS = suppressedADS,
             .suppressedMovement = suppressedMovement,
+            .suppressedFire = suppressedFire,
             .cameraPitchDeg = MathUtils::RadToDeg(s_currentPitchRad),
             .windowDeg = kPitchWindowDeg,
             .maxPitchDeg = kMaxPitchAngleDeg,

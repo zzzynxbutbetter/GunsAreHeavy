@@ -2281,6 +2281,12 @@ namespace
                 } else {
                     ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
                 }
+                ImGui::Text("  Suppressed (Firing): "); ImGui::SameLine();
+                if (pl.suppressedFire) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Yes");
+                } else {
+                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
+                }
                 ImGui::Spacing();
 
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Camera Pitch:");
