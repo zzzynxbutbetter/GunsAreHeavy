@@ -248,18 +248,6 @@ namespace CQBAiming
 		);
 	}
 
-	// ---- TEMPORARY DIAGNOSTIC LOGGING (see UpdateCamComp) ----
-	// Edge-detection state purely for tracing this session's camComp bug hunt (viewmodel jumping to
-	// a wrong position on ADS entry when CQB is remembered on and the player crouches at the same
-	// time). Not part of the feature's real logic — safe to delete along with the F4SE::log calls
-	// below once root-caused.
-	static bool          s_dbgWasADSActive    = false;
-	static bool          s_dbgWasActive       = false;
-	static bool          s_dbgWasFrozen       = false;
-	static bool          s_dbgWasTransitioning = false;
-	static std::uint32_t s_dbgLastStance      = 0xFFFFFFFFu;
-	static int           s_dbgTrackFrameCount = 0;
-
 	void UpdateCamComp(const RE::NiPoint3& a_camStanceFreeWorld, const RE::NiMatrix3& a_camRenderRot, bool a_isADSActive, float a_dt)
 	{
 		if (!kEnabled) {
@@ -267,29 +255,7 @@ namespace CQBAiming
 			return;
 		}
 
-		// ---- DIAGNOSTIC: log ADS edge, stance edge, and stance-transition-window edge ----
-		auto* dbgPlayer = RE::PlayerCharacter::GetSingleton();
-		const std::uint32_t dbgStance = dbgPlayer ? dbgPlayer->stance : 0xFFFFFFFFu;
-		const bool dbgStanceTransitioning = CameraHooks::IsStanceTransitionActive();
-		if (a_isADSActive != s_dbgWasADSActive) {
-			F4SE::log::info("[CQB/ADS] {} stance={} transitioning={} camStanceFree=({:.2f},{:.2f},{:.2f}) hipfireValid={} hipfire=({:.2f},{:.2f},{:.2f})",
-				a_isADSActive ? "ENTER" : "EXIT", dbgStance, dbgStanceTransitioning,
-				a_camStanceFreeWorld.x, a_camStanceFreeWorld.y, a_camStanceFreeWorld.z,
-				s_hipfireCamValid, s_hipfireCamPos.x, s_hipfireCamPos.y, s_hipfireCamPos.z);
-			s_dbgWasADSActive = a_isADSActive;
-		}
-		if (dbgStance != s_dbgLastStance) {
-			F4SE::log::info("[CQB/STANCE] {} -> {} adsActive={} transitioning={} camStanceFree=({:.2f},{:.2f},{:.2f})",
-				s_dbgLastStance, dbgStance, a_isADSActive, dbgStanceTransitioning,
-				a_camStanceFreeWorld.x, a_camStanceFreeWorld.y, a_camStanceFreeWorld.z);
-			s_dbgLastStance = dbgStance;
-		}
-		if (dbgStanceTransitioning != s_dbgWasTransitioning) {
-			F4SE::log::info("[CQB/TRANSITION] {} stance={} adsActive={} camStanceFree=({:.2f},{:.2f},{:.2f})",
-				dbgStanceTransitioning ? "OPEN" : "CLOSE", dbgStance, a_isADSActive,
-				a_camStanceFreeWorld.x, a_camStanceFreeWorld.y, a_camStanceFreeWorld.z);
-			s_dbgWasTransitioning = dbgStanceTransitioning;
-		}
+		const bool stanceTransitionNow = CameraHooks::IsStanceTransitionActive();
 
 		if (a_isADSActive) {
 			s_notADSTimer = 0.f;
@@ -298,14 +264,6 @@ namespace CQBAiming
 			// See kCamCompHipfireSettleSec's declaration comment for why this waits instead of
 			// capturing on the first not-ADS frame/call.
 			if (s_notADSTimer >= kCamCompHipfireSettleSec) {
-				const bool dbgFreshCapture = !s_hipfireCamValid ||
-					MathUtils::LenSq(RE::NiPoint3{ a_camStanceFreeWorld.x - s_hipfireCamPos.x,
-						a_camStanceFreeWorld.y - s_hipfireCamPos.y, a_camStanceFreeWorld.z - s_hipfireCamPos.z }) > 1.f;
-				if (dbgFreshCapture) {
-					F4SE::log::info("[CQB/HIPFIRE] capture stance={} transitioning={} pos=({:.2f},{:.2f},{:.2f}) prevValid={} prevPos=({:.2f},{:.2f},{:.2f})",
-						dbgStance, dbgStanceTransitioning, a_camStanceFreeWorld.x, a_camStanceFreeWorld.y, a_camStanceFreeWorld.z,
-						s_hipfireCamValid, s_hipfireCamPos.x, s_hipfireCamPos.y, s_hipfireCamPos.z);
-				}
 				s_hipfireCamPos   = a_camStanceFreeWorld;
 				s_hipfireCamValid = true;
 			}
@@ -329,13 +287,9 @@ namespace CQBAiming
 		// ADS session instead means camComp tracks/freezes once per hold regardless of how many times
 		// CQB itself is toggled on/off or how the player's stance changes in between; only a fresh
 		// ADS entry (a genuine new anchor-swap event) re-arms it.
-		const bool stanceTransitionNow = dbgStanceTransitioning;
 		if (a_isADSActive && !s_wasADSActiveForBlend) {
 			s_campCompFrozen     = false;
 			s_campCompBlendTimer = 0.f;
-			s_dbgTrackFrameCount = 0;
-			F4SE::log::info("[CQB/CAMCOMP] tracking window (re)started stance={} transitioning={} hipfireValid={} hipfire=({:.2f},{:.2f},{:.2f})",
-				dbgStance, stanceTransitionNow, s_hipfireCamValid, s_hipfireCamPos.x, s_hipfireCamPos.y, s_hipfireCamPos.z);
 		}
 		s_wasADSActiveForBlend = a_isADSActive;
 
@@ -371,8 +325,6 @@ namespace CQBAiming
 		// no anchor-swap compensation for that hold, but critically no wrong jump either.
 		if (a_isADSActive && s_hipfireCamValid && !s_campCompFrozen) {
 			if (stanceTransitionNow) {
-				F4SE::log::info("[CQB/CAMCOMP] committing early due to stance transition stance={} value=({:.2f},{:.2f},{:.2f}) blendTimer={:.3f}",
-					dbgStance, s_camCompScreen.x, s_camCompScreen.y, s_camCompScreen.z, s_campCompBlendTimer);
 				s_campCompFrozen = true;
 			} else {
 				const RE::NiPoint3 disp = {
@@ -392,11 +344,6 @@ namespace CQBAiming
 				const RE::NiPoint3 dispScreen = ProjectDispToScreen(disp, a_camRenderRot);
 				s_camCompScreen = { -dispScreen.x, -dispScreen.y, -dispScreen.z };
 
-				// DIAGNOSTIC: log every frame of the live-tracking window (bounded, ~0.3s worth).
-				F4SE::log::info("[CQB/TRACK] frame={} stance={} disp=({:.2f},{:.2f},{:.2f}) camCompScreen=({:.2f},{:.2f},{:.2f}) blendTimer={:.3f}",
-					s_dbgTrackFrameCount++, dbgStance, disp.x, disp.y, disp.z,
-					s_camCompScreen.x, s_camCompScreen.y, s_camCompScreen.z, s_campCompBlendTimer);
-
 				s_campCompBlendTimer += a_dt;
 				if (s_campCompBlendTimer >= kCamCompBlendWindowSec) {
 					s_campCompFrozen = true;
@@ -406,22 +353,6 @@ namespace CQBAiming
 		// else: not actively (re)tracking —
 		// s_camCompScreen holds whatever it was last set to (zero if never engaged, or the frozen
 		// value from the settled blend window).
-
-		// ---- DIAGNOSTIC: log CQB's own active edge + camComp freeze edge ----
-		const bool activeNow = IsActive();
-		if (activeNow != s_dbgWasActive) {
-			F4SE::log::info("[CQB/ACTIVE] {} stance={} adsActive={} transitioning={} hipfireValid={} hipfire=({:.2f},{:.2f},{:.2f}) camStanceFree=({:.2f},{:.2f},{:.2f}) frozenCamComp=({:.2f},{:.2f},{:.2f})",
-				activeNow ? "ON" : "OFF", dbgStance, a_isADSActive, stanceTransitionNow, s_hipfireCamValid,
-				s_hipfireCamPos.x, s_hipfireCamPos.y, s_hipfireCamPos.z,
-				a_camStanceFreeWorld.x, a_camStanceFreeWorld.y, a_camStanceFreeWorld.z,
-				s_camCompScreen.x, s_camCompScreen.y, s_camCompScreen.z);
-			s_dbgWasActive = activeNow;
-		}
-		if (s_campCompFrozen != s_dbgWasFrozen) {
-			F4SE::log::info("[CQB/CAMCOMP] frozen={} stance={} transitioning={} value=({:.2f},{:.2f},{:.2f})",
-				s_campCompFrozen, dbgStance, stanceTransitionNow, s_camCompScreen.x, s_camCompScreen.y, s_camCompScreen.z);
-			s_dbgWasFrozen = s_campCompFrozen;
-		}
 	}
 
 #ifdef GUNSAREHEAVY_OVERLAY
