@@ -3857,8 +3857,8 @@ namespace
 
                 // ── Section 2: Negation Curve ──
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Negation Curve (rotation only - translation is always 100%):");
-                ImGui::Text("  Blend Window:      %.2fs | Sustain Transition: %.2fs | Sustain Floor: %.2f",
-                    ReloadADSHold::kReloadHold_BlendWindowSec, ReloadADSHold::kReloadHold_SustainTransitionSec,
+                ImGui::Text("  Begin Transition:  %.2fs | Blend Window: %.2fs | Sustain Floor: %.2f",
+                    ReloadADSHold::kReloadHold_BeginTransitionSec, ReloadADSHold::kReloadHold_BlendWindowSec,
                     ReloadADSHold::kReloadHold_SustainFrac);
                 ImGui::Text("  Current neg (rotation):  %.3f", rh.neg);
                 {
@@ -3872,12 +3872,12 @@ namespace
                     // Plot range: t from 0 to fixed 1.0s
                     const float max_t = 1.0f;
                     const float sustain = ReloadADSHold::kReloadHold_SustainFrac;
+                    const float beginTransition = ReloadADSHold::kReloadHold_BeginTransitionSec;
                     const float blendWindow = ReloadADSHold::kReloadHold_BlendWindowSec;
-                    const float sustainTransition = ReloadADSHold::kReloadHold_SustainTransitionSec;
                     auto negAt = [&](float t) {
-                        float decayElapsed = (std::max)(0.f, t - blendWindow);
-                        float decayLinear = sustainTransition > 0.f ?
-                            std::clamp(decayElapsed / sustainTransition, 0.f, 1.f) : 1.f;
+                        float decayElapsed = (std::max)(0.f, t - beginTransition);
+                        float decayLinear = blendWindow > 0.f ?
+                            std::clamp(decayElapsed / blendWindow, 0.f, 1.f) : 1.f;
                         float decayBlend = MathUtils::SmootherStep01(decayLinear);
                         return 1.0f - decayBlend * (1.0f - sustain);
                     };

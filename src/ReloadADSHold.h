@@ -11,18 +11,24 @@ namespace ReloadADSHold
 	// drift directly throws off sight/scope alignment, so there's no acceptable tactile fraction
 	// on that axis (confirmed by in-game feedback). Only rotation uses the curve below.
 	//
-	// negRot(t) is a PLATEAU at ~1.0 (full negation) for kReloadHold_BlendWindowSec — this is the
-	// engine's actual ADS->hipfire pose blend (initiateEnd/initiateEndCharge before
-	// reloadStateEnter), which must stay fully masked so the sight picture doesn't move at all
-	// during that specific transition — then decays linearly over
-	// kReloadHold_SustainTransitionSec down to the nonzero floor kReloadHold_SustainFrac (letting
+	// negRot(t) is a PLATEAU at ~1.0 (full negation) for kReloadHold_BeginTransitionSec, starting
+	// the instant Begin() engages the hold — this is the engine's actual ADS->hipfire pose blend
+	// (initiateEnd/initiateEndCharge before reloadStateEnter), which must stay fully masked so the
+	// sight picture doesn't move at all during that specific transition — then decays linearly
+	// over kReloadHold_BlendWindowSec down to the nonzero floor kReloadHold_SustainFrac (letting
 	// the reload's own arm motion read as tactile rotation for the remainder). NOT a sigmoid that
-	// starts decaying immediately from t=0 — confirmed via in-game instrumentation that the
-	// sigmoid was already down to ~92.5% by t=0.25s, letting several units of the (large, fast)
-	// blend motion through during the exact window that most needed full cancellation.
-	inline constexpr float kReloadHold_SustainFrac           = 0.65f;
-	inline constexpr float kReloadHold_BlendWindowSec        = 0.40f;
-	inline constexpr float kReloadHold_SustainTransitionSec  = 0.25f;
+	// starts decaying immediately from t=0 — a sigmoid lets several units of the (large, fast)
+	// blend motion through during the exact window that most needs full cancellation, hence the
+	// flat plateau instead.
+	//
+	// Named kReloadHold_BeginTransitionSec (not "...Exit...") specifically to avoid colliding with
+	// kReloadHoldExit_LingerSec below — that name's "Exit" means exiting the HOLD STATE at the end
+	// of the reload (mirrors IsExiting()/s_exiting), a completely different moment from this
+	// plateau, which runs at the START of the hold (Begin()) even though it happens to mask the
+	// engine's own ADS-exit-to-hipfire blend. Two different "exit"s; only one of them is named that.
+	inline constexpr float kReloadHold_SustainFrac        = 0.65f;
+	inline constexpr float kReloadHold_BeginTransitionSec = 0.25f; // full-negation plateau masking the engine's ADS->hipfire blend
+	inline constexpr float kReloadHold_BlendWindowSec     = 0.40f; // ramp from full negation down to the sustain floor
 
 	// ---- Exit residual tuning ----
 	// Normal reload-completion handoff (End()): hold at full negation for kReloadHoldExit_LingerSec

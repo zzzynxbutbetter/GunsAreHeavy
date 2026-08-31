@@ -92,7 +92,7 @@ namespace
 
 	// ---- camComp freeze (pitched-crouch jitter fix) ----
 	// The anchor swap is a discrete, one-time event that fully ramps in during the ADS->hip blend
-	// (~0.26s, confirmed from logs — inside kReloadHold_BlendWindowSec). Once it has settled the
+	// (~0.26s, confirmed from logs — inside kReloadHold_BeginTransitionSec). Once it has settled the
 	// anchor is fixed, and EVERY other camera-bone motion during the hold (crouch, walk, look) is
 	// SHARED by the weapon and already cancels in the smooth rawRelPosScreen. So after the blend we
 	// freeze camComp to its settled screen-space value instead of recomputing it: recomputing only let
@@ -679,7 +679,7 @@ namespace ReloadADSHold
 					a_camPosWorld.y - s_refCamPos.y,
 					a_camPosWorld.z - s_refCamPos.z
 				}, s_refCamRenderRot);
-				if (s_easeTimer >= kReloadHold_BlendWindowSec) {
+				if (s_easeTimer >= kReloadHold_BeginTransitionSec) {
 					s_frozenCamComp = camComp;
 					s_camCompFrozen = true;
 				}
@@ -715,20 +715,20 @@ namespace ReloadADSHold
 				// translational drift directly throws off the sight/scope alignment, so there's no
 				// acceptable "tactile" fraction to let through on that axis. Only rotation uses the
 				// plateau-then-decay curve: full negation (neg=1.0) held flat for the entire
-				// kReloadHold_BlendWindowSec — this is the engine's actual ADS->hipfire pose blend,
+				// kReloadHold_BeginTransitionSec — this is the engine's actual ADS->hipfire pose blend,
 				// which must stay completely masked — then decays linearly over
-				// kReloadHold_SustainTransitionSec down to the kReloadHold_SustainFrac floor for the
+				// kReloadHold_BlendWindowSec down to the kReloadHold_SustainFrac floor for the
 				// remainder of the reload, giving the reload some tactile rotational feel without
 				// moving the sight off-target (see ReloadADSHold.h for rationale).
 				s_easeTimer += dt;
 				const float t = s_easeTimer;
-				const float decayElapsed = (std::max)(0.f, t - kReloadHold_BlendWindowSec);
+				const float decayElapsed = (std::max)(0.f, t - kReloadHold_BeginTransitionSec);
 				// SmootherStep01 (5th-order, zero 1st AND 2nd derivative at both ends), not the
 				// cubic SmoothStep01 — the cubic zeroes velocity at the seam but its curvature still
 				// jumps from 0 (flat plateau) to a peak right at the seam, which still reads as a
 				// rounded-but-sharp corner. Matching curvature too is what actually removes it.
-				const float decayLinear = kReloadHold_SustainTransitionSec > 0.f ?
-					(std::clamp)(decayElapsed / kReloadHold_SustainTransitionSec, 0.f, 1.f) : 1.f;
+				const float decayLinear = kReloadHold_BlendWindowSec > 0.f ?
+					(std::clamp)(decayElapsed / kReloadHold_BlendWindowSec, 0.f, 1.f) : 1.f;
 				const float decayBlend = MathUtils::SmootherStep01(decayLinear);
 
 				const float negRot = 1.0f - decayBlend * (1.0f - kReloadHold_SustainFrac);
