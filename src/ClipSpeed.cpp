@@ -461,7 +461,7 @@ namespace ClipSpeed
 			return;
 		}
 
-		// Self-start: some equip paths (confirmed in-game for the pipboy-exit "quick draw")
+		// Self-start (draw): some equip paths (confirmed in-game for the pipboy-exit "quick draw")
 		// never fire BeginWeaponDraw at all — only weaponDraw (the completion event) fires,
 		// sometimes while the Equip clip is barely 15% through playing. Since OnBeginDraw()
 		// is only ever called from the BeginWeaponDraw handler, s_drawActive/IsDrawActive()
@@ -471,8 +471,21 @@ namespace ClipSpeed
 		// the draw was still in motion. Detect the clip directly instead of waiting for the
 		// event: if nothing is already being tracked, probe for a live Equip clip and pick it
 		// up immediately so IsDrawActive() reflects reality regardless of which event (if any)
-		// preceded it. Only checked while fully idle (all four trackers off), so this can't
-		// re-trigger mid-draw and costs nothing while sheathe/chamber/reload are active.
+		// preceded it.
+		//
+		// Self-start (chamber): the natural candidate event, initiateBoltStart, was confirmed via
+		// in-game logging to ALSO fire on plain semi-auto weapons (10mm pistol) while ADS'd, with
+		// no genuine "Bolt"-named clip ever appearing afterward — so calling OnBeginChamber() off
+		// that event (as this used to do) reported IsChamberActive()==true for up to 0.5s on
+		// every semi-auto ADS shot, a false positive that leaked into every consumer of that
+		// signal (InstabilityLayer's oscillation gate, AnimEventHook's s_isReloading bookkeeping).
+		// Detecting the clip's actual presence directly, same as the draw case above, sidesteps
+		// the unreliable event entirely — this ALSO naturally covers the genuine hip-fire
+		// bolt-action case, which previously depended on reloadStateEnter speculatively starting
+		// chamber tracking (see AnimEventHook.cpp's now-removed IsChamberStartEvent comment).
+		//
+		// Both checks only run while fully idle (all four trackers off), so neither can re-trigger
+		// mid-draw/mid-chamber and this costs nothing while sheathe/chamber/reload are active.
 		auto* graph = GetPlayerActiveBehaviorGraph();
 		if (!s_drawActive && !s_sheatheActive && !s_chamberActive && !s_reloadActive) {
 			if (!graph) {
@@ -480,6 +493,8 @@ namespace ClipSpeed
 			}
 			if (FindEquipClip(graph)) {
 				OnBeginDraw();
+			} else if (FindChamberClip(graph)) {
+				OnBeginChamber();
 			} else {
 				return;
 			}

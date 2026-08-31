@@ -89,7 +89,14 @@ namespace ClipSpeed
 	void OnDrawInterrupt();  // AnimEventHook: sheathe / cancel — restore speed
 	void OnBeginSheathe();   // AnimEventHook: BeginWeaponSheathe
 	void OnSheatheInterrupt(); // AnimEventHook: cancel / draw — restore speed
-	void OnBeginChamber();   // AnimEventHook: Bolt-cycle event after fire
+	// Called by Tick()'s own self-start detection (see its comment) — NOT event-driven. The
+	// natural candidate event, initiateBoltStart ("Bolt-cycle event after fire"), was confirmed
+	// via in-game logging to also fire on plain semi-auto weapons (10mm pistol) while ADS'd, with
+	// no genuine "Bolt"-named clip ever appearing afterward — so it cannot be trusted to mean a
+	// real chamber cycle is happening. Detecting the clip's actual presence directly, the same way
+	// OnBeginDraw()'s self-start already does for the Equip clip, sidesteps that unreliability
+	// entirely and needs no event at all.
+	void OnBeginChamber();
 	void OnChamberInterrupt(); // AnimEventHook: ReloadEnd / cancel — restore speed
 	bool IsChamberActive();  // AnimEventHook: guard against double-trigger
 

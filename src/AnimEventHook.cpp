@@ -100,24 +100,15 @@ namespace
 		return weap->weaponData.rangedData == nullptr;
 	}
 
-	// Bolt-action per-shot cycling ONLY — unrelated to the magazine reload below.
-	bool IsBoltCycleEvent(std::string_view a_payload)
-	{
-		return a_payload.contains("Bolt") || a_payload.contains("bolt");
-	}
-
-	// Magazine reload start — unrelated to bolt-cycling above.
+	// Magazine reload start. Chamber (bolt-cycle) tracking is deliberately NOT keyed off any
+	// event anymore — see ClipSpeed.cpp's Tick() self-start comment: the natural candidate event,
+	// initiateBoltStart, was confirmed via in-game logging to also fire on plain semi-auto
+	// weapons (10mm pistol) while ADS'd with no genuine "Bolt" clip ever appearing, so
+	// ClipSpeed now detects the chamber clip's actual presence directly instead of trusting that
+	// event (the same self-start pattern OnBeginDraw() already used for the Equip clip).
 	bool IsReloadStartEvent(std::string_view a_payload)
 	{
 		return a_payload == "reloadStateEnter";
-	}
-
-	// Either kind of reload-ish event — used only for ReloadADSHold's own "is a reload
-	// animation in progress" bookkeeping (s_isReloading), which doesn't care which of the two
-	// distinct ClipSpeed systems (chamber vs. reload) is actually driving it.
-	bool IsChamberStartEvent(std::string_view a_payload)
-	{
-		return IsReloadStartEvent(a_payload) || IsBoltCycleEvent(a_payload);
 	}
 
 	// -------------------------------------------------------
@@ -147,29 +138,13 @@ namespace
 			s_expectingChamber = true;
 			s_isReloading = false;
 		}
-		else if (IsChamberStartEvent(payload)) {
-			// Chamber (bolt-cycle) and reload (magazine reload) are deliberately independent
-			// ClipSpeed systems, each keyed off its own active-clip name match ("Bolt" vs.
-			// "Reload") rather than the triggering event — confirmed in-game that a hip-fire
-			// bolt-action cycle emits ONLY reloadStateEnter/ReloadEnd (no initiateBoltStart at
-			// all; that event is ADS-only), driving a clip named like "WPNBoltCharge.hkt" that
-			// contains no "Reload" substring. So on a reload-start event we must start BOTH
-			// trackers — reload's own FindReloadClip/IsReloadClip ("Reload" substring) will find
-			// nothing and time out harmlessly for a disguised bolt-cycle, while chamber's
-			// FindChamberClip/IsChamberClip ("Bolt", excludes "Reload") picks it up and applies
-			// the correct ramp. For a genuine magazine reload the reverse holds: chamber finds no
-			// "Bolt" clip and times out harmlessly. Only IsBoltCycleEvent (ADS's initiateBoltStart)
-			// starts chamber without also starting reload, since that event never represents an
-			// actual magazine reload.
-			if (IsBoltCycleEvent(payload) || IsReloadStartEvent(payload)) {
-				if (!ClipSpeed::IsChamberActive()) {
-					ClipSpeed::OnBeginChamber();
-				}
-			}
-			if (IsReloadStartEvent(payload)) {
-				if (!ClipSpeed::IsReloadActive()) {
-					ClipSpeed::OnBeginReload();
-				}
+		else if (IsReloadStartEvent(payload)) {
+			// Magazine reload only — chamber (bolt-cycle) tracking is self-started by ClipSpeed's
+			// own Tick() from the clip's actual presence, not from any event (see this file's
+			// IsReloadStartEvent doc comment and ClipSpeed.cpp's Tick() self-start comment), so
+			// this handler no longer calls ClipSpeed::OnBeginChamber() at all.
+			if (!ClipSpeed::IsReloadActive()) {
+				ClipSpeed::OnBeginReload();
 			}
 			// Leave s_expectingChamber's own bookkeeping untouched — multiple chamber events
 			// fire per shot cycle (initiateBoltStart then reloadStateEnter). Cleared by ReloadEnd.
