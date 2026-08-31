@@ -204,11 +204,20 @@ namespace InstabilityLayer
 		//      and semi-auto (FireDeviationHook.cpp calls RaiseSuppression::OnFire() on every shot
 		//      regardless of fire mode; kFireSuppressDuration, 1.5s, re-arms on each shot so the gate
 		//      stays closed for the whole length of an automatic burst, not just a single frame).
+		//
+		//      Prematurely released the instant ClipSpeed::IsChamberActive() detects a live chamber
+		//      (bolt-cycle) clip — the same signal clipChamberGate below reads. Without this, weapons
+		//      that rely on manual chamber-cycling (bolt-action/lever-action/single-action/etc) had
+		//      their chamber clip's own genuine world-camera swing (source 1) suppressed for nearly the
+		//      clip's entire duration, since the clip typically starts well within the 1.5s post-fire
+		//      window. This doesn't touch RaiseSuppression::kFireSuppressDuration itself (shared by
+		//      IsSuppressed()/IsFastRaiseTriggered() for raise/lower behavior elsewhere) — it only
+		//      overrides fireGated locally once the chamber clip is confirmed active.
 		const bool stanceTransitionActive = CameraHooks::IsStanceTransitionActive();
-		const bool fireGated = RaiseSuppression::IsFireSuppressActive();
+		const bool clipChamberGate = ClipSpeed::IsChamberActive();
+		const bool fireGated = RaiseSuppression::IsFireSuppressActive() && !clipChamberGate;
 
 		const bool clipDrawGate = ClipSpeed::IsDrawActive() || ClipSpeed::IsSheatheActive();
-		const bool clipChamberGate = ClipSpeed::IsChamberActive();
 		const bool clipReloadGate = ClipSpeed::IsReloadActive();
 		const bool relaxedLowerGate = RelaxedLower::IsTransitioning();
 		const bool reloadHoldGate = ReloadADSHold::IsActive() || ReloadADSHold::IsLingering();
