@@ -49,6 +49,14 @@ namespace InstabilityLayer
 	inline constexpr float kWeightFlinch         = 2.5f;
 	inline constexpr float kWeightFlinchExplosion = 1.5f; // grenade/explosion detonation flinch (kExplosion_Rot/Trans) — separate spring channel from Flinch above (kFlinch_Rot/Trans)
 	inline constexpr float kWeightSpeedLower     = 2.0f;
+	// The configured/desired value — NOT compensated for ScalingTuning's crouchBonus at this
+	// constant. crouchBonus scales the WHOLE oscillator's magnitude, not per-contributor, so it
+	// can't be structurally excluded from CrouchLower's own held crouched-state contribution
+	// (both gated on MovementScaling::IsCrouching()). Instead, Tick() applies a runtime-only
+	// compensation multiplier ON TOP of this configured weight specifically for CrouchLower's
+	// contribution — see Tick()'s crouchTrans/crouchRot block — derived live from
+	// s_params.magnitudeTuning.crouchBonus so it tracks that value even if retuned via the
+	// overlay, rather than baking a fixed bump in here.
 	inline constexpr float kWeightCrouchLower    = 2.5f;
 	inline constexpr float kWeightLeanPositioning = 2.0f;
 	inline constexpr float kWeightLookInertia    = 1.25f;
@@ -80,11 +88,60 @@ namespace InstabilityLayer
 	inline constexpr float kWeightSprintTransition = 1.0f;
 	inline constexpr float kWeightADSFollower      = 0.6f;
 
+	// ---- Player-state scaling of oscillator magnitude & amp-smoothing tau ----
+	// Mirrors ClipSpeed::TuningParams' contributor set (see ClipSpeed.cpp's UpdateRampWindow):
+	// weapon weight, arm armor weight, movement speed, fatigue (AP ratio), arm limb condition,
+	// STR bonus, crouch bonus, combat pressure, power armor bonus. Multiplicative "provider
+	// multiplier" pattern (SharedTuning.h's kImpulseWeaponPenaltyFrac_Heavy comment:
+	// result = base * (1 + frac * lerp)) — the configured maxOscRollDeg/PitchDeg/YawDeg and
+	// ampSmoothingTau are each the BASE, multiplied by the contributor mult computed from these
+	// fractions. The scaled magnitude is deliberately NOT re-clamped back down to that base — a
+	// bonus (STR/crouch/power armor) can push the felt magnitude/tau below base, a penalty
+	// (weight/speed/fatigue/limb condition/combat pressure) above it, with no ceiling.
+	//
+	// crouchBonus applies to the WHOLE oscillator's magnitude/tau, not per-contributor, so it
+	// structurally can't be excluded from CrouchLower's own held crouched-state contribution
+	// (weightCrouchLower — gated on the same MovementScaling::IsCrouching(), see CrouchLower.h's
+	// crouchFactor doc) the way it can for every other contributor here. kWeightCrouchLower above
+	// is bumped (2.5 -> 3.3) specifically to compensate for that unavoidable net suppression —
+	// see its own comment for the derivation.
+	struct ScalingTuning
+	{
+		float weaponWeightPenalty;
+		float armWeightPenalty;
+		float moveSpeedPenalty;
+		float fatiguePenalty;
+		float armConditionPenalty;
+		float strengthBonus;
+		float crouchBonus;
+		float combatPressurePenalty;
+		float powerArmorBonus;
+	};
+
+	inline constexpr ScalingTuning kMagnitudeTuning = {
+		.weaponWeightPenalty   = 0.30f,
+		.armWeightPenalty      = 0.12f,
+		.moveSpeedPenalty      = 0.10f,
+		.fatiguePenalty        = 0.30f,
+		.armConditionPenalty   = 0.40f,
+		.strengthBonus         = 0.25f,
+		.crouchBonus           = 0.25f,
+		.combatPressurePenalty = 0.40f,
+		.powerArmorBonus       = 0.35f };
+
+	inline constexpr ScalingTuning kTauTuning = {
+		.weaponWeightPenalty   = 0.20f,
+		.armWeightPenalty      = 0.10f,
+		.moveSpeedPenalty      = 0.15f,
+		.fatiguePenalty        = 0.25f,
+		.armConditionPenalty   = 0.30f,
+		.strengthBonus         = 0.15f,
+		.crouchBonus           = 0.15f,
+		.combatPressurePenalty = 0.30f,
+		.powerArmorBonus       = 0.25f };
+
 	// Runtime-tunable mirror of the constants above — editable live via the debug overlay so no
 	// rebuild is needed to retune feel (mirrors InertiaUpdate::SpringParams / LookInertia::Params).
-	// Scaling amplitude by external factors (STR, weapon weight, fatigue/AP — the way
-	// FatigueOscillator/ProcRecoil do) is out of scope for this pass; that would plug in as an
-	// additional multiplier alongside ampMult in Tick().
 	struct Params
 	{
 		float maxOscRollDeg  = kMaxOscRollDeg;
@@ -118,6 +175,9 @@ namespace InstabilityLayer
 		float weightReloadADSHold    = kWeightReloadADSHold;
 		float weightSprintTransition = kWeightSprintTransition;
 		float weightADSFollower      = kWeightADSFollower;
+
+		ScalingTuning magnitudeTuning = kMagnitudeTuning;
+		ScalingTuning tauTuning       = kTauTuning;
 	};
 	inline constexpr Params kDefaults{};
 
@@ -152,6 +212,19 @@ namespace InstabilityLayer
 		float currentRoll = 0.f;
 		float currentPitch = 0.f;
 		float currentYaw = 0.f;
+
+		// Player-state contributor scaling (see ScalingTuning above)
+		float magnitudeMult = 1.f;
+		float tauMult = 1.f;
+		float weaponWeightLerp = 0.f;
+		float armArmorWeightLerp = 0.f;
+		float strengthBonus = 0.f;
+		float apRatio = 1.f;
+		float armCondition = 1.f;
+		float speedFactor = 0.f;
+		bool  crouchActive = false;
+		float combatPressure = 0.f;
+		bool  inPowerArmor = false;
 	};
 
 	DebugData GetDebugData();

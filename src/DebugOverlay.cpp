@@ -4229,6 +4229,24 @@ namespace
                 ImGui::Text("  Current R/P/Y:     %.3f / %.3f / %.3f deg", il.currentRoll * radToDeg, il.currentPitch * radToDeg, il.currentYaw * radToDeg);
                 ImGui::Spacing();
 
+                // ── Section 2b: Player-State Scaling ──
+                // Contributor mult applied multiplicatively to the configured maxOscRollDeg/
+                // PitchDeg/YawDeg (magnitudeMult) and ampSmoothingTau (tauMult) — see
+                // InstabilityLayer.h's ScalingTuning doc comment. Unclamped against the base.
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Player-State Scaling (magnitude & tau, unclamped against base):");
+                ImGui::Text("  Magnitude Mult:    %.3f", il.magnitudeMult);
+                ImGui::Text("  Tau Mult:          %.3f", il.tauMult);
+                ImGui::Text("  Weapon Weight:     %.3f", il.weaponWeightLerp);
+                ImGui::Text("  Arm Armor Weight:  %.3f", il.armArmorWeightLerp);
+                ImGui::Text("  Strength Bonus:    %.3f", il.strengthBonus);
+                ImGui::Text("  AP Ratio:          %.3f", il.apRatio);
+                ImGui::Text("  Arm Condition:     %.3f", il.armCondition);
+                ImGui::Text("  Speed Factor:      %.3f", il.speedFactor);
+                ImGui::Text("  Crouch Active:     %s", il.crouchActive ? "true" : "false");
+                ImGui::Text("  Combat Pressure:   %.3f", il.combatPressure);
+                ImGui::Text("  In Power Armor:    %s", il.inPowerArmor ? "true" : "false");
+                ImGui::Spacing();
+
                 // ── Section 3: Live Tuning ──
                 if (ImGui::CollapsingHeader("Tuning (live, no rebuild needed)", ImGuiTreeNodeFlags_DefaultOpen)) {
                     static InstabilityLayer::Params s_ilParams = InstabilityLayer::GetParams();
@@ -4279,6 +4297,30 @@ namespace
                     changed |= ImGui::SliderFloat("Weight: Reload ADS Hold", &s_ilParams.weightReloadADSHold, 0.f, 5.f, "%.2f");
                     changed |= ImGui::SliderFloat("Weight: Sprint Transition", &s_ilParams.weightSprintTransition, 0.f, 5.f, "%.2f");
                     changed |= ImGui::SliderFloat("Weight: ADS Follower", &s_ilParams.weightADSFollower, 0.f, 5.f, "%.2f");
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Magnitude Scaling (multiplies maxOscRollDeg/PitchDeg/YawDeg):");
+                    changed |= ImGui::SliderFloat("Magnitude: Weapon Weight Penalty", &s_ilParams.magnitudeTuning.weaponWeightPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Arm Armor Weight Penalty", &s_ilParams.magnitudeTuning.armWeightPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Move Speed Penalty", &s_ilParams.magnitudeTuning.moveSpeedPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Fatigue Penalty", &s_ilParams.magnitudeTuning.fatiguePenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Arm Condition Penalty", &s_ilParams.magnitudeTuning.armConditionPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Strength Bonus", &s_ilParams.magnitudeTuning.strengthBonus, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Crouch Bonus", &s_ilParams.magnitudeTuning.crouchBonus, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Combat Pressure Penalty", &s_ilParams.magnitudeTuning.combatPressurePenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Magnitude: Power Armor Bonus", &s_ilParams.magnitudeTuning.powerArmorBonus, 0.f, 1.f, "%.2f");
+
+                    ImGui::Spacing();
+                    ImGui::TextDisabled("Tau Scaling (multiplies ampSmoothingTau):");
+                    changed |= ImGui::SliderFloat("Tau: Weapon Weight Penalty", &s_ilParams.tauTuning.weaponWeightPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Arm Armor Weight Penalty", &s_ilParams.tauTuning.armWeightPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Move Speed Penalty", &s_ilParams.tauTuning.moveSpeedPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Fatigue Penalty", &s_ilParams.tauTuning.fatiguePenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Arm Condition Penalty", &s_ilParams.tauTuning.armConditionPenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Strength Bonus", &s_ilParams.tauTuning.strengthBonus, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Crouch Bonus", &s_ilParams.tauTuning.crouchBonus, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Combat Pressure Penalty", &s_ilParams.tauTuning.combatPressurePenalty, 0.f, 1.f, "%.2f");
+                    changed |= ImGui::SliderFloat("Tau: Power Armor Bonus", &s_ilParams.tauTuning.powerArmorBonus, 0.f, 1.f, "%.2f");
 
                     if (changed) {
                         InstabilityLayer::SetParams(s_ilParams);

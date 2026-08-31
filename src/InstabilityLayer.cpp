@@ -18,6 +18,11 @@
 #include "StrafeRoll.h"
 #include "WaterRaise.h"
 #include "MathUtils.h"
+#include "WeightScaling.h"
+#include "SpecialScaling.h"
+#include "FatigueSystem.h"
+#include "MovementScaling.h"
+#include "Flinch.h"
 
 namespace
 {
@@ -63,7 +68,46 @@ namespace
 	float s_dbgRoll{ 0.f };
 	float s_dbgPitch{ 0.f };
 	float s_dbgYaw{ 0.f };
+	float s_dbgMagnitudeMult{ 1.f };
+	float s_dbgTauMult{ 1.f };
+	float s_dbgWeaponWeightLerp{ 0.f };
+	float s_dbgArmArmorWeightLerp{ 0.f };
+	float s_dbgStrengthBonus{ 0.f };
+	float s_dbgApRatio{ 1.f };
+	float s_dbgArmCondition{ 1.f };
+	float s_dbgSpeedFactor{ 0.f };
+	bool  s_dbgCrouchActive{ false };
+	float s_dbgCombatPressure{ 0.f };
+	bool  s_dbgInPowerArmor{ false };
 #endif
+
+	// Multiplicative "provider multiplier" (SharedTuning.h's kImpulseWeaponPenaltyFrac_Heavy
+	// pattern: result = base * (1 + frac * lerp)) driven by the same contributor set ClipSpeed's
+	// UpdateRampWindow reads. No ForceRefresh() here — Tick() runs every frame already, so this
+	// reads whatever WeightScaling/SpecialScaling already cache each frame.
+	float ComputeContributorMult(const InstabilityLayer::ScalingTuning& t)
+	{
+		const float weaponLerp     = std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f);
+		const float armLerp        = std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f);
+		const float strBonus       = SpecialScaling::GetStrengthLerp();
+		const float apRatio        = FatigueSystem::GetAPRatio();
+		const float armCond        = FatigueSystem::GetArmConditionFactor();
+		const float speedFactor    = std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f);
+		const bool  crouching      = MovementScaling::IsCrouching();
+		const bool  inPowerArmor   = SpecialScaling::IsInPowerArmor();
+		const float combatPressure = Flinch::GetCombatPressure();
+
+		return 1.0f
+		    + weaponLerp * t.weaponWeightPenalty
+		    + armLerp * t.armWeightPenalty
+		    + speedFactor * t.moveSpeedPenalty
+		    + (1.0f - apRatio) * t.fatiguePenalty
+		    + (1.0f - armCond) * t.armConditionPenalty
+		    + combatPressure * t.combatPressurePenalty
+		    - strBonus * t.strengthBonus
+		    - (crouching ? t.crouchBonus : 0.f)
+		    - (inPowerArmor ? t.powerArmorBonus : 0.f);
+	}
 }
 
 namespace InstabilityLayer
@@ -246,8 +290,19 @@ namespace InstabilityLayer
 		RE::NiPoint3 crouchTrans;
 		RE::NiMatrix3 crouchRot;
 		CrouchLower::GetNodeContribution(crouchTrans, crouchRot);
-		crouchTrans = crouchTrans * s_params.weightCrouchLower;
-		crouchRot = WeightRot(crouchRot, s_params.weightCrouchLower);
+		// Runtime-only compensation on top of the user-configured weightCrouchLower (kept at its
+		// desired value, e.g. 2.5, in InstabilityLayer.h) — reverses the effect of
+		// s_params.magnitudeTuning.crouchBonus specifically on CrouchLower's own contribution,
+		// since that bonus otherwise suppresses the WHOLE oscillator's magnitude (not
+		// per-contributor) for the exact same MovementScaling::IsCrouching() span CrouchLower's
+		// held crouched-state contribution occupies. Derived live so it tracks crouchBonus even
+		// if retuned via the overlay, rather than a fixed compile-time bump.
+		const float crouchWeightCompensation = MovementScaling::IsCrouching()
+			? 1.0f / (std::max)(1.0f - s_params.magnitudeTuning.crouchBonus, 0.01f)
+			: 1.0f;
+		const float effectiveCrouchWeight = s_params.weightCrouchLower * crouchWeightCompensation;
+		crouchTrans = crouchTrans * effectiveCrouchWeight;
+		crouchRot = WeightRot(crouchRot, effectiveCrouchWeight);
 
 		RE::NiPoint3 leanTrans;
 		RE::NiMatrix3 leanRot;
@@ -374,18 +429,24 @@ namespace InstabilityLayer
 		const float ampMultRawRot   = MathUtils::SmoothStep01(externalSpeedRot / s_params.externalRefSpeedRot);
 		const float ampMultRaw = (std::max)(ampMultRawTrans, ampMultRawRot);
 
+		// Player-state contributor scaling (see ScalingTuning's doc comment in
+		// InstabilityLayer.h) — separate multipliers for oscillator magnitude and amp-smoothing
+		// tau, each applied against its own configured value as the base, unclamped.
+		const float magnitudeMult = ComputeContributorMult(s_params.magnitudeTuning);
+		const float tauMult = ComputeContributorMult(s_params.tauTuning);
+
 		// One-pole toward the raw target — deliberately decouples the oscillator's felt intensity
 		// from being an instantaneous slave to the (frame-to-frame noisy) external speed signal.
-		const float smoothAlpha = std::clamp(dtSafe / (std::max)(s_params.ampSmoothingTau, 1e-3f), 0.f, 1.f);
+		const float smoothAlpha = std::clamp(dtSafe / (std::max)(s_params.ampSmoothingTau * tauMult, 1e-3f), 0.f, 1.f);
 		s_ampMultSmoothed += (ampMultRaw - s_ampMultSmoothed) * smoothAlpha;
 
 		if (kEnabled) {
 			s_phase1 = std::fmod(s_phase1 + s_params.oscFreqPrimary * kTwoPi * a_dt, kTwoPi);
 			s_phase2 = std::fmod(s_phase2 + s_params.oscFreqSecond * kTwoPi * a_dt, kTwoPi);
 
-			const float roll  = s_ampMultSmoothed * MathUtils::DegToRad(s_params.maxOscRollDeg)  * std::sin(s_phase1);
-			const float pitch = s_ampMultSmoothed * MathUtils::DegToRad(s_params.maxOscPitchDeg) * std::sin(s_phase2);
-			const float yaw   = s_ampMultSmoothed * MathUtils::DegToRad(s_params.maxOscYawDeg)   * std::cos(s_phase1);
+			const float roll  = s_ampMultSmoothed * MathUtils::DegToRad(s_params.maxOscRollDeg  * magnitudeMult) * std::sin(s_phase1);
+			const float pitch = s_ampMultSmoothed * MathUtils::DegToRad(s_params.maxOscPitchDeg * magnitudeMult) * std::sin(s_phase2);
+			const float yaw   = s_ampMultSmoothed * MathUtils::DegToRad(s_params.maxOscYawDeg   * magnitudeMult) * std::cos(s_phase1);
 
 			s_oscRot = MathUtils::GetCameraRotationMatrix(roll, pitch, yaw);
 
@@ -421,6 +482,17 @@ namespace InstabilityLayer
 		s_dbgFireGated = fireGated;
 		s_dbgAnimGateOpen = animGateOpen;
 		s_dbgAmpMultRaw = ampMultRaw;
+		s_dbgMagnitudeMult = magnitudeMult;
+		s_dbgTauMult = tauMult;
+		s_dbgWeaponWeightLerp = std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f);
+		s_dbgArmArmorWeightLerp = std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f);
+		s_dbgStrengthBonus = SpecialScaling::GetStrengthLerp();
+		s_dbgApRatio = FatigueSystem::GetAPRatio();
+		s_dbgArmCondition = FatigueSystem::GetArmConditionFactor();
+		s_dbgSpeedFactor = std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f);
+		s_dbgCrouchActive = MovementScaling::IsCrouching();
+		s_dbgCombatPressure = Flinch::GetCombatPressure();
+		s_dbgInPowerArmor = SpecialScaling::IsInPowerArmor();
 #endif
 	}
 
@@ -471,6 +543,17 @@ namespace InstabilityLayer
 			.currentRoll = s_dbgRoll,
 			.currentPitch = s_dbgPitch,
 			.currentYaw = s_dbgYaw,
+			.magnitudeMult = s_dbgMagnitudeMult,
+			.tauMult = s_dbgTauMult,
+			.weaponWeightLerp = s_dbgWeaponWeightLerp,
+			.armArmorWeightLerp = s_dbgArmArmorWeightLerp,
+			.strengthBonus = s_dbgStrengthBonus,
+			.apRatio = s_dbgApRatio,
+			.armCondition = s_dbgArmCondition,
+			.speedFactor = s_dbgSpeedFactor,
+			.crouchActive = s_dbgCrouchActive,
+			.combatPressure = s_dbgCombatPressure,
+			.inPowerArmor = s_dbgInPowerArmor,
 		};
 	}
 #endif
