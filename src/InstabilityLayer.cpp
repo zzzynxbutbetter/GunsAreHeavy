@@ -154,8 +154,10 @@ namespace InstabilityLayer
 		//        functionally distinct clips, not one)
 		//      - RelaxedLower::IsTransitioning() (NOT IsActive() — that's the raw toggle state, held
 		//        for the whole duration relaxed-lower is on, not just the brief spring transition)
-		//      - ReloadADSHold::IsActive() || IsLingering() (NOT the full IsExiting() — same pairing
-		//        CameraHooks.cpp's own ADS-follower gate chain already uses and has confirmed correct)
+		//      - ReloadADSHold::IsActive() (NOT the full IsExiting() — same pairing CameraHooks.cpp's
+		//        own ADS-follower gate chain already uses and has confirmed correct), further reduced
+		//        by !IsInBeginTransition() below — see the fire/stance-transition-style suppression
+		//        note further down for why ReloadADSHold gets its own extra exclusion on top of this
 		//      - SprintTransition::IsTracking() (NOT IsExiting() — same precedent)
 		//      - CameraHooks::IsADSTracking() (the ADS follower's own "actively smoothing" signal)
 		//    Stance-transition and fire gating (below) are layered on TOP of this as an extra guard —
@@ -220,7 +222,17 @@ namespace InstabilityLayer
 		const bool clipDrawGate = ClipSpeed::IsDrawActive() || ClipSpeed::IsSheatheActive();
 		const bool clipReloadGate = ClipSpeed::IsReloadActive();
 		const bool relaxedLowerGate = RelaxedLower::IsTransitioning();
-		const bool reloadHoldGate = ReloadADSHold::IsActive() || ReloadADSHold::IsLingering();
+		// Both of ReloadADSHold's masking-only windows are excluded here — neither is genuine motion
+		// worth reflecting in oscillation, and both directly fight the negation they exist to apply:
+		//   - IsInBeginTransition() (kReloadHold_BeginTransitionSec, 0.25s): the full-negation plateau
+		//     masking the engine's own ADS->hipfire pose blend right as the hold engages.
+		//   - IsLingering() (kReloadHoldExit_LingerSec, 0.25s) is dropped from this gate entirely
+		//     (previously "IsActive() || IsLingering()") — the exit linger is ALSO full negation,
+		//     masking the post-reload settle motion.
+		// The remaining portion of the active hold — the kReloadHold_BlendWindowSec ramp down to the
+		// sustain floor, where the reload's own tactile arm motion is deliberately let through — still
+		// gates this open normally.
+		const bool reloadHoldGate = ReloadADSHold::IsActive() && !ReloadADSHold::IsInBeginTransition();
 		const bool sprintGate = SprintTransition::IsTracking();
 		const bool adsFollowerGate = CameraHooks::IsADSTracking();
 		const bool animGateOpen = clipDrawGate || clipChamberGate || clipReloadGate ||

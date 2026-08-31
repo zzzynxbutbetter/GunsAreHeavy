@@ -387,6 +387,7 @@ namespace ReloadADSHold
 
 	bool IsActive()               { return s_active; }
 	bool IsExiting()               { return s_exiting; }
+	bool IsInBeginTransition()     { return s_active && s_easeTimer < kReloadHold_BeginTransitionSec; }
 	bool IsLingering()             { return s_exiting && s_exitTimer < s_exitLingerSec; }
 	bool IsSuppressedThisReload()  { return s_suppressedThisReload; }
 

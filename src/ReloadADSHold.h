@@ -118,6 +118,15 @@ namespace ReloadADSHold
 	bool IsActive();
 	bool IsExiting();
 
+	// True while IsActive() AND still within the initial kReloadHold_BeginTransitionSec plateau
+	// (the full-negation window masking the engine's own ADS->hipfire pose blend right as the
+	// hold engages). Distinguishes that plateau from the rest of the active hold (the
+	// kReloadHold_BlendWindowSec ramp down to the sustain floor, where the reload's own tactile
+	// arm motion is deliberately let through) — InstabilityLayer uses this, alongside
+	// IsLingering(), to keep BOTH of ReloadADSHold's masking-only windows from feeding its
+	// oscillation, while still letting the genuine post-plateau reload motion do so.
+	bool IsInBeginTransition();
+
 	// True while IsExiting() AND still within the initial full-negation linger portion of the
 	// exit (kReloadHoldExit_LingerSec for End(); always false for CancelForPlayerRelease(), which
 	// has no linger). Distinguishes "still deliberately masking all motion" from "decaying toward
