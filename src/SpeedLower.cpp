@@ -32,7 +32,7 @@ namespace
 
     float SpeedFactor(float speed) noexcept
     {
-        const float threshold = MovementScaling::GetMovingThreshold() * 10.0f;
+        const float threshold = MovementScaling::GetMovingThreshold();
         const float speedMax  = MovementScaling::GetRefSpeed();
 
         if (speed <= threshold) return 0.f;
@@ -146,7 +146,7 @@ namespace SpeedLower
 
         s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f);
 
-        const float lateralTarget = RaiseSuppression::IsSuppressed()
+        const float lateralTarget = (RaiseSuppression::IsSuppressed() || RelaxedLower::IsActive())
             ? 0.f
             : MovementScaling::GetStrafeFactor() * kMaxStrafeLateral * SpecialScaling::GetLoweringMagnitudeMult();
         const float lateralBaseK = s_fastRaiseActive ? kSpringK_Fast : kSpringK_Strafe;
