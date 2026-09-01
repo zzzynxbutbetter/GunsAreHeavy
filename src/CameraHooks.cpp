@@ -1164,12 +1164,6 @@ namespace
 				// higher reading, just without re-logging/re-capturing on bit-noise every frame.
 				const bool healUpward = s_stanceRestValid && raw.pos.z > s_stanceRestPos.z + 0.001f;
 				if (!s_stanceRestValid || healUpward) {
-					F4SE::log::info(
-						"CameraHooks: stance rest pose {} at ({:.4f},{:.4f},{:.4f}) (previous z {:.4f})",
-						healUpward ? "RE-captured, healed upward" : "captured",
-						raw.pos.x, raw.pos.y, raw.pos.z,
-						s_stanceRestValid ? s_stanceRestPos.z : 0.f);
-
 					s_stanceRestPos   = raw.pos;
 					s_stanceRestValid = true;
 				}
@@ -1284,8 +1278,6 @@ namespace
 						if (stance == 1u && !s_crouchVecValid && MathUtils::LenSq(s_crouchNeg) > 1.f) {
 							s_crouchVec      = s_crouchNeg * -1.f;
 							s_crouchVecValid = true;
-							F4SE::log::info("CameraHooks: crouch vector learned = ({:.3f},{:.3f},{:.3f})",
-								s_crouchVec.x, s_crouchVec.y, s_crouchVec.z);
 						}
 
 						if (s_crouchVecValid) {
@@ -1297,15 +1289,7 @@ namespace
 							// at its new stance pose. If it isn't, the window is closing before the
 							// bone arrives, and the leftover shows up as a visible step — which means
 							// TransitionTuning::Stance::kCrouchTransitionSec is wrong for this rig, not that the snap is at
-							// fault. Loud, because it would otherwise self-correct silently.
-							const float snapErr = std::sqrt(MathUtils::DistSq(s_crouchNeg, snapTo));
-							if (snapErr > 0.5f) {
-								F4SE::log::warn(
-									"CameraHooks: crouch window closed {:.2f} units short of the stance pose "
-									"(kCrouchTransitionSec={:.2f}s may not match this rig)",
-									snapErr, TransitionTuning::Stance::kCrouchTransitionSec);
-							}
-
+							// fault.
 							s_crouchNeg = snapTo;
 						} else if (stance != 1u) {
 							s_crouchNeg = { 0.f, 0.f, 0.f };
@@ -2127,6 +2111,6 @@ namespace CameraHooks
 		MH_CreateHook(reinterpret_cast<void*>(locUpdates.address()), reinterpret_cast<void*>(&HookedRunActorUpdates), reinterpret_cast<void**>(&s_origRunActorUpdates));
 		MH_EnableHook(reinterpret_cast<void*>(locUpdates.address()));
 
-		F4SE::log::info("CameraHooks::Install - Hooked 1stPerson Rendering and Skeleton Proxy Logic");
+		F4SE::log::info("CameraHooks::Install - ready");
 	}
 }

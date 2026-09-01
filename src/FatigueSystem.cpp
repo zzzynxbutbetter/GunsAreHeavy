@@ -220,7 +220,6 @@ namespace
 
 		RE::ActorValueInfo* avi = GetAPActorValue();
 		if (!avi) {
-			F4SE::log::error("FatigueSystem::DrainAP - ActorValueInfo (AP) not found");
 			return;
 		}
 
@@ -246,9 +245,6 @@ namespace
 			// ---- Stationary ADS ----
 			if (s_frozenAP < 0.f) {
 				s_frozenAP = currentAP;
-				F4SE::log::info(
-					"FatigueSystem::DrainAP - stationary latch {:.1f} AP [crouch={}]",
-					s_frozenAP, MovementScaling::IsCrouching());
 			}
 
 			// Stationary ADS: freeze vanilla regen entirely, then apply
@@ -280,7 +276,6 @@ namespace
 		// ---- Moving ADS ----
 		if (s_frozenAP >= 0.f) {
 			s_frozenAP = -1.f;
-			F4SE::log::info("FatigueSystem::DrainAP - latch cleared (now moving)");
 		}
 
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -327,14 +322,7 @@ void FatigueSystem::Install()
 	s_dbgLegMult = 1.f;
 #endif
 
-	F4SE::log::info(
-		"FatigueSystem::Install - ready "
-		"(stand stationary: frozen | stand jog: {:.1f} AP/s drain | stand run: {:.0f} AP/s drain | "
-		"crouch stationary: +{:.0f}% of true vanilla regen | crouch jog: {:.2f} AP/s drain)",
-		kMovementDrainRate * (250.f / MovementScaling::GetRefSpeed()),
-		kMovementDrainRate,
-		FatigueSystem::kCrouchFatigueRateFrac * 100.f,
-		kMovementDrainRate * (250.f / MovementScaling::GetRefSpeed()) * FatigueSystem::kCrouchFatigueRateFrac);
+	F4SE::log::info("FatigueSystem::Install - ready");
 }
 
 
@@ -343,7 +331,6 @@ void FatigueSystem::SetADS(bool a_active)
 	if (s_adsActive == a_active) return;
 	s_adsActive = a_active;
 	s_frozenAP  = -1.f;  // re-latch on next stationary tick
-	F4SE::log::info("FatigueSystem::SetADS - ADS {}", a_active ? "active (drain ON)" : "inactive (drain OFF)");
 }
 
 void FatigueSystem::Tick(float a_dt)

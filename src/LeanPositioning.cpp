@@ -74,7 +74,7 @@ namespace LeanPositioning
         if (s_leanMaxRad < 0.001f)
             s_leanMaxRad = MathUtils::DegToRad(kDefaultLeanMaxDeg);
         Reset();
-        F4SE::log::info("LeanPositioning::Install - leanMax={:.1f}deg", leanMaxDeg);
+        F4SE::log::info("LeanPositioning::Install - ready");
     }
 
     void Tick(float dt)

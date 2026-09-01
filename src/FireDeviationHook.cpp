@@ -151,10 +151,6 @@ namespace
 					a_data->zAngle = newZAngle;
 					devRollForDebug  = newXAngle - baseXAngle;
 					devPitchForDebug = newZAngle - baseZAngle;
-
-					F4SE::log::trace(
-						"[FDH] deviated xAngle {:.4f}->{:.4f} zAngle {:.4f}->{:.4f}",
-						baseXAngle, newXAngle, baseZAngle, newZAngle);
 				}
 
 				// 6. Neutralize the engine's artificial weapon inaccuracy (spread) in 1st person.
@@ -213,9 +209,6 @@ void FireDeviationHook::Install()
 	REL::Relocation<LaunchFn_t> launchFn{ kLaunchID };
 
 	const auto fnAddr = launchFn.address();
-	F4SE::log::info(
-		"FireDeviationHook: launch fn offset={:X} addr={:016X}",
-		kLaunchID.offset(), fnAddr);
 
 	// MH_Initialize is safe to call multiple times.
 	const MH_STATUS initStatus = MH_Initialize();
@@ -250,11 +243,6 @@ void FireDeviationHook::Install()
 
 	s_hooked = true;
 
-	F4SE::log::info(
-		"FireDeviationHook::Install - hooked Projectile launch via MinHook "
-		"(REL::ID 0x{:X} addr={:016X} trampoline={:016X})",
-		std::uint32_t{ 0x16292E },
-		fnAddr,
-		reinterpret_cast<std::uintptr_t>(s_origLaunch));
+	F4SE::log::info("FireDeviationHook::Install - ready");
 }
 

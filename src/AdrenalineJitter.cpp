@@ -100,7 +100,7 @@ void AdrenalineJitter::Install()
 
 	if (!tryFind(dh->compiledFileCollection.files) &&
 	    !tryFind(dh->compiledFileCollection.smallFiles)) {
-		F4SE::log::info("AdrenalineJitter::Install — AdrenalineRedone.esp not found; jitter disabled");
+		F4SE::log::info("AdrenalineJitter::Install - AdrenalineRedone.esp not found; jitter disabled");
 		return;
 	}
 
@@ -111,16 +111,13 @@ void AdrenalineJitter::Install()
 	s_adrenalineAV = avForm ? avForm->As<RE::ActorValueInfo>() : nullptr;
 
 	if (s_adrenalineAV) {
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		const float initialRank = player ? player->GetActorValue(*s_adrenalineAV) : -1.f;
-		F4SE::log::info("AdrenalineJitter::Install — HC_Adrenaline AV resolved ({:08X}); "
-		                "initial rank={:.0f}", kAVFormID, initialRank);
+		F4SE::log::info("AdrenalineJitter::Install - ready");
 	} else if (avForm) {
-		F4SE::log::warn("AdrenalineJitter::Install — form {:08X} is not ActorValueInfo (type={}); disabled",
+		F4SE::log::warn("AdrenalineJitter::Install - form {:08X} is not ActorValueInfo (type={}); disabled",
 		                kAVFormID, static_cast<int>(avForm->GetFormType()));
 		s_espFound = false;
 	} else {
-		F4SE::log::warn("AdrenalineJitter::Install — HC_Adrenaline ({:08X}) not in form DB; disabled",
+		F4SE::log::warn("AdrenalineJitter::Install - HC_Adrenaline ({:08X}) not in form DB; disabled",
 		                kAVFormID);
 		s_espFound = false;
 	}

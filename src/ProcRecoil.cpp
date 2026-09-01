@@ -70,7 +70,7 @@ namespace ProcRecoil
 
 		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kRecoil_Rot, params);
 		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kRecoil_Trans, params);
-		F4SE::log::info("[ProcRecoil] Installed with K={:.1f}, C_mult={:.1f}", kRecoilStiffness, kRecoilDamping);
+		F4SE::log::info("ProcRecoil::Install - ready");
 	}
 
 	void Tick(float a_dt)

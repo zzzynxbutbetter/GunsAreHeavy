@@ -180,10 +180,10 @@ namespace
 		s_aquagirlPerk = RE::TESForm::GetFormByID<RE::BGSPerk>(0x000E9453);
 
 		if (!s_sniperPerkRanks[0] || !s_sniperPerkRanks[1] || !s_sniperPerkRanks[2]) {
-			F4SE::log::warn("[SpecialScaling] Sniper perk form(s) not resolved — sway reduction will stay inactive");
+			F4SE::log::warn("SpecialScaling::Install - sniper perk form(s) not resolved; sway reduction will stay inactive");
 		}
 		if (!s_aquaboyPerk && !s_aquagirlPerk) {
-			F4SE::log::warn("[SpecialScaling] Aquaboy/Aquagirl perk forms not resolved — wet shiver mask will stay inactive");
+			F4SE::log::warn("SpecialScaling::Install - Aquaboy/Aquagirl perk forms not resolved; wet shiver mask will stay inactive");
 		}
 	}
 }
@@ -194,7 +194,7 @@ namespace SpecialScaling
 	{
 		ResolvePerkForms();
 		RefreshStats();
-		F4SE::log::info("[SpecialScaling] Installed with Curved Scaling (Exp={:.2f})", SharedTuning::kGlobalStatCurveExp);
+		F4SE::log::info("SpecialScaling::Install - ready");
 	}
 
 	void Update()

@@ -82,9 +82,6 @@ namespace
 			s_instantiateShader(player, data.effectShader, -1.0f, nullptr, useCameraController, cameraCtrlFlag, nullptr, false);
 			s_played = true;
 		}
-
-		if (s_played)
-			spdlog::info("[VignetteOverlay] Native Play() fired for GAH_VignetteRfct");
 	}
 
 	// Native equivalent of VignetteVFX.Stop(player).
@@ -147,12 +144,10 @@ void VignetteOverlay::Install()
 		s_vignetteRfct = static_cast<RE::BGSReferenceEffect*>(RE::TESForm::GetFormByID(fullID));
 	}
 
-	if (s_vignetteRfct) {
-		F4SE::log::info("[VignetteOverlay] Resolved GAH_VignetteRfct from GunsAreHeavy.esp: FormID={:08X}",
-			s_vignetteRfct->formID);
-	} else {
-		F4SE::log::warn("[VignetteOverlay] GAH_VignetteRfct (GunsAreHeavy.esp:0x002) not found!");
+	if (!s_vignetteRfct) {
+		F4SE::log::warn("VignetteOverlay::Install - GAH_VignetteRfct (GunsAreHeavy.esp:0x002) not found!");
 	}
+	F4SE::log::info("VignetteOverlay::Install - ready");
 }
 
 void VignetteOverlay::Invalidate()
@@ -194,8 +189,6 @@ void VignetteOverlay::UpdateAlpha(float a_level)
 				s_shaderProp.reset(FindShaderProp(vigNode));
 				if (s_shaderProp) {
 					s_nodeLookupFailed = false;
-					spdlog::info("[VignetteOverlay] Cached shader property: {}",
-						s_shaderProp->GetRTTI() ? s_shaderProp->GetRTTI()->name : "?");
 				}
 			}
 		}
@@ -205,8 +198,6 @@ void VignetteOverlay::UpdateAlpha(float a_level)
 			// behind a vignette that stays invisible despite a nonzero alpha budget.
 			if (s_played && !s_nodeLookupFailed) {
 				s_nodeLookupFailed = true;
-				spdlog::warn("[VignetteOverlay] Node '{}' not found under firstPerson3D despite Play() having fired",
-					kVigNodeName);
 			}
 			return;
 		}

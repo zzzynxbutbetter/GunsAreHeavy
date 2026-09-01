@@ -33,8 +33,7 @@ namespace SkeletonUtils
 			inserted->local.scale = 1.0f;
 
 			inserted->AttachChild(a_target, true);
-			
-			F4SE::log::info("SkeletonUtils - Created and inserted proxy bone '{}' as parent of '{}'", a_name, a_target->name.c_str());
+
 			return inserted;
 		} else {
 			// If already inserted, ensure the target is still its child (safeguard against skeleton resets)
@@ -44,7 +43,6 @@ namespace SkeletonUtils
 					parent->AttachChild(inserted, true);
 				}
 				inserted->AttachChild(a_target, true);
-				F4SE::log::info("SkeletonUtils - Restored proxy bone '{}' as parent of '{}' after hierarchy reset", a_name, a_target->name.c_str());
 			}
 		}
 		return inserted;

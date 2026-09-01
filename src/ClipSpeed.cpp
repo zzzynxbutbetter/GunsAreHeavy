@@ -765,9 +765,7 @@ namespace ClipSpeed
 
 	void Arm()
 	{
-		if (!s_armed.exchange(true)) {
-			F4SE::log::info("ClipSpeed: armed (diagnostics will run on subsequent draws)");
-		}
+		s_armed = true;
 	}
 
 	void DumpPlayerGraphState(const char* a_tag)
@@ -777,40 +775,25 @@ namespace ClipSpeed
 			return;
 		}
 
-		F4SE::log::info("==== ClipSpeed::DumpPlayerGraphState [{}] ====", Safe(a_tag));
-
 		RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
 		auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
 		if (!holder->GetAnimationGraphManagerImpl(manager) || !manager) {
-			F4SE::log::info("  no BSAnimationGraphManager");
 			return;
 		}
 
 		auto* mgr = manager.get();
-		F4SE::log::info("  graphCount={} activeGraph={}", mgr->graphCount, mgr->activeGraph);
 
 		for (std::uint32_t g = 0; g < mgr->graphCount && g < 8; ++g) {
 			auto* bshkb = mgr->GetGraph(g);
 			if (!bshkb) {
-				F4SE::log::info("  [graph {}] null BShkbAnimationGraph", g);
 				continue;
 			}
 			auto* behavior = bshkb->GetBehaviorGraph();
 			if (!behavior || !behavior->activeNodes) {
-				F4SE::log::info("  [graph {}] null behavior/activeNodes", g);
 				continue;
 			}
-			int clipCount = 0;
-			ForEachActiveClip(behavior, [&](RE::hkbClipGenerator* clip, std::int32_t i) {
-				F4SE::log::info("  [g{} node {}] CLIP anim='{}' speed={:.3f} mode={} enforced={:.3f}",
-					g, i, Safe(clip->animationName.data()), clip->playbackSpeed,
-					static_cast<int>(clip->mode), clip->enforcedDuration);
-				++clipCount;
-			});
-			F4SE::log::info("  [graph {}] {} clip generator(s)", g, clipCount);
+			ForEachActiveClip(behavior, [&](RE::hkbClipGenerator*, std::int32_t) {});
 		}
-
-		F4SE::log::info("==== end DumpPlayerGraphState ====");
 	}
 
 #ifdef GUNSAREHEAVY_OVERLAY

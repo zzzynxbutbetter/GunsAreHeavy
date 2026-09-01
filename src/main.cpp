@@ -52,7 +52,6 @@ namespace
 			// The current session's 3D world is still live at this point — tear
 			// down any injected inertia node before the scene is destroyed.
 		case F4SE::MessagingInterface::kPreLoadGame:
-			F4SE::log::info("{} - kPreLoadGame", Plugin::Name);
 			VignetteOverlay::Invalidate();
 			WetShiver::SetWorldReady(false);  // suppress the acoustic-space scan during teardown/load
 			break;
@@ -95,7 +94,6 @@ namespace
 			ViewmodelDoF::Initialize();
 			VignetteOverlay::Install();
 			LimbPainOverride::Install();
-			F4SE::log::info("main.cpp - Calling FidgetSound::Install()...");
 			FidgetSound::Install();
 			AdrenalineJitter::Install();
 			ProximityBrace::Install();
@@ -107,13 +105,11 @@ namespace
 			break;
 
 		case F4SE::MessagingInterface::kPostLoadGame:
-			F4SE::log::info("{} - kPostLoadGame", Plugin::Name);
 			VignetteOverlay::Invalidate();
 			WetShiver::SetWorldReady(true);  // world fully loaded — safe to scan again (after settle)
 			break;
 
 		case F4SE::MessagingInterface::kNewGame:
-			F4SE::log::info("{} - kNewGame", Plugin::Name);
 			WetShiver::SetWorldReady(true);
 			break;
 

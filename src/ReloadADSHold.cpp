@@ -785,12 +785,7 @@ namespace ReloadADSHold
 
 		s_movementHooked = true;
 
-		F4SE::log::info(
-			"ReloadADSHold::Install - hooked IMovementPlayerControlsFilter::FilterControllerOutput "
-			"(filterAddr={:016X} orig={:016X} hook={:016X})",
-			filterAddr,
-			reinterpret_cast<std::uintptr_t>(s_origFilterControllerOutput),
-			hookAddr);
+		F4SE::log::info("ReloadADSHold::Install - ready");
 	}
 
 #ifdef GUNSAREHEAVY_OVERLAY

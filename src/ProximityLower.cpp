@@ -141,7 +141,7 @@ namespace ProximityLower
     void Install()
     {
         Reset();
-        F4SE::log::info("ProximityLower::Install");
+        F4SE::log::info("ProximityLower::Install - ready");
     }
 
     void Reset()

@@ -23,7 +23,6 @@ namespace
     {
         auto* form = RE::TESForm::GetFormByID<RE::BGSSoundDescriptorForm>(a_formID);
         if (!form) {
-            F4SE::log::warn("FidgetSound - form {:08X} not found", a_formID);
             return;
         }
 

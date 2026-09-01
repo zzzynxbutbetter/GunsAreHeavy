@@ -208,15 +208,6 @@ namespace
 
         s_cachedImpulseScale = ComputeImpulseScale();
 
-        // Diagnostic log to confirm PA pieces are being excluded from weight totals.
-        static bool s_lastInPA = false;
-        const bool inPA = SpecialScaling::IsInPowerArmor();
-        if (inPA != s_lastInPA) {
-            if (inPA) {
-                F4SE::log::info("WeightScaling::RefreshCache - Entered Power Armor. Calculated Under-Armor Weight: {:.1f} (Plating excluded)", s_totalArmorWeight);
-            }
-            s_lastInPA = inPA;
-        }
     }
 }
 

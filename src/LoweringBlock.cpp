@@ -59,7 +59,7 @@ namespace LoweringBlock
         REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE::PlayerCharacter[5] };
         NotifyAnimationGraphImplHook::func = vtable.write_vfunc(0x1, NotifyAnimationGraphImplHook::thunk);
 
-        F4SE::log::info("LoweringBlock: Hooks installed");
+        F4SE::log::info("LoweringBlock::Install - ready");
     }
 
     void Tick(float)

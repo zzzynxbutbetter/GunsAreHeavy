@@ -160,8 +160,6 @@ namespace InputBlockHooks
 				FillSyntheticSecondaryAttackEvent(syntheticRelease, false, a_queueHead);
 				haveSyntheticRelease = true;
 				s_waterCancelSent = true;
-				F4SE::log::info("InputBlockHooks: injecting synthetic SecondaryAttack release "
-					"(WaterRaise cancel, toggle-aim compatibility path)");
 			}
 		}
 
@@ -180,12 +178,8 @@ namespace InputBlockHooks
 					FillSyntheticSecondaryAttackEvent(syntheticRelease, false, a_queueHead);
 					haveSyntheticRelease = true;
 					s_awaitingHoldRestoreRelease = false;
-					F4SE::log::info("InputBlockHooks: injecting synthetic SecondaryAttack release "
-						"(hold-restore follow-up, toggle-aim compatibility path)");
 				} else if (s_holdRestoreTimeoutFrames >= kHoldRestoreTimeoutMaxFrames) {
 					s_awaitingHoldRestoreRelease = false;
-					F4SE::log::warn("InputBlockHooks: hold-restore follow-up release timed out "
-						"waiting for gunState to confirm aiming — giving up");
 				}
 			}
 		}
@@ -226,8 +220,6 @@ namespace InputBlockHooks
 				haveSyntheticPress = true;
 				s_awaitingHoldRestoreRelease = true;
 				s_holdRestoreTimeoutFrames = 0;
-				F4SE::log::info("InputBlockHooks: injecting synthetic SecondaryAttack press "
-					"(ReloadADSHold resume, toggle-aim compatibility path)");
 			}
 		}
 
@@ -311,16 +303,16 @@ namespace InputBlockHooks
 		if (MH_CreateHook(reinterpret_cast<LPVOID>(origAddr),
 						  reinterpret_cast<LPVOID>(HookedPerformInputProcessing),
 						  reinterpret_cast<LPVOID*>(&s_origPerformInputProcessing)) != MH_OK) {
-			F4SE::log::error("InputBlockHooks: Failed to create hook for PerformInputProcessing");
+			F4SE::log::error("InputBlockHooks::Install - MH_CreateHook failed for PerformInputProcessing");
 			return;
 		}
 
 		if (MH_EnableHook(reinterpret_cast<LPVOID>(origAddr)) != MH_OK) {
-			F4SE::log::error("InputBlockHooks: Failed to enable hook for PerformInputProcessing");
+			F4SE::log::error("InputBlockHooks::Install - MH_EnableHook failed for PerformInputProcessing");
 			return;
 		}
 
-		F4SE::log::info("InputBlockHooks::Install - Successfully hooked PerformInputProcessing");
+		F4SE::log::info("InputBlockHooks::Install - ready");
 	}
 
 	bool IsADSButtonHeld() { return s_adsButtonHeld; }

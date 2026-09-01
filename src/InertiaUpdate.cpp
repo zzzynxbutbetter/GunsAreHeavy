@@ -136,7 +136,6 @@ namespace
 							RE::BSTSmartPointer<RE::BSScript::Object> scriptObj;
 							if (bvm->FindBoundObject(handle, "Stentorious:ExplosionReactions:Quest", false, scriptObj, false)) {
 								s_explosionReactionQuest = q;
-								F4SE::log::info("InertiaUpdate — Found Explosion Reactions Quest: {} ({:08X})", q->GetFormEditorID(), q->formID);
 								break;
 							}
 						}
@@ -322,7 +321,6 @@ namespace
 			paramsOut = &s_explosionTransParams;
 			break;
 		default:
-			F4SE::log::error("InertiaUpdate::ResolveSpring - Invalid spring type!");
 			stateOut = nullptr;
 			paramsOut = nullptr;
 			break;

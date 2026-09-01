@@ -59,12 +59,10 @@ namespace LimbPainOverride
 			s_painkillerEffect = static_cast<RE::EffectSetting*>(RE::TESForm::GetFormByID(fullID));
 		}
 
-		if (s_painkillerEffect) {
-			F4SE::log::info("[LimbPainOverride] Resolved Effect_Painkillers from MAIM.esp: FormID={:08X}",
-				s_painkillerEffect->formID);
-		} else {
-			F4SE::log::warn("[LimbPainOverride] Effect_Painkillers (MAIM.esp:0xA7) not found!");
+		if (!s_painkillerEffect) {
+			F4SE::log::warn("LimbPainOverride::Install - Effect_Painkillers (MAIM.esp:0xA7) not found!");
 		}
+		F4SE::log::info("LimbPainOverride::Install - ready");
 
 		s_active = false;
 		s_frameCounter = 0;

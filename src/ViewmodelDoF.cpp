@@ -74,16 +74,16 @@ namespace ViewmodelDoF
 		}
 
 		auto logFormResult = [](RE::TESImageSpaceModifier* a_form, const char* a_edid, std::uint32_t a_localID) {
-			if (a_form) {
-				F4SE::log::info("[ViewmodelDoF] Resolved {} from GunsAreHeavy.esp: FormID={:08X}", a_edid, a_form->formID);
-			} else {
-				F4SE::log::warn("[ViewmodelDoF] {} (GunsAreHeavy.esp:0x{:X}) not found!", a_edid, a_localID);
+			if (!a_form) {
+				F4SE::log::warn("ViewmodelDoF::Initialize - {} (GunsAreHeavy.esp:0x{:X}) not found!", a_edid, a_localID);
 			}
 		};
 
 		logFormResult(s_viewmodelDoFImod,              "ViewmodelDoFImod",              0x004);
 		logFormResult(s_viewmodelADSDofImod,           "ViewmodelADSDofImod",           0x005);
 		logFormResult(s_viewmodelPersistentADSDofImod, "ViewmodelPersistentADSDofImod", 0x006);
+
+		F4SE::log::info("ViewmodelDoF::Initialize - ready");
 	}
 
 	void OnFire()

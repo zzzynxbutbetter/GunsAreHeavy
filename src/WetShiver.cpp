@@ -452,7 +452,6 @@ namespace
 	void SaveCallback(const F4SE::SerializationInterface* a_intfc)
 	{
 		if (!a_intfc->OpenRecord(kRecordType, kRecordVersion)) {
-			F4SE::log::warn("WetShiver: OpenRecord failed on save");
 			return;
 		}
 		a_intfc->WriteRecordData(&s_state, sizeof(s_state));
@@ -473,13 +472,8 @@ namespace
 				s_state.rainSoak         = std::clamp(s_state.rainSoak, 0.f, kRainGraceSeconds);
 				s_state.waterEnv         = std::clamp(s_state.waterEnv, 0.f, 1.f);
 				s_state.waterSoak        = std::clamp(s_state.waterSoak, 0.f, kWaterGraceSeconds);
-				F4SE::log::info("WetShiver: restored (rainEnv={:.3f}, waterEnv={:.3f})",
-					s_state.rainEnv, s_state.waterEnv);
-			} else {
-				// Wrong size/version (e.g. an older save) — keep defaults.
-				F4SE::log::warn("WetShiver: skipping record (read={} expected={} version={})",
-					read, sizeof(blob), version);
 			}
+			// else: wrong size/version (e.g. an older save) — keep defaults.
 		}
 	}
 
@@ -495,7 +489,7 @@ namespace
 
 void WetShiver::Install()
 {
-	F4SE::log::info("WetShiver::Install — enabled={}", kEnabled);
+	F4SE::log::info("WetShiver::Install - ready");
 }
 
 bool WetShiver::TryGetWaterHeightGame(float& outHeightGame)
@@ -518,7 +512,7 @@ void WetShiver::SetWorldReady(bool a_ready)
 void WetShiver::InitSerialization(const F4SE::SerializationInterface* a_intfc)
 {
 	if (!a_intfc) {
-		F4SE::log::error("WetShiver::InitSerialization — null serialization interface; "
+		F4SE::log::error("WetShiver::InitSerialization - null serialization interface; "
 		                 "rain cool-down will not persist across saves");
 		return;
 	}
@@ -528,7 +522,7 @@ void WetShiver::InitSerialization(const F4SE::SerializationInterface* a_intfc)
 	a_intfc->SetRevertCallback(RevertCallback);
 	a_intfc->SetSaveCallback(SaveCallback);
 	a_intfc->SetLoadCallback(LoadCallback);
-	F4SE::log::info("WetShiver::InitSerialization — co-save callbacks registered");
+	F4SE::log::info("WetShiver::InitSerialization - ready");
 }
 
 void WetShiver::Tick(float a_dt)

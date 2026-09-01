@@ -35,29 +35,6 @@ namespace
 
     static int   s_diagFrame = 0;  // periodic trace throttle
 
-    const char* BraceTypeName(ProximityBrace::BraceType t)
-    {
-        using BT = ProximityBrace::BraceType;
-        switch (t) {
-        case BT::kLedge:    return "kLedge";
-        case BT::kCorner:   return "kCorner";
-        case BT::kWall:     return "kWall";
-        case BT::kWallBack: return "kWallBack";
-        default:            return "kNone";
-        }
-    }
-
-    void LogBraceChange(ProximityBrace::BraceType prev, ProximityBrace::BraceType next)
-    {
-        F4SE::log::info(
-            "[ProximityBrace] {} -> {}  |  "
-            "l45={:.1f} r45={:.1f} l90={:.1f} r90={:.1f} back={:.1f} ledge={}",
-            BraceTypeName(prev), BraceTypeName(next),
-            s_slots[0].dist, s_slots[1].dist, s_slots[2].dist,
-            s_slots[3].dist, s_slots[4].dist,
-            s_slots[5].hit ? "YES" : "no");
-    }
-
     // Classify geometry from cached slot results.
     ProximityBrace::BraceType Classify() noexcept
     {
@@ -243,7 +220,7 @@ namespace ProximityBrace
     void Install()
     {
         Reset();
-        F4SE::log::info("ProximityBrace::Install");
+        F4SE::log::info("ProximityBrace::Install - ready");
     }
 
     void Reset()
@@ -313,7 +290,6 @@ namespace ProximityBrace
             } else {
                 const BraceType newBrace = Classify();
                 if (newBrace != s_currentBrace) {
-                    LogBraceChange(s_currentBrace, newBrace);
                     s_currentBrace = newBrace;
                 }
             }
@@ -328,12 +304,6 @@ namespace ProximityBrace
             s_buffFactor[i] += (target - s_buffFactor[i]) * std::min(1.0f, dt * kBuffBlendSpeed);
         }
 
-        // Periodic trace logging while buff is active (using Recoil channel as proxy for "any active")
-        if (s_buffFactor[0] > 0.01f && (s_diagFrame % 180 == 0)) {
-            F4SE::log::trace("[ProximityBrace] active={} buffs=({:.3f}, {:.3f}, {:.3f}, {:.3f}, {:.3f})",
-                BraceTypeName(s_currentBrace),
-                s_buffFactor[0], s_buffFactor[1], s_buffFactor[2], s_buffFactor[3], s_buffFactor[4]);
-        }
     }
 
     float GetStabilityBuff(SystemType a_system)

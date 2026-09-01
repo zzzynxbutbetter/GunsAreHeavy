@@ -514,12 +514,7 @@ void AnimEventHook::Install()
 
 	s_hooked = true;
 
-	F4SE::log::info(
-		"AnimEventHook::Install - hooked ProcessEvent and configured springs "
-		"(sink={:016X} orig={:016X} hook={:016X})",
-		sinkAddr,
-		reinterpret_cast<std::uintptr_t>(s_origProcessEvent),
-		hookAddr);
+	F4SE::log::info("AnimEventHook::Install - ready");
 }
 
 bool AnimEventHook::IsWeaponDrawn() { return s_weaponDrawn; }
