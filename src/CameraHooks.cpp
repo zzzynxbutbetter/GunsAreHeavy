@@ -2095,21 +2095,33 @@ namespace CameraHooks
 			return;
 		}
 
+		auto installHook = [](const char* a_name, void* a_target, void* a_hook, void** a_orig) {
+			const MH_STATUS createStatus = MH_CreateHook(a_target, a_hook, a_orig);
+			if (createStatus != MH_OK) {
+				F4SE::log::error("CameraHooks::Install - MH_CreateHook failed for {} ({})", a_name, MH_StatusToString(createStatus));
+				return;
+			}
+			const MH_STATUS enableStatus = MH_EnableHook(a_target);
+			if (enableStatus != MH_OK) {
+				F4SE::log::error("CameraHooks::Install - MH_EnableHook failed for {} ({})", a_name, MH_StatusToString(enableStatus));
+			}
+		};
+
 		REL::Relocation<uintptr_t> locCamLoc{ REL::ID(598404) };
-		MH_CreateHook(reinterpret_cast<void*>(locCamLoc.address()), reinterpret_cast<void*>(&HookedSet1stPersonCameraLocation), reinterpret_cast<void**>(&s_origSet1stPersonCameraLocation));
-		MH_EnableHook(reinterpret_cast<void*>(locCamLoc.address()));
+		installHook("Set1stPersonCameraLocation", reinterpret_cast<void*>(locCamLoc.address()),
+			reinterpret_cast<void*>(&HookedSet1stPersonCameraLocation), reinterpret_cast<void**>(&s_origSet1stPersonCameraLocation));
 
 		REL::Relocation<uintptr_t> locCamRot{ REL::ID(76526) };
-		MH_CreateHook(reinterpret_cast<void*>(locCamRot.address()), reinterpret_cast<void*>(&HookedMove1stPersonToOrigin), reinterpret_cast<void**>(&s_origMove1stPersonToOrigin));
-		MH_EnableHook(reinterpret_cast<void*>(locCamRot.address()));
+		installHook("Move1stPersonToOrigin", reinterpret_cast<void*>(locCamRot.address()),
+			reinterpret_cast<void*>(&HookedMove1stPersonToOrigin), reinterpret_cast<void**>(&s_origMove1stPersonToOrigin));
 
 		REL::Relocation<uintptr_t> locMuzzle{ REL::ID(1311341) };
-		MH_CreateHook(reinterpret_cast<void*>(locMuzzle.address()), reinterpret_cast<void*>(&HookedPosition3D), reinterpret_cast<void**>(&s_origMuzzleFlashPosition3D));
-		MH_EnableHook(reinterpret_cast<void*>(locMuzzle.address()));
+		installHook("MuzzleFlashPosition3D", reinterpret_cast<void*>(locMuzzle.address()),
+			reinterpret_cast<void*>(&HookedPosition3D), reinterpret_cast<void**>(&s_origMuzzleFlashPosition3D));
 
 		REL::Relocation<uintptr_t> locUpdates{ REL::ID(556439) };
-		MH_CreateHook(reinterpret_cast<void*>(locUpdates.address()), reinterpret_cast<void*>(&HookedRunActorUpdates), reinterpret_cast<void**>(&s_origRunActorUpdates));
-		MH_EnableHook(reinterpret_cast<void*>(locUpdates.address()));
+		installHook("RunActorUpdates", reinterpret_cast<void*>(locUpdates.address()),
+			reinterpret_cast<void*>(&HookedRunActorUpdates), reinterpret_cast<void**>(&s_origRunActorUpdates));
 
 		F4SE::log::info("CameraHooks::Install - ready");
 	}
