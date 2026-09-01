@@ -4,27 +4,6 @@
 
 namespace
 {
-    // ============================================================
-    //  TUNING PARAMETERS
-    // ============================================================
-
-    // ---- Global Speed Thresholds ----
-    // Reference speed / moving dead-zone are provider intrinsics — see SharedTuning::kRefSpeed /
-    // SharedTuning::kMovingThreshold.
-
-    // ---- Feature-specific response fracs have all moved to their owning features ----
-    //   sway speed/crouch   -> FatigueOscillator (kSwaySpeedPenaltyFrac / kCrouchSwayBonusFrac)
-    //   recoil speed/crouch  -> ProcRecoil (kRecoilSpeedPenaltyFrac / kCrouchRecoilBonusFrac)
-    //   lowering curve       -> SpeedLower (kLoweringCurveExp)
-    //   crouch AP flow rate  -> FatigueSystem (kCrouchFatigueRateFrac)
-    // MovementScaling now exposes only raw movement data. kCrouchBlendSpeed / kRefSpeed /
-    // kMovingThreshold are provider intrinsics — see SharedTuning.
-
-
-    // ============================================================
-    //  INTERNAL STATE & MATH
-    // ============================================================
-
     static float s_currentSpeed = 0.f;
     static float s_smoothedSpeed = 0.f; // rate-limited follower of s_currentSpeed; opt-in per consumer
     static float s_strafeFactor = 0.f;
@@ -49,9 +28,7 @@ namespace
             return;
         }
 
-        // Project world velocity onto player's local "Right" vector.
-        // FO4 Yaw (data.angle.z) is radians, 0 is North, increases CW.
-        // Right Vector = (cos(yaw), -sin(yaw))
+        // Project world velocity onto local "Right" — yaw is radians, 0=North, CW, so Right = (cos, -sin).
         const float yaw = a_player->data.angle.z;
         const float strafeSpeed = vel.x * std::cos(yaw) - vel.y * std::sin(yaw);
         a_outStrafeFactor = strafeSpeed / SharedTuning::kRefSpeed;

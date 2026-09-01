@@ -2,9 +2,7 @@
 
 namespace CrouchLower
 {
-    // Master enable switch for this feature. When false, Tick() short-circuits before any spring
-    // work or fidget-sound calls, and GetNodeContribution() returns zero/identity. Maps 1:1 to a
-    // future MCM toggle.
+    // Master enable switch. When false, Tick() short-circuits and GetNodeContribution() returns zero/identity.
     inline bool kEnabled = true;
 
     // ---- Tuning constants ----
@@ -19,10 +17,7 @@ namespace CrouchLower
     inline constexpr float kSpringK_Fast   = 400.0f;
     inline constexpr float kDampingRatio   = 1.1f; // over-damped zeta (C = 2*zeta*sqrt(K))
 
-    // ---- Spring stiffness scaling (K multiplier); applies to both kSpringK_Normal and kSpringK_Fast ----
-    // Mirrors RelaxedLower::GetStiffnessAndDamping / CQBAiming's ComputeEffectiveSpringK. Deliberately
-    // no crouch-blend multiplier — CrouchLower's own target is already gated on
-    // MovementScaling::IsCrouching(), so scaling K by "how crouched" on top of that is redundant.
+    // ---- Spring stiffness scaling (K multiplier); no crouch-blend term (target is already crouch-gated) ----
     inline constexpr float kWeightPenaltyFrac         = 0.40f; // max penalty at max weapon weight
     inline constexpr float kArmArmorWeightPenaltyFrac = 0.15f; // max penalty at max arm armor weight
     inline constexpr float kFatiguePenaltyFrac        = 0.40f; // max penalty at 0 AP
@@ -32,15 +27,13 @@ namespace CrouchLower
     inline constexpr float kCombatPressurePenaltyFrac = 0.60f; // fraction of K lost at 100% combat pressure
     inline constexpr float kPowerArmorBonusFrac       = 0.50f; // stiffness bonus in power armor
 
-    // If true, CrouchLower ignores sprint/fast-raise suppression (they no longer block crouch
-    // lowering). ADS still forces the weapon fully raised regardless — required for sight alignment.
+    // CrouchLower ignores sprint/fast-raise suppression (ADS still forces raised, for sight alignment).
     // Only this feature opts out for now — do NOT apply broadly.
     inline constexpr bool kIgnoreRaiseSuppression = true;
 
-    // Fidget / sound settle thresholds. Independent per-feature knobs (RelaxedLower/SpeedLower have
-    // their own); the default value coincides but each is tunable separately — do NOT re-merge.
-    inline constexpr float kLowerFidgetThreshold = 0.75f; // factor (0=raised,1=lowered) reached while lowering to fire the settle sound
-    inline constexpr float kRaiseFidgetThreshold = 0.25f; // factor fallen to while raising to fire the settle sound
+    // Independent per-feature knobs (RelaxedLower/SpeedLower have their own) — do NOT re-merge.
+    inline constexpr float kLowerFidgetThreshold = 0.75f;
+    inline constexpr float kRaiseFidgetThreshold = 0.25f;
 
     void Install();
     void Tick(float dt);
@@ -48,7 +41,6 @@ namespace CrouchLower
     void Reset();
     bool IsFastRaise();
 
-    // Writes the calculated transform contribution.
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate);
 
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -76,9 +68,7 @@ namespace CrouchLower
 		float combatPressureMult = 1.f;
 		float powerArmorMult = 1.f;
 
-		// Live max constants — exposed so the overlay's deflection bars scale against the real
-		// tuning constants instead of a hardcoded duplicate. Real applied value = crouchFactor *
-		// maxXxx (see GetNodeContribution).
+		// Real applied value = crouchFactor * maxXxx (see GetNodeContribution).
 		float maxRollAngle     = 0.f;
 		float maxPitchAngle    = 0.f;
 		float maxYawAngle      = 0.f;

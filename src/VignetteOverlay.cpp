@@ -13,20 +13,16 @@ namespace
 	static float                   s_lastAppliedAlpha = 0.f;
 	static bool                    s_nodeLookupFailed = false;
 
-	// ReferenceEffect::InstantiateTransientHitEffect<BGSArtObject/TESEffectShader, ...> —
-	// the two functions VisualEffect.Play() dispatches to depending on whether the RFCT
-	// form carries an art object or an effect shader (BGSReferenceEffect::Data, TESForms.h).
-	// Args mirror the decompiled dispatcher exactly: target, art/shader, duration,
-	// facingTarget, useCameraController (data.flags bit1), cameraCtrlFlag (data.flags
-	// bit2), attachNode (always null here), initFlag (always false here).
+	// ReferenceEffect::InstantiateTransientHitEffect<BGSArtObject/TESEffectShader, ...> — what
+	// VisualEffect.Play() dispatches to. Args mirror the decompiled dispatcher exactly — see
+	// ARCHITECTURE.md#VignetteOverlay.
 	using InstantiateArt_t    = void*(*)(RE::TESObjectREFR*, RE::BGSArtObject*, float, RE::TESObjectREFR*, bool, bool, RE::NiAVObject*, bool);
 	using InstantiateShader_t = void*(*)(RE::TESObjectREFR*, RE::TESEffectShader*, float, RE::TESObjectREFR*, bool, bool, RE::NiAVObject*, bool);
 	static REL::Relocation<InstantiateArt_t>    s_instantiateArt{ REL::ID(357908) };
 	static REL::Relocation<InstantiateShader_t> s_instantiateShader{ REL::ID(652173) };
 
 	// ProcessLists::FinishModelEffect/FinishShaderEffect — what VisualEffect.Stop() calls.
-	// ProcessLists has no CommonLibF4 layout; treated as an opaque "this" pointer that's
-	// only ever passed through, never dereferenced by us.
+	// ProcessLists has no CommonLibF4 layout; treated as an opaque "this" pointer, never dereferenced.
 	using FinishModelEffect_t  = void(*)(std::uintptr_t, RE::TESObjectREFR*, RE::BGSArtObject*);
 	using FinishShaderEffect_t = void(*)(std::uintptr_t, RE::TESObjectREFR*, RE::TESEffectShader*);
 	static REL::Relocation<FinishModelEffect_t>  s_finishModelEffect{ REL::ID(618000) };
@@ -60,10 +56,8 @@ namespace
 		return nullptr;
 	}
 
-	// Native equivalent of VignetteControl.psc's VignetteVFX.Play(player, -1.0, None).
-	// No-ops (and is retried by the next UpdateAlpha() call) if the player has no 3D yet —
-	// this mirrors the decompiled mem_VisualEffect_Play dispatcher's own gate exactly, so
-	// there's no guessing about when it's safe to fire.
+	// Native equivalent of VignetteControl.psc's VignetteVFX.Play(player, -1.0, None). No-ops
+	// (retried by the next UpdateAlpha() call) if the player has no 3D yet.
 	void Play()
 	{
 		if (!s_vignetteRfct || s_played) return;
@@ -193,9 +187,6 @@ void VignetteOverlay::UpdateAlpha(float a_level)
 			}
 		}
 		if (!s_shaderProp) {
-			// Node absent: either Play() hasn't attached it yet this session, or (if s_played is
-			// already true) the lookup genuinely failed — the latter is the concrete mechanism
-			// behind a vignette that stays invisible despite a nonzero alpha budget.
 			if (s_played && !s_nodeLookupFailed) {
 				s_nodeLookupFailed = true;
 			}
@@ -203,11 +194,7 @@ void VignetteOverlay::UpdateAlpha(float a_level)
 		}
 	}
 
-	// Deliberately does NOT reset s_shaderProp when alpha decays to 0 — the underlying node is
-	// a persistent, Play()-once overlay that never leaves the tree during normal play, so
-	// dropping the cache here just forces an unnecessary node-tree re-walk on the next
-	// re-trigger (confirmed source of a brief vignette dropout around rapid alpha cycling,
-	// e.g. ADS exit). Only root != s_lastRoot (above) or Invalidate() should ever re-acquire it.
+	// Deliberately does NOT reset s_shaderProp when alpha decays to 0 — see ARCHITECTURE.md#VignetteOverlay.
 	const float raw   = a_level / Flinch::kFlinchVignetteMaxLevel;
 	const float alpha = std::max(raw, 0.f) * kVignetteOverdriveGain;
 	s_shaderProp->SetMaterialAlpha(alpha);

@@ -1,14 +1,8 @@
 #pragma once
 
 // ============================================================
-//  AttachmentScaling — reads the equipped weapon instance's already-patched
-//  BGSAimModel (post-OMOD ApplyMods) vs. the base form's BGSAimModel, produces
-//  scale multipliers consumed by ProcRecoil.
-//
-//  Confirmed empirically (see F4SE log comparison of plain vs. compensated
-//  Combat Rifle): every equipped weapon instance gets its own distinct,
-//  mod-patched BGSAimModel, so no OMOD/Attach-Point enumeration or MUL+ADD
-//  property replay is needed — we just read the instance's final values.
+//  AttachmentScaling — reads the equipped weapon instance's post-OMOD BGSAimModel vs. the
+//  base form's, produces scale multipliers consumed by ProcRecoil. See ARCHITECTURE.md#AttachmentScaling.
 //
 //  Outputs:
 //  - Recoil Impulse Scale: AimModelRecoilMax/MinDegPerShot ratio -> ProcRecoil::controlScale
@@ -22,12 +16,8 @@ namespace AttachmentScaling
     inline constexpr float kAttachmentScaleMin = 0.1f;
     inline constexpr float kAttachmentScaleMax = 2.0f;
 
-    // AimModelRecoilShotsForRunaway is a small raw shot-count (often 1-10), not a smooth
-    // continuous stat like the Max/MinDegPerShot fields — a direct base/instance ratio blows up
-    // for lightly-modded weapons (e.g. 1 -> 6 shots is a 6x ratio despite being a minor buff).
-    // Instead the accum scale is a saturating function of the additive shot-count delta:
-    // scale = 1 / (1 + kRunawayAccumScaleFrac * (instShots - baseShots)), so each extra
-    // runaway-free shot buys a diminishing, bounded reduction rather than a raw multiplicative one.
+    // Saturating-function coefficient for the runaway shot-count delta, not a raw ratio — see
+    // ARCHITECTURE.md#AttachmentScaling.
     inline constexpr float kRunawayAccumScaleFrac = 0.10f;
 
     void Install();

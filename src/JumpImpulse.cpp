@@ -23,11 +23,8 @@ namespace
 	static float s_rotVelocity   = 0.f;
 	static bool  s_prevJumping   = false;
 
-	// Camera info updated each frame from CameraHooks.
-	// s_pivotForwardDepth / s_pivotVertOffset: weapon position in screen space for pivot compensation.
-	// s_worldDownInScreen: world-down unit vector expressed in screen space (X=right, Y=forward, Z=up).
-	//   Looking straight ahead: {0, 0, -1}  (down = screen-Z negative)
-	//   Looking straight down:  {0, +1, 0}  (down = screen-Y positive = away from player)
+	// s_worldDownInScreen: world-down unit vector in screen space (X=right, Y=forward, Z=up) — {0,0,-1}
+	// looking level, {0,+1,0} looking straight down. Updated each frame from CameraHooks.
 	static float       s_pivotForwardDepth  = 0.f;
 	static float       s_pivotVertOffset    = 0.f;
 	static RE::NiPoint3 s_worldDownInScreen = { 0.f, 0.f, -1.f };
@@ -69,7 +66,6 @@ namespace JumpImpulse
 	{
 		if (!kEnabled) return;
 
-		// Query jump state via character controller (same pattern as FatigueSystem).
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		bool isJumping = false;
 		if (player && player->currentProcess && player->currentProcess->middleHigh) {
@@ -82,7 +78,6 @@ namespace JumpImpulse
 
 		const float apRatio = FatigueSystem::GetAPRatio();
 
-		// Shared inputs for both spring K and impulse magnitude scaling below.
 		const float weaponLerp     = WeightScaling::GetWeaponWeightLerp();
 		const float armLerp        = WeightScaling::GetArmArmorWeightLerp();
 		const float strLerp        = SpecialScaling::GetStrengthLerp();
@@ -92,8 +87,7 @@ namespace JumpImpulse
 		const float combatPressure = Flinch::GetCombatPressure();
 		const bool  inPowerArmor   = SpecialScaling::IsInPowerArmor();
 
-		// Impulse magnitude: penalty weight/movement/fatigue/arm-condition/combat-pressure,
-		// bonus Strength/power-armor. Crouch deliberately excluded.
+		// Crouch deliberately excluded from both impulse magnitude and spring K below.
 		const float weightImpulseMult  = (1.0f + kWeightImpulsePenaltyFrac * weaponLerp) * (1.0f + kArmArmorWeightImpulsePenaltyFrac * armLerp);
 		const float moveImpulseMult    = 1.0f + kMoveImpulsePenaltyFrac * speedFactor;
 		const float fatigueImpulseMult = 1.0f + kFatigueImpulsePenaltyFrac * (1.0f - apRatio);
@@ -104,7 +98,6 @@ namespace JumpImpulse
 		const float impulseMult = weightImpulseMult * moveImpulseMult * fatigueImpulseMult * armCondImpulseMult
 		                         * strImpulseMult * powerArmorImpulseMult * combatPressureImpulseMult;
 
-		// Rising edge: apply impulse scaled by the composed multiplier (low AP/heavy weapon/etc = bigger kick).
 		const bool jumpEdge = isJumping && !s_prevJumping;
 		if (jumpEdge) {
 			s_transVelocity += kBaseImpulse    * impulseMult;
@@ -112,8 +105,6 @@ namespace JumpImpulse
 		}
 		s_prevJumping = isJumping;
 
-		// Spring K: penalty weight/movement/fatigue/arm-condition/combat-pressure, bonus
-		// Strength/power-armor. Crouch deliberately excluded.
 		const float weightKMult        = (1.0f - kWeightPenaltyFrac * weaponLerp) * (1.0f - kArmArmorWeightPenaltyFrac * armLerp);
 		const float strKMult           = 1.0f + kStrKBonusFrac * strLerp;
 		const float fatigueKMult       = 1.0f - kFatigueKPenaltyFrac * (1.0f - fKSpring);
@@ -148,12 +139,10 @@ namespace JumpImpulse
 
 		const float dtClamped = std::clamp(dt, 0.001f, 0.1f);
 		MathUtils::ExecuteSubsteps(dtClamped, [&](float stepDt) {
-			// Translation spring (target = 0)
 			const float accelTrans = effectiveK * (0.f - s_transOffset) - effectiveC * s_transVelocity;
 			s_transVelocity = std::clamp(s_transVelocity + accelTrans * stepDt, -kMaxSpeed, kMaxSpeed);
 			s_transOffset   = std::clamp(s_transOffset + s_transVelocity * stepDt, -kMaxTransZ, 0.f);
 
-			// Rotation spring (target = 0)
 			const float accelRot = effectiveK * (0.f - s_rotOffset) - effectiveC * s_rotVelocity;
 			s_rotVelocity = std::clamp(s_rotVelocity + accelRot * stepDt, -kMaxRotSpeed, kMaxRotSpeed);
 			s_rotOffset   = std::clamp(s_rotOffset + s_rotVelocity * stepDt, 0.f, kMaxRotRad);
@@ -175,9 +164,6 @@ namespace JumpImpulse
 #endif
 	}
 
-	// Called from CameraHooks each frame when weaponNode is valid.
-	// worldDownInScreen is world-down expressed in screen space (X=right, Y=forward, Z=up),
-	// used to project both translation and rotation onto the player's current look direction.
 	void UpdateCameraInfo(float weaponForwardDepth, float weaponVerticalOffset, const RE::NiPoint3& worldDownInScreen)
 	{
 		if (!kEnabled) return;
@@ -195,14 +181,10 @@ namespace JumpImpulse
 			return;
 		}
 
-		// pitchScale: fraction of the rotation that is a screen-pitch (barrel up/down).
-		// = 1 when looking straight ahead (world-down = screen-down),
-		// = 0 when looking straight down (world-down = screen-forward, no barrel-dip makes sense).
+		// pitchScale: 1 looking level, 0 looking straight down (no barrel-dip makes sense there).
 		const float pitchScale = -s_worldDownInScreen.z;
 		const float pitch      = -s_rotOffset * pitchScale;
 
-		// Translation follows world-down projected into screen space, so the weapon moves
-		// "downward in the world" regardless of look direction, plus pivot compensation for the rotation.
 		outTrans = {
 			0.f,
 			-s_transOffset * s_worldDownInScreen.y + s_pivotVertOffset    * pitch,

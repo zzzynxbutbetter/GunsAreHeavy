@@ -204,7 +204,8 @@ namespace FatigueOscillator
 
 		UpdateDrift(a_dt);
 
-		// RESTORED: Proper blend logic.
+		// Ramps the oscillator's magnitude in over kBlendInSpeed rather than stepping it, so
+		// ADS<->hipfire transitions don't snap between magnitudes — see ARCHITECTURE.md Known Gaps.
 		s_blendFactor = std::min(1.0f, s_blendFactor + (a_dt * kBlendInSpeed));
 
 		const float apRatio = FatigueSystem::GetAPRatio();

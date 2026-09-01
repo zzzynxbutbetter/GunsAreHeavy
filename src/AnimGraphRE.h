@@ -1,25 +1,11 @@
 #pragma once
 // ============================================================================
-//  AnimGraphRE.h — minimal Havok Behavior (hkb) type port for FO4 1.10.163 pre-NG
-// ----------------------------------------------------------------------------
-//  These types are NOT in vendored CommonLibF4 (only their VTABLE/RTTI IDs are).
-//  The layouts below are Havok 2014.1 runtime classes — identical across every
-//  2014-era Havok title — ported from the published, working FO4 plugins:
-//    * Deweh/Native-Animation-Framework  (f4se-plugin/src/RE/hk.h)
-//    * DCCStudios/F4-OpenAnimationReplacer (src/HavokTypes.h, HavokGraphUtils.cpp)
-//
-//  Nothing here came from disassembling FO4.exe. The static_assert()s at the end
-//  of each block are the safety net: if the vendored RE primitives (hkArray,
-//  hkRefPtr, hkReferencedObject, hkEnum) produce a different layout, the build
-//  fails loudly instead of corrupting memory at runtime.
-//
-//  Our only WRITE lever is hkbClipGenerator::playbackSpeed (offset 0xB0, asserted).
-//  We deliberately do NOT depend on the runtime localTime field (its offset is
-//  inconsistently reported as 0x128 / 0x140 across sources) — ClipSpeed integrates
-//  its own clip clock instead.
-//
-//  Assumes RE/Fallout.h (the umbrella include) is already pulled in via pch.h —
-//  do not include individual RE headers here.
+//  AnimGraphRE.h — minimal Havok Behavior (hkb) type port for FO4 1.10.163 pre-NG.
+//  Not in vendored CommonLibF4 (only VTABLE/RTTI IDs are). Ported from
+//  Deweh/Native-Animation-Framework and DCCStudios/F4-OpenAnimationReplacer, not
+//  disassembly — see ARCHITECTURE.md#AnimGraphRE for provenance and the
+//  static_assert safety-net rationale. Only write lever: hkbClipGenerator::playbackSpeed
+//  (0xB0, asserted). Assumes RE/Fallout.h is already pulled in via pch.h.
 // ============================================================================
 
 namespace RE
@@ -171,8 +157,7 @@ namespace RE
 		std::int8_t                    mode;                       // BE
 		std::int8_t                    flags;                      // BF
 
-		// Runtime fields past the declared struct (best-effort, raw offsets from
-		// F4-OpenAnimationReplacer). Used only for diagnostics — never required.
+		// Raw offsets past the declared struct (F4-OpenAnimationReplacer). Diagnostics only.
 		void* GetAnimationControlRaw() const
 		{
 			return *reinterpret_cast<void* const*>(
@@ -188,9 +173,7 @@ namespace RE
 			return *reinterpret_cast<hkaAnimation**>(bind + 0x18);
 		}
 
-		// Live playback cursor. Offset disputed across sources (0x128 vs 0x140);
-		// treat as DIAGNOSTIC ONLY and verify against the integrated clock in the
-		// dump before ever trusting it for control.
+		// Live playback cursor. Offset disputed (0x128 vs 0x140) — diagnostic only, do not use for control.
 		float GetLocalTimeRaw_0x140() const
 		{
 			return *reinterpret_cast<const float*>(
@@ -203,8 +186,7 @@ namespace RE
 		}
 	};
 	static_assert(offsetof(hkbClipGenerator, playbackSpeed) == 0xB0,
-		"hkbClipGenerator::playbackSpeed must land at 0xB0 — vendored hk primitives "
-		"produced an unexpected layout; do not write to this field until resolved.");
+		"unexpected layout from vendored hk primitives — do not write until resolved.");
 	static_assert(offsetof(hkbClipGenerator, enforcedDuration) == 0xB4);
 
 	// ---- hkbCharacter : hkReferencedObject -----------------------------------
@@ -297,17 +279,10 @@ namespace RE
 	static_assert(offsetof(BShkbAnimationGraph, character) == 0x1C8);
 
 	// ---- BSAnimationGraphManager --------------------------------------------
-	//  Bethesda's internal BSTArray / small-array layouts differ between
-	//  CommonLibF4 forks, so reproducing them member-by-member is fragile.
-	//  Instead this is an opaque blob with raw-offset accessors, anchored on
-	//  F4-OpenAnimationReplacer's confirmed layout (sizeof == 0xE0, graph @ 0x40,
-	//  activeGraph @ 0xD8). The static_asserts below are compile-time validation:
-	//  a layout mismatch is a build error, never a runtime memory corruption.
-	//
-	//    graph: BSTSmallArray<BSTSmartPointer<BShkbAnimationGraph>, 1>
-	//           size @ 0x40, inline-or-heap storage @ 0x48.
-	//           BSTSmartPointer<T> is a single T* at offset 0, so the storage is
-	//           an array of BShkbAnimationGraph*. Inline when count <= 1.
+	//  Opaque blob with raw-offset accessors (member-by-member BSTArray reproduction is fragile
+	//  across CommonLibF4 forks) — anchored on F4-OpenAnimationReplacer's layout (sizeof 0xE0,
+	//  graph @ 0x40, activeGraph @ 0xD8). graph: BSTSmallArray<BSTSmartPointer<BShkbAnimationGraph>, 1>,
+	//  size @ 0x40, inline-or-heap storage @ 0x48, inline when count <= 1.
 	class BSAnimationGraphManager :
 		public BSTEventSink<BSAnimationGraphEvent>,  // 00
 		public BSIntrusiveRefCounted                 // 08
@@ -335,9 +310,7 @@ namespace RE
 
 		BShkbAnimationGraph* GetActiveGraph() const { return GetGraph(activeGraph); }
 
-		// updateLock lives between variableCache and activeGraph. Its exact offset
-		// is NOT yet confirmed for this fork — DO NOT lock on it until verified.
-		// Read-only diagnostics below run lock-free with per-node sanity checks.
+		// updateLock's exact offset is unconfirmed for this fork — do not lock on it.
 	};
 	static_assert(sizeof(BSAnimationGraphManager) == 0xE0,
 		"BSAnimationGraphManager size mismatch — adjust pads to match this CommonLibF4 fork.");

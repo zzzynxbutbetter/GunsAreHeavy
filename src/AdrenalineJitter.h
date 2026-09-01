@@ -2,9 +2,7 @@
 
 namespace AdrenalineJitter
 {
-	// Master enable switch for this feature. When false, Tick() short-circuits before any
-	// per-frame work and GetContribution() returns zero/identity so dependent composition sees
-	// "this feature contributes nothing" rather than stale state. Maps 1:1 to a future MCM toggle.
+	// Master enable switch. When false, Tick() short-circuits and GetContribution() returns zero/identity.
 	inline bool kEnabled = true;
 
 	// ---- Tuning constants ----
@@ -19,7 +17,7 @@ namespace AdrenalineJitter
 	inline constexpr float kWeaponWeightBonusFrac   = 0.40f; // amplitude lost at max weapon weight
 	inline constexpr float kArmArmorWeightBonusFrac = 0.12f; // amplitude lost at max arm-armor weight
 	inline constexpr float kMovementSpeedPenaltyFrac = 0.30f; // max amplitude increase at reference speed
-	inline constexpr float kPerceptionBonusFrac_Max  = 1.f;  // max amplitude reduction at PER 10
+	inline constexpr float kPerceptionBonusFrac_Max  = 1.f;  // max amplitude reduction at PER 10 — see ARCHITECTURE.md#AdrenalineJitter
 	inline constexpr float kCrouchBonusFrac    = 0.50f; // amplitude lost while crouching
 	inline constexpr float kPowerArmorBonusFrac = 0.85f; // flat amplitude reduction in power armor
 	inline constexpr float kArmConditionPenaltyFrac_Max = 0.60f; // max amplitude increase at 0 arm condition (adrenaline contribution)
@@ -52,24 +50,20 @@ namespace AdrenalineJitter
 		float ampScale = 0.f;
 		float freqScale = 1.f;
 
-		// Suppression Telemetry
 		float suppressTimer = 0.f;
 		float suppressDuration = 0.1f;
 		float suppressMult = 1.f;
 
-		// Current rotation displacement
 		float roll = 0.f;
 		float pitch = 0.f;
 		float yaw = 0.f;
 
-		// Frequency Telemetry
 		float rollFreq = 0.f;
 		float pitchFreq = 0.f;
 		float yawFreq = 0.f;
 
-		// Live base-amplitude constants (kMaxRoll/Pitch/Yaw, converted from kMaxRoll/Pitch/YawDeg) — exposed so the overlay's
-		// displayed max and plot bounds track the real tuning constants instead of a hardcoded
-		// duplicate. Actual per-frame displacement is further scaled by ampScale.
+		// kMaxRoll/Pitch/Yaw (radians), so overlay plot bounds track the real constants. Actual
+		// per-frame displacement is further scaled by ampScale.
 		float maxRoll  = 0.f;
 		float maxPitch = 0.f;
 		float maxYaw   = 0.f;

@@ -4,34 +4,15 @@
 #include "MathUtils.h"
 
 // ============================================================
-//  PitchLeveling
-//
-//  Counter-rotates the viewmodel's pitch back toward level once the player's camera pitch moves
-//  outside a configurable deadzone window (kPitchWindowDeg), scaling up progressively as pitch
-//  approaches the game's real look-clamp (kMaxPitchAngleDeg) — same "current + deficit -> spring"
-//  shape as WaterRaise.cpp's s_levelFactor channel, but driven directly off camera pitch instead
-//  of a measured world-Z clearance, and symmetric (looking up levels exactly like looking down).
-//
-//  kMinFollowFrac caps how far leveling can ever pull the weapon: even at full ramp strength the
-//  weapon still tracks kMinFollowFrac of the camera's own pitch, never snapped all the way to 0 deg
-//  — the same "how far can this ever pull, not how strong is the pull" contract
-//  ReloadADSHold::kReloadHold_SustainFrac uses for its rotation-negation floor.
-//
-//  Suppressed entirely (engagement target forced to 0) during ADS — sight alignment must never be
-//  touched by an automatic correction — during a counter-strafe reversal or crouch-just-started via
-//  RaiseSuppression::IsMovementSuppressed(), and while firing via
-//  RaiseSuppression::IsFireSuppressActive(): recoil pushes the camera's pitch around exactly the
-//  same way a deliberate look would, and without this leveling would fight recoil recovery by
-//  counter-rotating the viewmodel back toward level mid-string, which reads as the weapon fighting
-//  the player's own kick. Mirrors how SpeedLower.cpp calls RaiseSuppression::IsFastRaiseTriggered()
-//  to force a fast response on the same class of trigger.
+//  PitchLeveling — see ARCHITECTURE.md#PitchLeveling for the deadzone/ramp design, the
+//  kMinFollowFrac cap rationale, and why ADS/movement/fire suppress engagement entirely.
 // ============================================================
 
 namespace
 {
     using namespace PitchLeveling;
 
-    static float s_levelBlend         = 0.0f; // [0,1] sprung engagement — see file header
+    static float s_levelBlend         = 0.0f; // [0,1] sprung engagement
     static float s_levelBlendVelocity = 0.0f;
     static float s_currentPitchRad    = 0.0f; // live signed camera pitch, cached each Tick()
 
@@ -39,8 +20,7 @@ namespace
     static PitchLeveling::DebugData s_lastDebug{};
 #endif
 
-    // Same update rule WaterRaise.cpp's StepSpringChannel uses — critically/over-damped toward
-    // target under the caller's own k/c.
+    // Same update rule as WaterRaise.cpp's StepSpringChannel.
     void StepSpringChannel(float target, float& pos, float& vel, float k, float c, float stepDt)
     {
         const float accel = k * (target - pos) - c * vel;
@@ -48,8 +28,7 @@ namespace
         pos += vel * stepDt;
     }
 
-    // Un-sprung [0,1] engagement target for this frame: 0 while suppressed (ADS, movement, or
-    // firing), else ramped from the deadzone window out to the max pitch angle via SmootherStep01.
+    // Un-sprung [0,1] engagement target: 0 while suppressed, else ramped via SmootherStep01.
     float ComputeTarget(float pitchRad, bool& outSuppressedADS, bool& outSuppressedMovement, bool& outSuppressedFire)
     {
         outSuppressedADS      = RaiseSuppression::IsADSActive();
@@ -98,8 +77,6 @@ namespace PitchLeveling
             StepSpringChannel(target, s_levelBlend, s_levelBlendVelocity, kSpringK, c, stepDt);
         });
 
-        // Same floor/ceiling velocity-zeroing fix WaterRaise.cpp applies to s_levelFactor — avoids
-        // an unsmoothed bounce next frame from a velocity state that no longer matches the clamp.
         if (s_levelBlend >= 1.0f && s_levelBlendVelocity > 0.0f) s_levelBlendVelocity = 0.0f;
         if (s_levelBlend <= 0.0f && s_levelBlendVelocity < 0.0f) s_levelBlendVelocity = 0.0f;
         s_levelBlend = std::clamp(s_levelBlend, 0.0f, 1.0f);

@@ -4,16 +4,10 @@
 
 namespace Flinch
 {
-	// Master enable switch for this feature. When false, TriggerFlinch()/ProcessExplosion() never
-	// accumulate impulses/vignette/combat-pressure, Tick() holds the vignette at 0, and
-	// GetCombatPressure()/GetVignetteLevel() read 0 while GetFlinchImpulseScale()/
-	// GetFlinchImpulseMult()/GetFlinchVignetteMult() read 1.0 (neutral multiplier, since other
-	// modules multiply by these rather than add). Maps 1:1 to a future MCM toggle.
+	// Master enable switch.
 	inline bool kEnabled = true;
 
-	// Accumulator budget cap, NOT a 0-1 fraction — vignette level is an accumulator incremented
-	// per flinch event and clamped here, allowing sustained fire to escalate past a single
-	// event's contribution before decaying. VignetteOverlay divides by this to normalize to [0,1].
+	// Accumulator cap, not a 0-1 fraction — VignetteOverlay divides by this to normalize.
 	inline constexpr float kFlinchVignetteMaxLevel = 1.4f;
 
 	// ============================================================
@@ -46,9 +40,7 @@ namespace Flinch
 	inline constexpr float kFlinchRotRadiansPerUnit    = MathUtils::DegToRad(kFlinchRotDegreesPerUnit);
 	inline constexpr float kExplosionRotRadiansPerUnit = MathUtils::DegToRad(kExplosionRotDegreesPerUnit);
 
-	// ---- Flinch scale factors owned by Flinch (formerly WeightScaling/SpecialScaling provider mults;
-	//      Flinch is the only consumer). The getters below expose the computed values (used internally
-	//      and by the debug overlay) so the computation lives in exactly one place. ----
+	// ---- Flinch scale factors ----
 	inline constexpr float kFlinchWeaponBonusFrac_Heavy = 0.25f; // -25% flinch at max weapon weight
 	inline constexpr float kFlinchArmorBonusFrac_Heavy  = 0.10f; // -10% flinch at max arm-armor weight
 	inline constexpr float kPerFlinchBonusFrac_Max      = 0.80f; // -80% flinch impulse at PER 10
@@ -77,11 +69,7 @@ namespace Flinch
 	// Unattenuated grenade whoosh is disruptive to aim while ADS'd. result = 1.0f - frac * s_grenadeADSBlend
 	// (frac=1.0 would fully silence it while fully ADS).
 	inline constexpr float kGrenadeWhooshADSBonusFrac = 0.80f; // reduction applied to grenade whoosh flinch during ADS
-	// Critically-damped 0..1 blend spring stiffness driving s_grenadeADSBlend toward
-	// RaiseSuppression::IsADSActive(). Grenades fire continuous per-tick impulses while in flight
-	// (see ProcessProjectile), so gating the attenuation on a hard bool would make in-flight whoosh
-	// impulses jump discontinuously in magnitude the instant ADS toggles — this eases it instead.
-	// Same idiom/value as StrafeRoll's kAdsBlendSpringK.
+	// Spring (not a hard IsADSActive() gate) so in-flight whoosh impulses don't jump discontinuously.
 	inline constexpr float kGrenadeWhooshADSBlendSpringK = 180.0f;
 	inline constexpr float kFlinchCrouchBonusFrac = 0.5f; // impulse reduction while crouched
 	inline constexpr bool  kFlinchOnDirectHit = true;     // flinch even on a direct hit
@@ -109,10 +97,7 @@ namespace Flinch
 	inline constexpr float kFlinchAccumMinScale     = 0.10f; // min impulse mult at start of sustained fire
 	inline constexpr float kFlinchAccumCurve        = 2.f;   // >1 = slow start/fast finish
 
-	// Accum-rise scaling — applies ONLY to s_flinchAccumulation's rise (suppression build-up from
-	// sustained bullet/beam near-misses), never to s_combatPressure's rise even though both currently
-	// read kFlinchAccumRisePerEvent — Flinch itself drives combat pressure, so it is deliberately NOT
-	// rescaled by these player-state factors.
+	// Applies only to s_flinchAccumulation's rise, not s_combatPressure's.
 	inline constexpr float kFlinchAccum_FatiguePenaltyFrac      = 0.30f; // max rise-rate increase at 0 AP
 	inline constexpr float kFlinchAccum_PerceptionBonusFrac_Max = 0.25f; // max rise-rate reduction at PER 10
 	inline constexpr float kFlinchAccum_CrouchBonusFrac         = 0.20f; // rise-rate reduction while crouched

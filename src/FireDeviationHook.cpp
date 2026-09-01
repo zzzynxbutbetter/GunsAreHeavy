@@ -12,32 +12,9 @@
 #include "ViewmodelDoF.h"
 #include "MathUtils.h"
 
-// ============================================================
-//  FireDeviationHook
-//
-//  Hooks the engine's projectile-launch function (REL::ID 0x16292E, confirmed
-//  via Commonwealth Ballistics reverse engineering) and rotates xAngle / zAngle
-//  in ProjectileLaunchData before the call.  The Havok physics body is
-//  initialised from those fields inside the launch function, so this guarantees
-//  the bullet's actual travel direction matches the visual sway.
-//
-//  Why MinHook:
-//  Both F4SE's write_branch<5> and DetourXS copy displaced prologue bytes into
-//  a trampoline verbatim.  The launch function's prologue contains a RIP-relative
-//  instruction — when those bytes run from the trampoline's different address,
-//  the relative displacement resolves to the wrong memory location and crashes.
-//  MinHook's trampoline builder disassembles each displaced instruction and
-//  rewrites RIP-relative operands with corrected displacements for the new
-//  location, making the call-back safe.
-//
-//  Launch function signature (confirmed from ProjectileLaunchData header):
-//      RE::ObjectRefHandle  fn(RE::ProjectileLaunchData*)
-//
-//  ProjectileLaunchData layout (RE/Bethesda/Projectiles.h):
-//      +0x20  TESObjectREFR*  shooter   (raw ptr — compare to PlayerCharacter)
-//      +0x4C  float           zAngle    (yaw,   left/right)
-//      +0x50  float           xAngle    (pitch, up/down)
-// ============================================================
+// Hooks RE::ObjectRefHandle fn(RE::ProjectileLaunchData*) at REL::ID 0x16292E via MinHook
+// (RIP-relative prologue — see top-level CLAUDE.md). ProjectileLaunchData: +0x20 shooter,
+// +0x4C zAngle (yaw), +0x50 xAngle (pitch).
 
 namespace
 {
@@ -65,13 +42,9 @@ namespace
 					return s_origLaunch(a_data);
 				}
 
-				// Capture the weapon reference to identify shotgun/pellet count later.
 				auto* weap = a_data->fromWeapon.object ? a_data->fromWeapon.object->As<RE::TESObjectWEAP>() : nullptr;
 
-				// Grenades/mines are thrown via this same launch function, but must not
-				// receive sway/recoil deviation — the player expects thrown grenades to
-				// land where aimed. fromWeapon reflects the actual form used for this
-				// launch, independent of the (stale, draw/sheathe-driven) melee cache.
+				// Thrown grenades/mines use this same launch function but must land where aimed.
 				if (weap) {
 					static auto* dobj = RE::BGSDefaultObjectManager::GetSingleton();
 					if (dobj) {
@@ -84,52 +57,30 @@ namespace
 					}
 				}
 
-				// Fire deviation is a first-person-only effect — the game engine already
-				// handles bullet spread in third person via its own accuracy system.
+				// First-person only — third person uses the engine's own accuracy system.
 				const auto* playerCam = RE::PlayerCamera::GetSingleton();
 				if (!playerCam || !playerCam->currentState ||
 					playerCam->currentState->id != RE::CameraStates::kFirstPerson) {
 					return s_origLaunch(a_data);
 				}
 
-				// Gate per-shot effects to once per HookedRunActorUpdates call.
-				// All pellets from one shotgun blast fire within the same call, so
-				// s_frameCounter is identical for all of them.  On the first pellet
-				// we also snapshot a_data->origin (the camera world position), which
-				// is then used as an absolute base for every pellet's muzzle origin.
-				// This prevents missile-type multi-pellet weapons (e.g. Munitions
-				// Ballistics shotguns) from diverging: the engine places each missile
-				// pellet at a physically-spread origin before calling us, so a naive
-				// += would give every pellet a different final position (candy-cane).
+				// Gate per-shot effects to once per frame — all pellets of one shotgun blast fire
+				// within the same frame. First pellet's a_data->origin (camera world pos) is kept
+				// as the shared base so multi-pellet weapons that spread each pellet's engine
+				// origin (e.g. Munitions Ballistics shotguns) don't diverge (candy-cane muzzle).
 				const std::uint64_t curFrame = CameraHooks::GetFrameCounter();
 				if (curFrame != s_lastFireFrame) {
 					s_lastFireFrame = curFrame;
-					s_shotCameraPos = a_data->origin;  // camera-world pos from first pellet
+					s_shotCameraPos = a_data->origin;
 
-					// 1. Trigger the visual/physical recoil impulse
 					ProcRecoil::Fire();
-
-					// 2. Trigger speed-lower fast raise — must happen before reading
-					//    GetTotalDeviation() so the deviation reflects the pre-raise value.
-					RaiseSuppression::OnFire();
-
-					// 3. Trigger adrenaline jitter suppression
+					RaiseSuppression::OnFire();   // must run before GetTotalDeviationMatrix below
 					AdrenalineJitter::OnFire();
-
-					// 4. Trigger viewmodel Depth of Field IMOD
 					ViewmodelDoF::OnFire();
-
-					// 4. Snapshot combined deviation from ALL systems (sway, lower, recoil) as a
-					//    camera-relative rotation matrix — composed per-pellet below via
-					//    MathUtils::ComposeWorldAimAngles, since each pellet may have its own
-					//    slightly different base aim (shotgun spread) and naively adding decomposed
-					//    angles breaks down near vertical camera pitch (see ComposeWorldAimAngles).
 					InertiaUpdate::GetTotalDeviationMatrix(s_cachedDeviationRotate);
 				}
 
-				// Move bullet origin from camera to actual muzzle world position.
-				// Use an absolute SET (not +=) so that all pellets land at the same
-				// muzzle position regardless of per-pellet engine origin spread.
+				// Absolute SET (not +=) so all pellets land at the same muzzle position.
 				const RE::NiPoint3 muzCamRel = CameraHooks::GetMuzzleCamRelRenderPos();
 				if (muzCamRel.x != FLT_MAX && s_shotCameraPos.x != FLT_MAX) {
 					a_data->origin.x = s_shotCameraPos.x + muzCamRel.x;
@@ -138,9 +89,8 @@ namespace
 					a_data->useOrigin = true;
 				}
 
-				// 5. Apply snapshotted deviation to bullet trajectory. Composed against THIS
-				// pellet's own base xAngle/zAngle (not just added blindly) so multi-pellet spread
-				// angles each get a correctly-composed result, not just a shared delta.
+				// Composed against this pellet's own base angles via ComposeWorldAimAngles (not a
+				// naive add) so each pellet's spread angle composes correctly.
 				float devRollForDebug = 0.f, devPitchForDebug = 0.f;
 				{
 					const float baseXAngle = a_data->xAngle;
@@ -153,10 +103,8 @@ namespace
 					devPitchForDebug = newZAngle - baseZAngle;
 				}
 
-				// 6. Neutralize the engine's artificial weapon inaccuracy (spread) in 1st person.
-				// Since GunsAreHeavy physicalizes weapon sway and recoil, the engine's
-				// randomized spread is redundant/undesired. Multi-projectile weapons
-				// (shotguns, Two-Shot) are bypassed to preserve pellet scatter.
+				// Neutralize the engine's own random spread — redundant with our physicalized sway.
+				// Multi-projectile weapons (shotguns, Two-Shot) are exempt to preserve pellet scatter.
 				bool isMultiProjectile = false;
 				if (weap) {
 					if (auto* instData = a_data->fromWeapon.instanceData ? static_cast<RE::TESObjectWEAP::InstanceData*>(a_data->fromWeapon.instanceData.get()) : nullptr) {
@@ -186,7 +134,6 @@ namespace
 			}
 		}
 
-		// s_origLaunch is MinHook's RIP-relative-aware trampoline.
 		return s_origLaunch(a_data);
 	}
 }
@@ -210,7 +157,6 @@ void FireDeviationHook::Install()
 
 	const auto fnAddr = launchFn.address();
 
-	// MH_Initialize is safe to call multiple times.
 	const MH_STATUS initStatus = MH_Initialize();
 	if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED) {
 		F4SE::log::error(
@@ -219,8 +165,6 @@ void FireDeviationHook::Install()
 		return;
 	}
 
-	// MH_CreateHook patches the function entry and builds a trampoline that
-	// rewrites any RIP-relative instructions displaced into it.
 	const MH_STATUS createStatus = MH_CreateHook(
 		reinterpret_cast<LPVOID>(fnAddr),
 		reinterpret_cast<LPVOID>(HookedLaunch),

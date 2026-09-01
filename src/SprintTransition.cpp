@@ -95,9 +95,8 @@ namespace
 		        - (inPowerArmor ? kSprintExit_PowerArmorBonus_Seconds : 0.f);
 		K = (std::max)(0.1f, K);
 
-		// No MinBlend floor here (unlike the entry curve) — exit must start at exitNeg=1.0 exactly
-		// to match whatever offset the entry curve left behind; a floor would instantly discard a
-		// fraction of it, producing a one-frame pop.
+		// No MinBlend floor here — exit must start at exitNeg=1.0 exactly, or a floor discards
+		// part of the entry curve's handoff value in one frame.
 		if (t <= 0.0f) return 0.0f;
 		const float t5 = t * t * t * t * t;
 		const float k5 = K * K * K * K * K;
@@ -152,10 +151,8 @@ namespace SprintTransition
 		s_wasSprintingInternal = sprinting;
 		s_wasAirborne          = isAirborne;
 
-		// ---- Sprint exit capture — runs before the sprint/no-sprint branch so the residual
-		//      is available to both paths on the same frame. ----
-		// Also fires on jumpJustStarted: treats jump (weapon raising) as a sprint-exit transition,
-		// seeding the exit residual at sprint pose to resist the weapon's rise during the jump.
+		// Runs before the sprint/no-sprint branch so the residual is available to both this frame.
+		// Also fires on jumpJustStarted, treating a jump as a sprint-exit to resist the weapon's rise.
 		if (sprintJustEnded || jumpJustStarted) {
 			{
 				RE::NiPoint3 transVel, rotVel;
@@ -181,9 +178,8 @@ namespace SprintTransition
 			s_oldSprintTransDev   = { 0.f, 0.f, 0.f };
 		}
 
-		// ---- Exit residual — computed every frame so both entry and non-sprint paths can use it.
-		//      Timer advances AFTER sampling so frame 0 gives exitNeg=1.0 (exact match to last entry value).
-		//      When re-sprinting during exit the residual simply continues fading alongside the new entry. ----
+		// Computed every frame regardless of sprint state; timer advances after sampling so frame 0
+		// gives exitNeg=1.0. Continues fading alongside a new entry if re-sprinting mid-exit.
 		RE::NiPoint3 exitResidualTrans{ 0.f, 0.f, 0.f };
 		RE::NiPoint3 exitResidualRot{ 0.f, 0.f, 0.f };
 		if (s_sprintExiting) {
@@ -191,16 +187,15 @@ namespace SprintTransition
 			RE::NiPoint3  relRotEuler;
 			MathUtils::GetEulerAngles(relRot, relRotEuler.x, relRotEuler.y, relRotEuler.z);
 
+			// Screen frame (X=right,Y=up,Z=fwd) reordered to (Y,Z,X) for VecMatMul, reordered back after.
 			RE::NiPoint3 initialRelPosGame = { s_sprintExitStartRelPos.y, s_sprintExitStartRelPos.z, s_sprintExitStartRelPos.x };
 			RE::NiPoint3 relPosScreenGame2 = { relPosScreen.y, relPosScreen.z, relPosScreen.x };
 			RE::NiPoint3 transDevGame = relPosScreenGame2 - MathUtils::VecMatMul(initialRelPosGame, relRot);
 			RE::NiPoint3 transDev = { transDevGame.z, transDevGame.x, transDevGame.y };
 
-			// s_sprintExitCapturedEntryOffset is a lever-arm vector rooted at the exit-start pose, not
-			// a world-fixed delta — it must be re-rotated by relRot (rotation accumulated since
-			// s_sprintExitStartRelRotMatrix) or it falls out of sync with transDev as the raw pose keeps
-			// rotating through the post-sprint recovery motion (same rotAnchor lever-arm coupling issue
-			// as ReloadADSHold's exit path / RelaxedLower's translation fix).
+			// A lever-arm vector rooted at the exit-start pose, not a world-fixed delta — must be
+			// re-rotated by relRot or it desyncs from transDev as the pose keeps rotating (same
+			// lever-arm coupling issue as ReloadADSHold's exit path).
 			RE::NiPoint3 capturedOffsetGame    = { s_sprintExitCapturedEntryOffset.y, s_sprintExitCapturedEntryOffset.z, s_sprintExitCapturedEntryOffset.x };
 			RE::NiPoint3 rotatedCapturedGame   = MathUtils::VecMatMul(capturedOffsetGame, relRot);
 			RE::NiPoint3 rotatedCapturedOffset = { rotatedCapturedGame.z, rotatedCapturedGame.x, rotatedCapturedGame.y };
@@ -267,14 +262,13 @@ namespace SprintTransition
 			}
 		}
 
-		// ---- Sprint-transition follower (supersedes the ADS follower while active) ----
-		// Gated on !isAirborne: during the jump, the exit residual (else branch) provides
-		// rise drag, and the entry init must not fire until the player lands.
+		// Gated on !isAirborne — during a jump the exit residual (else branch) provides rise drag,
+		// and entry init must wait until landing.
 		if (s_sprintTracking && !isAirborne) {
 
 			if (s_sprintStartRelPos.x == FLT_MAX) {
-				// Entry init. Do NOT clear exit state — the exit residual fades independently
-				// and is added to the entry offset below, avoiding any snap on re-sprint.
+				// Do NOT clear exit state here — it fades independently and is added to the entry
+				// offset below, avoiding a snap on re-sprint.
 				s_sprintStartRelPos     = relPosScreen;
 				s_oldSprintRelRotMatrix = relRotMatrix;
 				s_oldSprintTransDev     = { 0.f, 0.f, 0.f };
@@ -339,7 +333,6 @@ namespace SprintTransition
 			s_oldSprintTransDev = transDev;
 
 		} else {
-			// ---- Not sprinting (or airborne): output pure exit residual if active ----
 			if (s_sprintExiting) {
 				InertiaUpdate::SetSprintOffset(exitResidualTrans, exitResidualRot);
 			}

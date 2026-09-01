@@ -14,45 +14,30 @@
 
 namespace
 {
-	// -------------------------------------------------------
-	//  Form identity
-	// -------------------------------------------------------
-	// HC_Adrenaline is a vanilla Fallout4.esm ActorValueInfo (0x0000080F).
-	// AdrenalineRedone.esp drives its value via quest script; reading it with
-	// GetActorValue() gives the current rank directly — no event subscription needed.
-	// AdrenalineRedone.esp presence gates the feature; the AV exists in every game.
+	// HC_Adrenaline is a vanilla Fallout4.esm ActorValueInfo (0x0000080F). AdrenalineRedone.esp
+	// drives its value via quest script, so GetActorValue() gives the current rank directly with
+	// no event subscription needed; esp presence still gates the feature since the AV exists in
+	// every game regardless.
 	static constexpr std::uint32_t kAVFormID = 0x0000080Fu;
 
 	static bool                s_espFound{ false };
 	static RE::ActorValueInfo* s_adrenalineAV{ nullptr };
 
-	// -------------------------------------------------------
-	//  Tuning — now lives in AdrenalineJitter.h
-	// -------------------------------------------------------
 	using namespace AdrenalineJitter;
 
 	static constexpr float kMaxRoll  = MathUtils::DegToRad(kMaxRollDeg);
 	static constexpr float kMaxPitch = MathUtils::DegToRad(kMaxPitchDeg);
 	static constexpr float kMaxYaw   = MathUtils::DegToRad(kMaxYawDeg);
 
-	// -------------------------------------------------------
-	//  Oscillator state
-	// -------------------------------------------------------
 	static constexpr float kTwoPi = 6.28318530718f;
 	static float s_phase[3]{};
 	static float s_modPhase[3]{};
 	static float s_fireSuppressTimer = 0.f;
 	static float s_fireSuppressDuration = 0.1f;
 
-	// -------------------------------------------------------
-	//  Cached per-frame output (game thread only)
-	// -------------------------------------------------------
 	static RE::NiMatrix3 s_jitterRot;
 	static RE::NiPoint3  s_jitterTrans{ 0.f, 0.f, 0.f };
 
-	// -------------------------------------------------------
-	//  Bell curve helper
-	// -------------------------------------------------------
 	static float BellCurve(int rank, int peakRank)
 	{
 		if (rank <= 0) return 0.f;
@@ -68,10 +53,6 @@ namespace
 		t = std::clamp(t, 0.f, 1.f);
 		return t * t * (3.f - 2.f * t);
 	}
-
-	// -------------------------------------------------------
-	//  Rank read
-	// -------------------------------------------------------
 
 	static int GetAdrenalineRank()
 	{
@@ -106,7 +87,6 @@ void AdrenalineJitter::Install()
 
 	s_espFound = true;
 
-	// HC_Adrenaline is a vanilla ActorValueInfo; no compile-index math needed.
 	auto* avForm   = RE::TESForm::GetFormByID(kAVFormID);
 	s_adrenalineAV = avForm ? avForm->As<RE::ActorValueInfo>() : nullptr;
 
@@ -132,25 +112,21 @@ void AdrenalineJitter::Tick(float a_dt)
 		s_fireSuppressTimer -= a_dt;
 	}
 
-	// Jitter is a weapon-node effect — only produce it while a weapon is drawn. This gate is shared
-	// by both the adrenaline and the wet/rain shiver contributions below.
+	// Weapon-node effect — gates both the adrenaline and wet/rain shiver contributions below.
 	if (!AnimEventHook::IsWeaponDrawn()) {
 		return;
 	}
 
-	// Factors shared by both contributions. weaponLerp/armLerp/armCond/combatPressure are read once
-	// here but applied per-system below through each system's own independent tuning constants
-	// (adrenAmp uses kWeaponWeightBonusFrac/kArmArmorWeightBonusFrac; shiverAmp uses WetShiver's own
-	// kShiverWeaponWeightBonusFrac/kShiverArmArmorWeightBonusFrac — see below).
+	// Read once, applied per-system below through each system's own independent tuning constants
+	// — see ARCHITECTURE.md#AdrenalineJitter.
 	const float weaponLerp   = WeightScaling::GetWeaponWeightLerp();
 	const float armLerp      = WeightScaling::GetArmArmorWeightLerp();
 	const float percLerp     = SpecialScaling::GetPerceptionLerp();
 	const float armCond        = FatigueSystem::GetArmConditionFactor();
 	const float combatPressure = Flinch::GetCombatPressure();
 
-	// ---- Adrenaline contribution (0 when disabled, AdrenalineRedone.esp is absent, or rank is 0).
-	//      Gated on kEnabled here (not at the top of Tick) so the independent wet/rain shiver
-	//      contribution below still runs when adrenaline jitter alone is disabled. ----
+	// Gated on kEnabled here, not at the top of Tick, so the independent shiver contribution below
+	// still runs when adrenaline jitter alone is disabled.
 	float adrenAmp = 0.0f;
 	if (kEnabled && s_espFound && s_adrenalineAV) {
 		const int rank = GetAdrenalineRank();
@@ -170,14 +146,8 @@ void AdrenalineJitter::Tick(float a_dt)
 		}
 	}
 
-	// ---- Wet/rain shiver contribution (independent of adrenaline). Power-armor accumulation gating
-	//      and endurance scaling of the raw envelope live inside WetShiver, so they must NOT be
-	//      re-applied here; weight/movement/crouch/brace/arm-condition/combat-pressure/fatigue/
-	//      power-armor amplitude are presentation-layer scaling applied the same way as the
-	//      adrenaline contribution above, each with its OWN independently-tunable constant (weight via
-	//      WetShiver::kShiverWeaponWeightBonusFrac/kShiverArmArmorWeightBonusFrac; brace via its own
-	//      ProximityBrace::SystemType::kShiver channel — neither reuses adrenaline's weightFactor or
-	//      SystemType::kJitter buff). ----
+	// Independent of adrenaline; presentation-layer scaling with its own independently-tunable
+	// constants (not shared with adrenAmp's). See ARCHITECTURE.md#AdrenalineJitter.
 	const float shiverWeightMult = (1.0f - WetShiver::kShiverWeaponWeightBonusFrac * weaponLerp)
 	                              * (1.0f - WetShiver::kShiverArmArmorWeightBonusFrac * armLerp);
 	const float shiverMovementFactor = 1.0f + MovementScaling::GetSpeedFactor() * WetShiver::kShiverMovementPenaltyFrac;
@@ -195,26 +165,21 @@ void AdrenalineJitter::Tick(float a_dt)
 	if (ampScale <= 0.0f) {
 		return;
 	}
-	float freqScale = 1.0f; // frequency is not weight-scaled; only fire-suppression (below) affects it
+	float freqScale = 1.0f; // only fire-suppression affects frequency, not weight
 
-	// Apply firing suppression ramp (Perception-scaled depth and duration).
 	if (s_fireSuppressTimer > 0.f) {
-		// PER 9 is the ceiling for suppression benefits (0.91473 is the curved lerp value at PER 9).
+		// 0.91473 = percLerp's curved value at PER 9 — see ARCHITECTURE.md#AdrenalineJitter.
 		const float suppressLerp = MathUtils::InverseLerp(0.0f, 0.91473f, percLerp);
 		const float suppressionDepth = MathUtils::Lerp(0.15f, 0.0f, suppressLerp);
-
-		// Recovery factor: 0.0 at fire, 1.0 at end of duration.
 		const float recovery = 1.0f - std::clamp(s_fireSuppressTimer / s_fireSuppressDuration, 0.f, 1.f);
-		// Suppression multiplier ramps from 'depth' back to 1.0.
-		const float suppressMult = MathUtils::Lerp(suppressionDepth, 1.0f, recovery);
+		const float suppressMult = MathUtils::Lerp(suppressionDepth, 1.0f, recovery); // depth -> 1.0 over duration
 		
 		ampScale *= suppressMult;
 		freqScale *= suppressMult;
 	}
 
-	// Advance all 3 oscillator phases with continuously varying instantaneous frequency.
-	// Each channel's frequency is modulated by a slow secondary oscillator so the
-	// jitter pattern never locks into a repeating cycle.
+	// Each channel's frequency is modulated by a slow secondary oscillator so the pattern never
+	// locks into a repeating cycle.
 	for (int i = 0; i < 3; ++i) {
 		s_modPhase[i] = std::fmod(s_modPhase[i] + kModFreqs[i] * kTwoPi * a_dt, kTwoPi);
 		const float instFreq = kAllFreqs[i] * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[i]));
@@ -243,7 +208,7 @@ void AdrenalineJitter::Reset()
 void AdrenalineJitter::OnFire()
 {
 	const float percLerp = SpecialScaling::GetPerceptionLerp();
-	// PER 9 is the ceiling for suppression benefits (0.91473 is the curved lerp value at PER 9).
+	// 0.91473 = percLerp's curved value at PER 9 — see ARCHITECTURE.md#AdrenalineJitter.
 	const float suppressLerp = MathUtils::InverseLerp(0.0f, 0.91473f, percLerp);
 	const float duration = MathUtils::Lerp(kFireSuppressMin, kFireSuppressMax, suppressLerp);
 	s_fireSuppressTimer = duration;
@@ -278,10 +243,11 @@ AdrenalineJitter::DebugData AdrenalineJitter::GetDebugData()
 
 	float ampScale = bell * weightFactor * movementFactor * percFactor * crouchFactor * braceMult * powerArmorMult
 	                * armCondMult * combatPressureMult * fatigueMult;
-	float freqScale = 1.0f; // frequency is not weight-scaled; only fire-suppression (below) affects it
+	float freqScale = 1.0f; // only fire-suppression affects frequency, not weight
 
 	float suppressMult = 1.0f;
 	if (s_fireSuppressTimer > 0.f) {
+		// 0.91473 = percLerp's curved value at PER 9 — see ARCHITECTURE.md#AdrenalineJitter.
 		const float suppressLerp = MathUtils::InverseLerp(0.0f, 0.91473f, percLerp);
 		const float suppressionDepth = MathUtils::Lerp(0.15f, 0.0f, suppressLerp);
 		const float recovery = 1.0f - std::clamp(s_fireSuppressTimer / s_fireSuppressDuration, 0.f, 1.f);

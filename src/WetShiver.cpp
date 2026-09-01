@@ -23,15 +23,8 @@ namespace
 	// -------------------------------------------------------
 	//  Live state (also the serialized payload)
 	// -------------------------------------------------------
-	// "Grace" model via a single "soak" integrator per source, in [0, maxGrace]. soak rises while
-	// active (exposed / in water) and falls while inactive (sheltered / dry). The accumulate and decay
-	// thresholds sit at OPPOSITE ends of the range with a hold zone between them: accumulation begins
-	// only when soak reaches maxGrace (the top), decay only when soak reaches 0 (the bottom). So
-	// switching behaviour always requires traversing up to a full grace from wherever soak currently
-	// is — there is no near-instant transition at an intermediate value. Because a brief opposite blip
-	// only moves soak by its own short duration, rapid toggling cannot shortcut the grace (it actually
-	// works against the player), while a genuinely brief interruption of a settled phase resumes
-	// quickly (soak barely moved). While in the hold zone, the envelope HOLDS.
+	// "Grace" model via a single "soak" integrator per source, in [0, maxGrace]. See
+	// ARCHITECTURE.md#WetShiver for the full accumulate/decay/hold-zone rationale.
 	struct State
 	{
 		float rainEnv = 0.f;                          // [0,1] rain envelope
@@ -42,23 +35,11 @@ namespace
 
 	static State s_state{};
 
-	// -------------------------------------------------------
-	//  Weather DATA flags (WTHR record). weatherData[11] holds the weather-type
-	//  flags byte; bit 0x04 is the "rainy" classification (confirmed vs F4-RainSplashes).
-	// -------------------------------------------------------
+	// weatherData[11] bit 0x04 = "rainy" classification (WTHR record).
 	constexpr std::int8_t  kWeatherFlagRainy      = 0x04;
 	constexpr std::size_t  kWeatherDataTypeOffset = 11;
 
-	// -------------------------------------------------------
-	//  Detection
-	// -------------------------------------------------------
-
-	// Rainy weather is active and the exterior sky is being rendered at the player. This is
-	// deliberately NOT gated on the parent cell being exterior: mods like "Real Interiors" render
-	// exterior weather (rain through open ceilings) inside interior cells. Sky mode captures the real
-	// condition — kFull means the exterior sky + precipitation are active here regardless of the
-	// cell's interior flag, while a normal enclosed interior reports kInterior/kNone and is excluded.
-	// (kFull stays true even under a roof, so this alone doesn't account for cover — see IsSheltered().)
+	// Not gated on the parent cell being exterior — see ARCHITECTURE.md#WetShiver.
 	[[nodiscard]] bool IsRainyWeatherActive()
 	{
 		auto* sky = RE::Sky::GetSingleton();
@@ -70,22 +51,8 @@ namespace
 		return (weather->weatherData[kWeatherDataTypeOffset] & kWeatherFlagRainy) != 0;
 	}
 
-	// -------------------------------------------------------
-	//  Shelter (acoustic-space "fake interior") detection
-	// -------------------------------------------------------
-	// A "fake interior" is a BGSAcousticSpace placed as a reference over an exterior building. Being
-	// inside its trigger volume is how the audio engine switches to interior reverb / attenuates
-	// weather — our shelter signal (no raycasting). Sky mode stays kFull under such cover, which is why
-	// weather alone can't detect it.
-	//
-	// We test the ACTUAL oriented box (or sphere) of the trigger primitive. The primitive lives in the
-	// ref's ExtraPrimitive extra data, which CommonLibF4 doesn't wrap; rather than call the virtual
-	// BGSPrimitive::IsInside on a possibly-wrong pointer (which crashed), we resolve the BGSPrimitive
-	// via SEH-guarded reads that CANNOT fault, validate it (type + finite radii), then do the
-	// containment math ourselves from the ref's world transform. If it can't be resolved we fall back
-	// to the ref's 3D bounding sphere / a fixed radius.
-
-	// SEH-guarded raw read — returns false instead of faulting on unmapped/garbage memory.
+	// Shelter detection — see ARCHITECTURE.md#WetShiver for why this reads raw offsets instead of
+	// calling BGSPrimitive::IsInside.
 	static bool SafeReadRaw(const void* a_src, void* a_dst, std::size_t a_n) noexcept
 	{
 		__try {
@@ -101,12 +68,10 @@ namespace
 		return SafeReadRaw(a_src, &a_out, sizeof(T));
 	}
 
-	// BGSPrimitive fields we need (layout: +0x08 type, +0x0C radii[3], +0x18 node).
+	// BGSPrimitive layout: +0x08 type, +0x0C radii[3], +0x18 node.
 	struct PrimData { std::int32_t type; float rx, ry, rz; };  // read from prim + 0x08
 
-	// Resolve the ref's trigger BGSPrimitive from ExtraPrimitive. The BGSPrimitive* sits at a small
-	// offset inside the extra; probe candidates and accept the first that reads back as a plausible
-	// primitive. All reads are SEH-guarded, so a wrong offset can never crash.
+	// Probes candidate offsets, accepting the first that reads back as a plausible primitive.
 	[[nodiscard]] RE::BGSPrimitive* ResolvePrimitive(RE::TESObjectREFR* a_ref, PrimData& a_out)
 	{
 		auto* extraList = a_ref->extraList.get();
@@ -130,8 +95,7 @@ namespace
 		return nullptr;
 	}
 
-	// Extract the reference's world placement (center/rotation/scale) for its trigger volume.
-	// world.rotate is the reference's world orientation (WORLD->LOCAL when used via MatVecMul).
+	// world.rotate is WORLD->LOCAL when used via MatVecMul.
 	void GetRefTransform(RE::TESObjectREFR* a_ref, RE::NiPoint3& a_center, RE::NiMatrix3& a_rot, float& a_scale)
 	{
 		a_center = { a_ref->data.location.x, a_ref->data.location.y, a_ref->data.location.z };
@@ -144,8 +108,7 @@ namespace
 		}
 	}
 
-	// Origin used for the inside-volume test: the player's CAMERA position (so shelter matches the
-	// viewpoint / eye height, not the feet, which can sit below a volume's vertical extent).
+	// Camera position, not feet — feet can sit below a volume's vertical extent.
 	[[nodiscard]] RE::NiPoint3 GetTestOrigin()
 	{
 		if (auto* cam = RE::PlayerCamera::GetSingleton(); cam && cam->cameraRoot) {
@@ -158,8 +121,7 @@ namespace
 		return { 0.f, 0.f, 0.f };
 	}
 
-	// Player-in-volume test using the shared ShelterVolume geometry (so the wireframe drawn in the
-	// overlay is exactly the boundary tested here).
+	// Uses the shared ShelterVolume geometry so the debug wireframe matches the boundary tested here.
 	[[nodiscard]] bool ContainmentTest(const WetShiver::ShelterVolume& a_v, const RE::NiPoint3& a_world)
 	{
 		const RE::NiPoint3 rel{ a_world.x - a_v.center.x, a_world.y - a_v.center.y, a_world.z - a_v.center.z };
@@ -168,16 +130,13 @@ namespace
 			return (rel.x * rel.x + rel.y * rel.y + rel.z * rel.z) <= r * r;
 		}
 		const float invScale = (a_v.scale != 0.f) ? (1.0f / a_v.scale) : 1.0f;
-		// world.rotate maps WORLD -> LOCAL via MatVecMul in this codebase (see MathUtils comments),
-		// so world->local is the un-transposed multiply.
-		const RE::NiPoint3 local = MathUtils::MatVecMul(a_v.rotate, rel);
+		const RE::NiPoint3 local = MathUtils::MatVecMul(a_v.rotate, rel); // world->local, un-transposed
 		return std::abs(local.x * invScale) <= a_v.rx
 		    && std::abs(local.y * invScale) <= a_v.ry
 		    && std::abs(local.z * invScale) <= a_v.rz;
 	}
 
-	// Build the shelter volume (geometry + inside flag) for a sheltering ASPC ref. Returns nullopt if
-	// the ref's trigger primitive can't be resolved — such refs contribute no shelter signal.
+	// nullopt if the ref's trigger primitive can't be resolved.
 	[[nodiscard]] std::optional<WetShiver::ShelterVolume> BuildVolume(RE::TESObjectREFR* a_ref, const RE::NiPoint3& a_playerPos)
 	{
 		PrimData pd{};
@@ -194,10 +153,7 @@ namespace
 
 	static bool  s_worldReady = false;  // false during load/teardown — suppresses the scan
 	static bool  s_sheltered = false;
-	// Volume RESOLUTION (cell scan + primitive resolution) is the expensive part and only needs to
-	// track which acoustic spaces are nearby, which doesn't change fast — refresh every 5s. The
-	// CONTAINMENT test against the cached volumes is cheap (pure math against a short list) and
-	// tracks the player's actual position, so it refreshes more often on its own faster timer.
+	// Two-timer split: scan (expensive) vs. containment (cheap) — see ARCHITECTURE.md#WetShiver.
 	static float s_shelterScanTimer = 0.f;       // 5.0s: rebuild the cached volume list
 	static float s_shelterContainTimer = 0.f;    // 0.5s: re-test cached volumes against player pos
 	static std::vector<WetShiver::ShelterVolume> s_shelterVolumes;  // last scan's sheltering volumes
@@ -219,11 +175,8 @@ namespace
 		s_dbgMatchedAtten = 0;
 	}
 
-	// Rebuilds the cached shelter-volume list from a fresh cell scan (expensive: reference
-	// iteration + primitive resolution). Does NOT need to be precise about containment — the
-	// cheap RefreshContainment() pass re-tests these volumes against the player's live position
-	// on its own, faster timer, so a stale volume LIST (not stale containment) is all a 5s
-	// refresh risks, and the player can't outrun which acoustic spaces are nearby that fast.
+	// Rebuilds the cached shelter-volume list from a fresh cell scan (expensive). Does not need to
+	// be precise about containment — RefreshContainment() re-tests on its own faster timer.
 	void ScanShelterVolumes()
 	{
 		ClearShelterDebug();
@@ -232,10 +185,8 @@ namespace
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (!player) return;
 
-		const RE::NiPoint3 pos = GetTestOrigin();  // camera position, not the feet
+		const RE::NiPoint3 pos = GetTestOrigin();
 
-		// Acoustic-space markers can be PERSISTENT (worldspace persistent cell) or placed in the
-		// current exterior cell, so scan both; a distance cull keeps only nearby ones.
 		auto scanCell = [&](RE::TESObjectCELL* a_cell) {
 			if (!a_cell) return;
 			for (auto& refPtr : a_cell->references) {
@@ -248,8 +199,6 @@ namespace
 				auto* aspc = base->As<RE::BGSAcousticSpace>();
 				if (!aspc) continue;
 
-				// Distance cull: persistent cells hold markers for the WHOLE worldspace; only ones near
-				// the camera can shelter the player. Also stops far markers cluttering the wireframe.
 				const float ddx = pos.x - ref->data.location.x;
 				const float ddy = pos.y - ref->data.location.y;
 				const float ddz = pos.z - ref->data.location.z;
@@ -258,11 +207,10 @@ namespace
 
 				++s_dbgAspcCount;
 
-				// Only acoustic spaces that shelter from weather count as cover.
 				if (!aspc->isInterior && aspc->weatherAttenMillibels == 0) continue;
 
 				const auto vol = BuildVolume(ref, pos);
-				if (!vol) continue;  // trigger primitive couldn't be resolved — no shelter signal
+				if (!vol) continue;
 				s_shelterVolumes.push_back(*vol);
 
 				if (s_dbgNearestDist < 0.f || dist < s_dbgNearestDist) {
@@ -279,10 +227,6 @@ namespace
 
 		auto* cell = player->GetParentCell();
 		if (cell && !cell->IsInterior() && cell->worldSpace) {
-			// Acoustic volumes can be persistent OR non-persistent refs placed in ANY loaded exterior
-			// cell (not just the player's), which is why "pop-in" happened. Scan the worldspace's
-			// persistent cell plus every cell in its cell map — unloaded cells have empty reference
-			// arrays (skipped cheaply), and the per-ref distance cull keeps the real work local.
 			auto* ws = cell->worldSpace;
 			auto* persist = ws->persistentCell;
 			scanCell(persist);
@@ -294,8 +238,8 @@ namespace
 		}
 	}
 
-	// Re-tests the cached shelter volumes against the player's CURRENT position. Pure math over a
-	// short list — no cell/reference work — so this can run far more often than the scan above.
+	// Re-tests the cached shelter volumes against the player's current position. Pure math over a
+	// short list, so this can run far more often than the scan above.
 	[[nodiscard]] bool RefreshContainment()
 	{
 		const RE::NiPoint3 pos = GetTestOrigin();
@@ -309,16 +253,12 @@ namespace
 
 	void UpdateShelterCache(float a_dt)
 	{
-		// Never scan cell references while the world is loading or torn down.
 		if (!s_worldReady) {
 			s_sheltered = false;
 			ClearShelterDebug();
 			return;
 		}
 
-		// Shelter only matters for rain exposure (IsExposedToRain short-circuits on this already);
-		// skip the acoustic-space cell scan entirely when it isn't raining, since accumulation is
-		// impossible either way.
 		if (!IsRainyWeatherActive()) {
 			s_sheltered = false;
 			ClearShelterDebug();
@@ -330,9 +270,9 @@ namespace
 
 		s_shelterScanTimer -= a_dt;
 		if (s_shelterScanTimer <= 0.f) {
-			s_shelterScanTimer = 5.0f;  // which acoustic spaces are nearby doesn't change fast
+			s_shelterScanTimer = 5.0f;
 			ScanShelterVolumes();
-			s_shelterContainTimer = 0.f;  // re-test containment immediately against the fresh list
+			s_shelterContainTimer = 0.f;
 		}
 
 		s_shelterContainTimer -= a_dt;
@@ -349,29 +289,18 @@ namespace
 		return IsRainyWeatherActive() && !IsSheltered();
 	}
 
-	// Fraction of the character submerged: 0 out of water, up to 1 fully underwater.
-	// Doubles as the "in water" gate (frac > 0) and the accumulation-rate scale.
-	//
-	// bhkCharacterController stores waterHeight/actorHeight in HAVOK units (meters); the ref
-	// position (data.location.z) is in GAME units. They must be reconciled before comparing:
-	// 1 game unit = 0.0142875 m, so havok -> game is × (1 / 0.0142875) ≈ 69.99. (Confirmed by the
-	// reported values: waterHeight 103.6 × 69.99 ≈ 7251, right at the player's feet Z of ~7500.)
+	// Havok -> game unit conversion for waterHeight/actorHeight — see ARCHITECTURE.md#WetShiver.
 	constexpr float kHavokToGame = 1.0f / 0.0142875f;  // ≈ 69.99
 
 	struct WaterSample { float frac; float waterHeightGame; float actorHeightGame; float feetZ; float depth; };
 
-	// Shared by SampleWater() (submersion fraction) and the public TryGetWaterHeightGame() (raw
-	// surface height only) — exterior-only cell gate + character-controller waterHeight query,
-	// Havok -> game unit conversion, sentinel rejection. Returns false (no valid height) if the
-	// player is missing, interior, or has no resolvable water body nearby.
+	// Shared by SampleWater() and the public TryGetWaterHeightGame(). False if no valid water body.
 	[[nodiscard]] bool TryGetRawWaterHeightGame(RE::PlayerCharacter* a_player, float& a_outHeightGame)
 	{
 		a_outHeightGame = 0.f;
 		if (!a_player) return false;
 
-		// Water shiver is EXTERIOR-only. Interior "water" is placed water objects, not a cell water
-		// plane (the cell's water height stays 0), so submersion can't be determined reliably there —
-		// skip it entirely. Rain shiver is unaffected (it keys off Sky mode, not the cell).
+		// Exterior-only — see ARCHITECTURE.md#WetShiver.
 		if (auto* cell = a_player->GetParentCell(); !cell || cell->IsInterior()) return false;
 
 		auto* proc = a_player->currentProcess;
@@ -383,9 +312,7 @@ namespace
 		const float actorHeightGame = cc->actorHeight * kHavokToGame;
 		if (actorHeightGame <= 1.0f) return false;  // degenerate/uninitialized height
 
-		// Water surface from the character controller (Havok -> game units); tracks the local water
-		// body including while fully submerged. A huge magnitude value = no water here.
-		const float ccWaterRaw = cc->waterHeight;
+		const float ccWaterRaw = cc->waterHeight; // huge magnitude = no water here
 		if (ccWaterRaw <= -1.0e30f || ccWaterRaw >= 1.0e30f) return false;
 
 		a_outHeightGame = ccWaterRaw * kHavokToGame;
@@ -412,7 +339,6 @@ namespace
 		if (s.depth <= 0.f) return s;    // feet above the water surface -> dry
 		if (s.depth > 1.0e5f) return s;  // reject absurd sentinel-derived depth
 
-		// Clamp to [0,1]: fully underwater / deep diving saturates at 1.
 		s.frac = std::clamp(s.depth / s.actorHeightGame, 0.f, 1.f);
 		return s;
 	}
@@ -422,10 +348,8 @@ namespace
 	// -------------------------------------------------------
 	//  Grace-gated envelope update (shared by rain and water)
 	// -------------------------------------------------------
-	// soak rises while active, falls while inactive (clamped to [0, maxGrace]). Accumulate only once
-	// soak reaches maxGrace (the top of the range); decay only once soak reaches 0 (the bottom);
-	// otherwise hold. See the State comment for why the split thresholds close the toggle exploit and
-	// avoid instant transitions at intermediate soak.
+	// soak rises while active, falls while inactive (clamped to [0, maxGrace]). See
+	// ARCHITECTURE.md#WetShiver for the accumulate/decay/hold-zone rationale.
 	void TickGrace(float& a_env, float& a_soak, bool a_active, float a_dt,
 	               float a_rampUpSeconds, float a_cooldownSeconds, float a_maxGrace, float a_accumScale)
 	{
@@ -529,7 +453,6 @@ void WetShiver::Tick(float a_dt)
 {
 	if (!kEnabled || a_dt <= 0.f) return;
 
-	// Refresh the (throttled) acoustic-space shelter cache used by IsExposedToRain().
 	UpdateShelterCache(a_dt);
 
 	// Power armor gates ALL accumulation; existing envelopes still cool down (treated as inactive).
@@ -552,7 +475,7 @@ float WetShiver::GetShiverAmp01()
 	if (!kEnabled) return 0.f;
 
 	// Aquaboy/Aquagirl: mask the output only — envelopes keep accumulating/decaying underneath
-	// (see WetShiver.h class comment) but never surface while the perk is owned.
+	// but never surface while the perk is owned.
 	if (SpecialScaling::HasAquaticBreathingPerk()) return 0.f;
 
 	// Linear saturation -> magnitude: the envelope IS the amplitude fraction (no easing curve).
@@ -619,9 +542,7 @@ WetShiver::DebugData WetShiver::GetDebugData()
 	d.shiverAmp01    = GetShiverAmp01();
 
 	// Mirrors the presentation-layer scaling AdrenalineJitter.cpp applies to shiverAmp — recomputed
-	// live here purely for display, same pattern AdrenalineJitter::GetDebugData() already uses for
-	// its own adrenAmp factor breakdown. Weight/brace use WetShiver's own independent fracs (not
-	// AdrenalineJitter's shared weightFactor/raw brace buff) — see kShiverWeaponWeightBonusFrac etc.
+	// live here purely for display.
 	const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
 	const float armLerp    = WeightScaling::GetArmArmorWeightLerp();
 	d.shiverWeightFactor = (1.0f - kShiverWeaponWeightBonusFrac * weaponLerp) * (1.0f - kShiverArmArmorWeightBonusFrac * armLerp);

@@ -17,9 +17,8 @@ namespace
         float dist = kNoHit;
     };
 
-    // Probe results are gathered one slot per tick rather than all at once, spreading
-    // the raycast cost across frames. This is a performance optimization only — it is
-    // not required for correctness or stability, the underlying raycasting path is safe now.
+    // One slot probed per tick, spreading raycast cost across frames. Index cycles 0-7: slot 5
+    // (ledge) spans three ticks (face/clear/drop phases), all writing s_slots[5].
     static SlotResult s_slots[6];
     static int        s_slotIndex    = 0;
     static int        s_warmupSlots  = 0;  // how many of the 6 slots have fired at least once this ADS session
@@ -35,7 +34,6 @@ namespace
 
     static int   s_diagFrame = 0;  // periodic trace throttle
 
-    // Classify geometry from cached slot results.
     ProximityBrace::BraceType Classify() noexcept
     {
         using BT = ProximityBrace::BraceType;
@@ -115,9 +113,6 @@ namespace
         return 0.0f;
     }
 
-    // Fire the ray for the current slot index. Exactly ONE Pick() call per invocation,
-    // except slot 6 which runs up to three conditional phases (forward clear, face, drop).
-    // (Kept as one slot per tick for the per-frame cost spread noted above, not out of necessity.)
     void FireCurrentSlot(RE::TESObjectCELL* cell, const RE::NiPoint3& camPos,
                          float sinAz, float cosAz, float cosAx, float sinAx)
     {
@@ -279,7 +274,6 @@ namespace ProximityBrace
                 }
             }
 
-            // Advance slot and track warmup progress
             s_slotIndex = (s_slotIndex + 1) % 8;
             if (s_warmupSlots < 8)
                 ++s_warmupSlots;
@@ -298,7 +292,6 @@ namespace ProximityBrace
             s_currentBrace = BraceType::kNone;
         }
 
-        // First-order blend each buff channel toward its target
         for (int i = 0; i < 5; ++i) {
             const float target = GetTargetBuff(s_currentBrace, static_cast<SystemType>(i));
             s_buffFactor[i] += (target - s_buffFactor[i]) * std::min(1.0f, dt * kBuffBlendSpeed);

@@ -53,8 +53,6 @@ namespace
                         const std::uint32_t baseShotsForRunaway = baseAim->aimModelData.aimModelRecoilShotsForRunaway;
                         const std::uint32_t instShotsForRunaway = instAim->aimModelData.aimModelRecoilShotsForRunaway;
 
-                        // Saturating function of the additive delta (not a raw ratio — see header
-                        // comment on kRunawayAccumScaleFrac for why a ratio misbehaves here).
                         const float runawayDelta = static_cast<float>(instShotsForRunaway) - static_cast<float>(baseShotsForRunaway);
                         const float denom = std::max(0.1f, 1.0f + AttachmentScaling::kRunawayAccumScaleFrac * runawayDelta);
                         recoilAccumScale = std::clamp(1.0f / denom,

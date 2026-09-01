@@ -3,19 +3,11 @@
 
 // ============================================================
 //  bhkPickData — RE'd from Commonwealth Ballistics PDB, cross-checked against
-//  Ryan-rsm-McKenzie/CommonLibF4 (community branch) and Dear-Modding-FO4/CommonLibF4
-//  (main), which independently agree on every offset below.
-//  Total size: 0xE0, alignment 0x8
-//  field_0   (0x00): hknpCollisionFilter* — MUST be set by the real constructor
-//                     (REL::ID 526783), not left zeroed. Skipping the ctor and only
-//                     calling Reset() leaves this null and crashes the broadphase
-//                     (observed as bhkNPCollisionObject::GetCollisionFilterInfo
-//                     deref'ing a near-null candidate body).
-//  collisionFilter (0x0C): CFilter bitmask input (query's own collision-filter info)
-//  rayOrigin (0x20): hkVector4f start in Havok coords
-//  rayDest   (0x30): hkVector4f end in Havok coords
-//  result    (0x60): hknpCollisionResult output; fraction at +0x20
-//  collisionLayer (0xC8): 64-bit layer bitmask input
+//  Ryan-rsm-McKenzie/CommonLibF4 and Dear-Modding-FO4/CommonLibF4. Total size 0xE0, align 0x8.
+//  field_0 (0x00): hknpCollisionFilter* — must be set by the real ctor, not left zeroed
+//  (see ARCHITECTURE.md#RaycastUtils). collisionFilter (0x0C): CFilter bitmask input.
+//  rayOrigin/rayDest (0x20/0x30): hkVector4f in Havok coords. result (0x60): hknpCollisionResult,
+//  fraction at +0x20. collisionLayer (0xC8): 64-bit layer bitmask input.
 // ============================================================
 
 namespace
@@ -50,60 +42,37 @@ namespace
     static_assert(offsetof(bhkPickData, result)           == 0x60);
     static_assert(offsetof(bhkPickData, collisionLayer)   == 0xC8);
 
-    // bhkPickData::ctor — REL::ID 526783 (0x808bf), confirmed identical in both
-    // Ryan-rsm-McKenzie/community and Dear-Modding-FO4 CommonLibF4 forks, and confirmed
-    // via Ghidra on the clean 1.10.163 dump: PDB names offset 0x1f760 as
-    // bhkPickData::bhkPickData(void), XREF'd from Update/InitRayCasts/CalculateLOS —
-    // i.e. vanilla code also calls this rarely, from setup contexts, not per-cast. This
-    // is the real initializer; Reset() below is NOT a substitute for it.
+    // bhkPickData::ctor — REL::ID 526783 (0x808bf). Vanilla calls this rarely, from setup
+    // contexts (Update/InitRayCasts/CalculateLOS), never per-cast — see ARCHITECTURE.md#RaycastUtils.
     static constexpr REL::ID kPickCtor_ID{ 526783 };
     using PickCtor_t = void(__cdecl*)(bhkPickData*);
     static REL::Relocation<PickCtor_t> s_PickCtor{ kPickCtor_ID };
 
-    // bhkPickData::Reset(void) — confirmed via Ghidra: offset 0x1d72be0, PDB-named
-    // bhkPickData::Reset(void), XREF'd from every RayCast/UnderWaterRayCast/PickObject
-    // call site in vanilla code. This is the engine's own per-cast entry point.
+    // bhkPickData::Reset(void) — REL::ID 0x6b01b. The engine's own per-cast entry point.
     static constexpr REL::ID kPickInit_ID{ 0x6b01b };
     using PickInit_t = void(__cdecl*)(bhkPickData*);
     static REL::Relocation<PickInit_t> s_PickInit{ kPickInit_ID };
 
-    // bhkPickData::SetStartEnd(NiPoint3&,NiPoint3&) — confirmed via Ghidra: offset
-    // 0x266c0, PDB-named bhkPickData::SetStartEnd, XREF'd from TestLOS/CalculateExactLOS/
-    // UnderWaterRayCast. Takes the two ray-endpoint NiPoint3 refs, matching the signature
-    // below.
+    // bhkPickData::SetStartEnd(NiPoint3&,NiPoint3&) — REL::ID 0xb67ce.
     static constexpr REL::ID kSetupRay_ID{ 0xb67ce };
     using SetupRay_t = void(__cdecl*)(bhkPickData*, const RE::NiPoint3*, const RE::NiPoint3*);
     static REL::Relocation<SetupRay_t> s_SetupRay{ kSetupRay_ID };
 
-    // TESObjectCELL::Pick(bhkPickData&) — REL::ID 434717, resolves to offset 0x3b4aa0.
-    // Confirmed via Ghidra on the clean 1.10.163 dump: PDB names this exact address
-    // TESObjectCELL::Pick(bhkPickData&), with XREFs from GetMaterialType, FindPickTarget,
-    // CalculateProjectileLOS, and other legitimate raycasting call sites. Replaces the
-    // previously-used raw Pick(bhkWorld*, bhkPickData*) at 0x859b1, which appears in
-    // neither CommonLibF4 fork and had no independent corroboration.
+    // TESObjectCELL::Pick(bhkPickData&) — REL::ID 434717. Replaces the previously-used raw
+    // Pick(bhkWorld*, bhkPickData*) at 0x859b1, which had no independent corroboration.
     static constexpr REL::ID kPick_ID{ 434717 };
     using Pick_t = RE::NiAVObject*(__cdecl*)(RE::TESObjectCELL*, bhkPickData*);
     static REL::Relocation<Pick_t> s_Pick{ kPick_ID };
 
-    // Collision filter root — REL::ID 0x729f7, sourced from Commonwealth Ballistics PDB.
-    // Dereference once to get the filter table base, then index by layer.
+    // Collision filter root — REL::ID 0x729f7. Dereference once for the filter table base, then
+    // index by layer.
     static constexpr REL::ID kCollisionFilterRoot_ID{ 0x729f7 };
 
     static std::uint64_t s_cachedLayer = 0;
     static bool          s_layerReady  = false;
 
-    // bhkPickData is constructed once and reused for every raycast. The real ctor
-    // (kPickCtor_ID) is only called by vanilla engine code from setup/update contexts
-    // (Update, InitRayCasts, ...), never once per cast — Reset() is the engine's own
-    // per-cast entry point (its XREFs are every RayCast/UnderWaterRayCast call site,
-    // confirmed via Ghidra on the clean 1.10.163 dump). Calling the ctor on every
-    // raycast (as this file previously did) ran it tens of thousands of times per
-    // session instead of once, which is suspected to have contributed to intermittent
-    // CTDs in bhkNPCollisionObject::GetCollisionFilterInfo / hkbnpRagdollInterface::
-    // updateConstraints — both crash exactly at a release-before-use race on Havok's
-    // collision body table, and this mod's per-frame ProximityLower raycast was the
-    // highest-volume caller of the ctor. All raycasts run on the main thread only, so
-    // a single reused instance is safe (no reentrancy).
+    // Constructed once and reused for every raycast (main-thread only, no reentrancy) — see
+    // ARCHITECTURE.md#RaycastUtils for why calling the real ctor per-cast is unsafe.
     static bhkPickData s_pick{};
     static bool        s_pickCtorRun = false;
 
@@ -127,7 +96,7 @@ namespace RaycastUtils
         // Layer 30 = L_CHARCONTROLLER: player/NPC navigation capsule mask in Fallout 4.
         const auto layerMask = *reinterpret_cast<std::uint64_t*>(base + 0x1A0 + 30 * 8);
 
-        // Blacklist mask containing corrected non-collidable layers:
+        // Non-collidable layers to exclude. Bits 52/54/56 have unverified names — see ARCHITECTURE.md#RaycastUtils.
         constexpr std::uint64_t kBlacklistMask =
             (1ULL << 3)  |  // TRANSPARENT
             (1ULL << 7)  |  // SPELL
@@ -141,15 +110,9 @@ namespace RaycastUtils
             (1ULL << 33) |  // BIPED_NO_CC
             (1ULL << 38) |  // CONEPROJECTILE
             (1ULL << 45) |  // SPELLEXPLOSION
-            // Bits 47+ are "data defined" per-form layers in FO4's real COL_LAYER enum
-            // (confirmed via Dear-Modding-FO4/CommonLibF4's RE/C/COL_LAYER.h — layers 47-63
-            // have no fixed semantic meaning, they're assigned dynamically). The names below
-            // (LIVING_AND_DEAD_ACTORS/TRAP_TRIGGER/CHARBUMPER) do NOT correspond to what these
-            // bit positions actually are; kept only because removing them would change behavior
-            // that hasn't been verified either way. Do not trust these three names.
-            (1ULL << 52) |  // was labeled LIVING_AND_DEAD_ACTORS — actually kDataDefined6
-            (1ULL << 54) |  // was labeled TRAP_TRIGGER — actually kDataDefined8
-            (1ULL << 56);   // was labeled CHARBUMPER — actually kDataDefined10
+            (1ULL << 52) |  // unverified name (was labeled LIVING_AND_DEAD_ACTORS)
+            (1ULL << 54) |  // unverified name (was labeled TRAP_TRIGGER)
+            (1ULL << 56);   // unverified name (was labeled CHARBUMPER)
 
         s_cachedLayer = layerMask & ~kBlacklistMask;
         s_layerReady  = true;
@@ -166,8 +129,8 @@ namespace RaycastUtils
     float CastRayFraction(RE::TESObjectCELL* cell, const RE::NiPoint3& from, const RE::NiPoint3& to,
                           std::uint64_t excludeMask)
     {
-        EnsurePickCtor();            // real initializer — runs once for the process, not per-cast
-        s_PickInit(&s_pick);         // Reset() — clears any stale hit state before reuse
+        EnsurePickCtor();
+        s_PickInit(&s_pick);
         s_SetupRay(&s_pick, &from, &to);
         s_pick.collisionFilter.filter = 30 << 16;  // L_CHARCONTROLLER (Layer 30 in FO4)
         s_pick.collisionLayer         = s_cachedLayer & ~excludeMask;

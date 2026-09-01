@@ -178,10 +178,7 @@ namespace
 	bool IsChamberClip(const char* a_name)
 	{
 		if (!a_name) return false;
-		// Bolt-action per-shot cycling ONLY — excludes "Reload" on purpose. Confirmed in-game
-		// (adsdiag2.txt) that the actual magazine reload clip is named e.g.
-		// "WPNReloadTactical.hkt"; that belongs to IsReloadClip below, not here. Chamber and
-		// reload are unrelated systems and must not match each other's clips.
+		// Excludes "Reload" on purpose — chamber and reload are unrelated clips (see IsReloadClip).
 		return ContainsCI(a_name, "Bolt") && !ContainsCI(a_name, "Reload");
 	}
 
@@ -203,8 +200,7 @@ namespace
 	bool IsReloadClip(const char* a_name)
 	{
 		if (!a_name) return false;
-		// Magazine reload clip — confirmed in-game named e.g. "WPNReloadTactical.hkt".
-		return ContainsCI(a_name, "Reload");
+		return ContainsCI(a_name, "Reload"); // confirmed in-game named e.g. "WPNReloadTactical.hkt"
 	}
 
 	// First active single-play clip whose animation is a magazine reload.
@@ -238,9 +234,7 @@ namespace
 		return std::clamp(t.minSpeed + (1.0f - t.minSpeed) * s, t.minSpeed, 1.0f);
 	}
 
-	// Read the clip's content duration via the runtime animation-control chain
-	// (clip+0xD0 -> +0x38 -> +0x18 -> hkaAnimation+0x14). Every hop is guarded;
-	// returns -1 if anything looks wrong so the caller can fall back to nominal.
+	// clip+0xD0 -> +0x38 -> +0x18 -> hkaAnimation+0x14. Every hop guarded; -1 on anything unexpected.
 	float ReadClipDuration(RE::hkbClipGenerator* a_clip)
 	{
 		const auto base = reinterpret_cast<std::uintptr_t>(a_clip);
@@ -278,18 +272,10 @@ namespace
 		             - powerArmorBonus
 		             + (Flinch::GetCombatPressure() * t.combatPressureWindowPenalty);
 
-		// Note: the magazine reload clip (OnBeginReload/Tick's s_reloadActive block) does NOT
-		// call this function at all — it uses a flat constant penalty (kADSReloadSpeedPenalty),
-		// not the sigmoid/Hill-equation ramp. Only draw/sheathe/chamber use this window system.
-		s_rampWindow = std::max(0.001f, s_rampWindow);
+		s_rampWindow = std::max(0.001f, s_rampWindow); // reload never calls this — flat penalty instead
 	}
 
-	// kADSReloadSpeedPenalty stacked with a zoom-scaled extra penalty fraction
-	// (kADSReloadZoomSpeedPenalty) — a bigger scope makes fumbling a mag change more punishing.
-	// Zero extra penalty at mag=1 (iron sights/no scope unaffected), ramping to the full extra
-	// penalty at SharedTuning::kMaxZoomMagnification. Penalties are summed, matching this file's
-	// TuningParams convention (weightWindowPenalty, moveWindowPenalty, etc.), not multiplied.
-	// Shared by Tick()'s applied speed and both debug-data mirrors of it below.
+	// kADSReloadSpeedPenalty + zoom-scaled kADSReloadZoomSpeedPenalty, summed (not multiplied).
 	float ComputeADSReloadSpeedMult()
 	{
 		const float mag = (std::max)(CameraHooks::GetCurrentZoomMagnification(), 1.0f);
@@ -434,9 +420,8 @@ namespace ClipSpeed
 
 		OnDrawInterrupt();
 		OnSheatheInterrupt();
-		// Deliberately does NOT touch chamber tracking — reload and bolt-cycling are unrelated
-		// systems and may run independently. Also deliberately does NOT call UpdateRampWindow —
-		// reload uses a flat constant penalty (kADSReloadSpeedPenalty), not the sigmoid ramp.
+		// Deliberately does not touch chamber tracking (unrelated, may run independently) or call
+		// UpdateRampWindow (reload uses a flat penalty, not the sigmoid ramp).
 
 		s_reloadDuration = -1.0f;
 		s_reloadTimer = 0.0f;
@@ -461,31 +446,9 @@ namespace ClipSpeed
 			return;
 		}
 
-		// Self-start (draw): some equip paths (confirmed in-game for the pipboy-exit "quick draw")
-		// never fire BeginWeaponDraw at all — only weaponDraw (the completion event) fires,
-		// sometimes while the Equip clip is barely 15% through playing. Since OnBeginDraw()
-		// is only ever called from the BeginWeaponDraw handler, s_drawActive/IsDrawActive()
-		// stayed permanently false for that whole sequence even though a real Equip clip was
-		// actively playing in the graph — which meant every OTHER system gating on
-		// IsDrawActive() (e.g. CameraHooks' weapon neutral-pose capture) had no way to know
-		// the draw was still in motion. Detect the clip directly instead of waiting for the
-		// event: if nothing is already being tracked, probe for a live Equip clip and pick it
-		// up immediately so IsDrawActive() reflects reality regardless of which event (if any)
-		// preceded it.
-		//
-		// Self-start (chamber): the natural candidate event, initiateBoltStart, was confirmed via
-		// in-game logging to ALSO fire on plain semi-auto weapons (10mm pistol) while ADS'd, with
-		// no genuine "Bolt"-named clip ever appearing afterward — so calling OnBeginChamber() off
-		// that event (as this used to do) reported IsChamberActive()==true for up to 0.5s on
-		// every semi-auto ADS shot, a false positive that leaked into every consumer of that
-		// signal (InstabilityLayer's oscillation gate, AnimEventHook's s_isReloading bookkeeping).
-		// Detecting the clip's actual presence directly, same as the draw case above, sidesteps
-		// the unreliable event entirely — this ALSO naturally covers the genuine hip-fire
-		// bolt-action case, which previously depended on reloadStateEnter speculatively starting
-		// chamber tracking (see AnimEventHook.cpp's now-removed IsChamberStartEvent comment).
-		//
-		// Both checks only run while fully idle (all four trackers off), so neither can re-trigger
-		// mid-draw/mid-chamber and this costs nothing while sheathe/chamber/reload are active.
+		// Self-start detection (draw + chamber) — probes for a live clip directly instead of
+		// trusting an animation event; see ARCHITECTURE.md#ClipSpeed for why. Only runs while fully
+		// idle (all four trackers off), so it can't re-trigger mid-draw/mid-chamber.
 		auto* graph = GetPlayerActiveBehaviorGraph();
 		if (!s_drawActive && !s_sheatheActive && !s_chamberActive && !s_reloadActive) {
 			if (!graph) {
@@ -514,15 +477,13 @@ namespace ClipSpeed
 
 		if (s_drawActive) {
 			auto* clip = FindEquipClip(graph);
-			
-			// 1. Logic Gate: Wait for the clip to appear.
+
 			if (!clip && !s_foundOnce) {
 				s_drawTimer += a_dt;
 				if (s_drawTimer > kFindGrace) {
 					s_drawActive = false;
 				}
 			} else {
-				// 2. Initialization: Capture duration on first sighting.
 				if (clip && s_duration <= 0.0f) {
 					const float d = ReadClipDuration(clip);
 					if (d > 0.01f) {
@@ -534,7 +495,6 @@ namespace ClipSpeed
 				}
 
 				if (s_drawActive) {
-					// 3. Termination: If the clip is gone after being found once, wait for grace period.
 					if (!clip && s_foundOnce) {
 						RestoreAllOriginals(graph);
 						s_drawLostTimer += a_dt;
@@ -543,14 +503,11 @@ namespace ClipSpeed
 						}
 					} else {
 						s_drawLostTimer = 0.0f;
-						// 4. Update Scaling: React to real-time changes (movement, AP, etc.)
 						UpdateRampWindow(kDrawTuning);
 
-						// 5. Progress Tracking: Use the clip's localTime to drive the ramp.
 						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_duration, 0.0f, 1.0f);
 						const float speed = ComputeSpeed(p, kDrawTuning);
 
-						// 5. Application: modulate only active non-excluded clips.
 						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
 							if (!ShouldExcludeClip(a_node->animationName.data())) {
 								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
@@ -562,7 +519,6 @@ namespace ClipSpeed
 							}
 						});
 
-						// 6. Termination: End when progress hits 100%.
 						if (p >= 1.0f) {
 							RestoreAllOriginals(graph);
 							s_drawActive = false;
@@ -574,15 +530,13 @@ namespace ClipSpeed
 
 		if (s_sheatheActive) {
 			auto* clip = FindSheatheClip(graph);
-			
-			// 1. Logic Gate: Wait for the clip to appear.
+
 			if (!clip && !s_sheatheFoundOnce) {
 				s_sheatheTimer += a_dt;
 				if (s_sheatheTimer > kFindGrace) {
 					s_sheatheActive = false;
 				}
 			} else {
-				// 2. Initialization: Capture duration on first sighting.
 				if (clip && s_sheatheDuration <= 0.0f) {
 					const float d = ReadClipDuration(clip);
 					if (d > 0.01f) {
@@ -594,7 +548,6 @@ namespace ClipSpeed
 				}
 
 				if (s_sheatheActive) {
-					// 3. Termination: If the clip is gone after being found once, wait for grace period.
 					if (!clip && s_sheatheFoundOnce) {
 						RestoreAllOriginals(graph);
 						s_sheatheLostTimer += a_dt;
@@ -603,14 +556,11 @@ namespace ClipSpeed
 						}
 					} else {
 						s_sheatheLostTimer = 0.0f;
-						// 4. Update Scaling: React to real-time changes (movement, AP, etc.)
 						UpdateRampWindow(kDrawTuning);
 
-						// 5. Progress Tracking: Use the clip's localTime to drive the ramp.
 						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_sheatheDuration, 0.0f, 1.0f);
 						const float speed = ComputeSpeed(p, kDrawTuning);
 
-						// 5. Application: modulate only active non-excluded clips.
 						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
 							if (!ShouldExcludeClip(a_node->animationName.data())) {
 								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
@@ -622,7 +572,6 @@ namespace ClipSpeed
 							}
 						});
 
-						// 6. Termination: End when progress hits 100%.
 						if (p >= 1.0f) {
 							RestoreAllOriginals(graph);
 							s_sheatheActive = false;
@@ -636,13 +585,11 @@ namespace ClipSpeed
 			s_chamberTimer += a_dt;
 			auto* clip = FindChamberClip(graph);
 
-			// 1. Logic Gate: Wait for the clip to appear.
 			if (!clip && !s_chamberFoundOnce) {
-				if (s_chamberTimer > 0.50f) { // 500 ms grace period
+				if (s_chamberTimer > 0.50f) {
 					EndChamberActive(graph);
 				}
 			} else {
-				// 2. Initialization: Capture duration on first sighting.
 				if (clip && s_chamberDuration <= 0.0f) {
 					const float d = ReadClipDuration(clip);
 					if (d > 0.01f) {
@@ -654,7 +601,6 @@ namespace ClipSpeed
 				}
 
 				if (s_chamberActive) {
-					// 3. Termination: If the clip is gone after being found once, wait for grace period.
 					if (!clip && s_chamberFoundOnce) {
 						if (graph) {
 							RestoreAllOriginals(graph);
@@ -666,14 +612,11 @@ namespace ClipSpeed
 						}
 					} else {
 						s_chamberLostTimer = 0.0f;
-						// 4. Update Scaling: React to real-time changes (movement, AP, etc.)
 						UpdateRampWindow(kChamberTuning);
 
-						// 5. Progress Tracking: Use the clip's localTime to drive the ramp.
 						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_chamberDuration, 0.0f, 1.0f);
 						const float speed = ComputeSpeed(p, kChamberTuning);
 
-						// 5. Application: modulate only active non-excluded clips.
 						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
 							if (!ShouldExcludeClip(a_node->animationName.data())) {
 								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
@@ -685,7 +628,6 @@ namespace ClipSpeed
 							}
 						});
 
-						// 6. Termination: End when progress hits 100%.
 						if (p >= 1.0f) {
 							EndChamberActive(graph);
 						}
@@ -698,13 +640,11 @@ namespace ClipSpeed
 			s_reloadTimer += a_dt;
 			auto* clip = FindReloadClip(graph);
 
-			// 1. Logic Gate: Wait for the clip to appear.
 			if (!clip && !s_reloadFoundOnce) {
-				if (s_reloadTimer > 0.50f) { // 500 ms grace period
+				if (s_reloadTimer > 0.50f) {
 					EndReloadActive(graph);
 				}
 			} else {
-				// 2. Initialization: Capture duration on first sighting.
 				if (clip && s_reloadDuration <= 0.0f) {
 					const float d = ReadClipDuration(clip);
 					if (d > 0.01f) {
@@ -716,7 +656,6 @@ namespace ClipSpeed
 				}
 
 				if (s_reloadActive) {
-					// 3. Termination: If the clip is gone after being found once, wait for grace period.
 					if (!clip && s_reloadFoundOnce) {
 						if (graph) {
 							RestoreAllOriginals(graph);
@@ -729,17 +668,10 @@ namespace ClipSpeed
 					} else {
 						s_reloadLostTimer = 0.0f;
 
-						// 4. Progress Tracking: localTime only drives termination/overlay display here —
-						// reload does NOT ramp. Flat constant penalty: native (1.0) speed in hip-fire,
-						// 1 - kADSReloadSpeedPenalty while genuinely reloading under aim
-						// (ReloadADSHold::IsActive()), stacked with an additional zoom-scaled penalty
-						// fraction (kADSReloadZoomSpeedPenalty) — a bigger scope makes fumbling a mag
-						// change more punishing. Zero extra penalty at mag=1 (iron sights/no scope
-						// unaffected), ramping to the full extra penalty at SharedTuning::kMaxZoomMagnification.
+						// localTime only drives termination/overlay display — reload does not ramp.
 						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_reloadDuration, 0.0f, 1.0f);
 						const float speed = ReloadADSHold::IsActive() ? ComputeADSReloadSpeedMult() : 1.0f;
 
-						// 5. Application: modulate only active non-excluded clips.
 						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
 							if (!ShouldExcludeClip(a_node->animationName.data())) {
 								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
@@ -751,7 +683,6 @@ namespace ClipSpeed
 							}
 						});
 
-						// 7. Termination: End when progress hits 100%.
 						if (p >= 1.0f) {
 							EndReloadActive(graph);
 						}
@@ -848,7 +779,6 @@ namespace ClipSpeed
 				}
 			}
 		}
-		// kADSReloadSpeedPenalty stacked with the zoom-scaled extra penalty — see ComputeADSReloadSpeedMult.
 		const float reloadMult = (s_reloadActive && ReloadADSHold::IsActive()) ? ComputeADSReloadSpeedMult() : 1.f;
 
 		const float weaponLerp = std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f);
@@ -861,8 +791,6 @@ namespace ClipSpeed
 		const float combatPressure = Flinch::GetCombatPressure();
 		const bool  inPowerArmor = SpecialScaling::IsInPowerArmor();
 
-		// Only actually applied while a reload clip is being tracked — never affects
-		// kChamberTuning/kDrawTuning.
 		const bool adsReloadActive = ReloadADSHold::IsActive() && s_reloadActive;
 		const float adsReloadSpeedMult = adsReloadActive ? ComputeADSReloadSpeedMult() : 1.0f;
 

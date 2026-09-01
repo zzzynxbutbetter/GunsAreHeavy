@@ -3,8 +3,7 @@
 
 namespace WeaponDrift
 {
-	// Master enable switch for this feature. When false, Tick() short-circuits and writes
-	// zero/identity to its out-params. Maps 1:1 to a future MCM toggle.
+	// Master enable switch. When false, Tick() short-circuits and writes zero/identity to its out-params.
 	inline bool kEnabled = true;
 
 	// ---- Tuning constants ----
@@ -22,10 +21,7 @@ namespace WeaponDrift
 	inline constexpr float kDriftTimerMin   = 3.0f;  // seconds before a new target frequency is chosen
 	inline constexpr float kDriftTimerMax   = 20.0f;
 	inline constexpr float kBlendInSpeed    = 2.0f;
-	// Spring toward 0 (ADS active) / 1 (hip-fire) for this channel's own amplitude fade — a
-	// continuous spring (not a fixed-duration timer) so re-toggling ADS mid-fade reverses smoothly
-	// instead of resetting. K~10 at critical damping settles in roughly the same ~1.5s the old
-	// fixed-duration fade used.
+	// Continuous spring (not a fixed-duration timer) toward 0 (ADS) / 1 (hip-fire) — see ARCHITECTURE.md#WeaponDrift.
 	inline constexpr float kAdsFadeSpringK      = 20.0f;
 	inline constexpr float kAdsFadeDampingRatio = 1.0f; // 1 = critically damped, >1 over-damped, <1 bouncy
 

@@ -95,7 +95,8 @@ namespace LeanPositioning
         s_adsFade = std::clamp(s_adsFade, 0.f, 1.f);
 
         s_springOffset = std::clamp(smoothedLeanRollRad / s_leanMaxRad, -1.f, 1.f) * s_adsFade;
-        s_springVelocity = 0.f;
+        s_springVelocity = 0.f; // no integrated spring here — direct proportional readout;
+                                 // smoothing already happens upstream in GetSmoothedLeanRollRad()
 
         const float proxFade    = 1.f - std::clamp(ProximityLower::GetLowerFactor(), 0.f, 1.f);
         const float relaxedFade = 1.f - std::clamp(RelaxedLower::GetLowerFactor(),   0.f, 1.f);

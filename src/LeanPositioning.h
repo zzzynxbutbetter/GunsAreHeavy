@@ -37,7 +37,7 @@ namespace LeanPositioning
 	struct DebugData
 	{
 		float springOffset = 0.f;
-		float springVelocity = 0.f;
+		float springVelocity = 0.f; // always 0 — see Tick()'s comment; not an integrated spring
 		float factor = 0.f;
 		float leanMaxRad = 0.f;
 		float currentLeanRoll = 0.f;

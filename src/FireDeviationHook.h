@@ -2,13 +2,9 @@
 
 namespace FireDeviationHook
 {
-	// Hooks the engine's Projectile launch function (REL::ID 0x16292E, confirmed via
-	// Commonwealth Ballistics reverse engineering) and rotates xAngle / zAngle in the
-	// ProjectileLaunchData before the call.  Because the Havok physics body is
-	// initialised from those fields inside the launch function, this guarantees the
-	// bullet's actual travel direction matches the visual sway — unlike the previous
-	// approach of modifying Projectile::movementDirection / velocity after
-	// AddInitialVelocity, which only affected NiNode bookkeeping fields.
+	// Hooks the engine's projectile-launch function (REL::ID 0x16292E) and rotates xAngle/zAngle
+	// in ProjectileLaunchData before the call, so the Havok physics body (initialized from those
+	// fields inside launch) matches the visual sway.
 	void Install();
 
 #ifdef GUNSAREHEAVY_OVERLAY

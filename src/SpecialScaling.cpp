@@ -5,66 +5,9 @@
 
 namespace
 {
-	// ============================================================
-	//  TUNING PARAMETERS
-	// 
-	//  Formula: BuffValue = MaxBuffAtLevel10 * pow((Stat - 1) / 9.0, kGlobalCurveExp)
-	//  
-	//  - Baseline (Level 1): Buff is always 0.0 (0%).
-	//  - Average Best Case (Level 10): Buff reaches exactly the MaxBuff defined below.
-	//  - Level 10 provides the maximum buff; stats above 10 do not scale further.
-	// ============================================================
-
-	// kGlobalCurveExp is a provider intrinsic — see SharedTuning::kGlobalStatCurveExp.
-
-
-	// ---- Strength (STR) Buffs ----
-	// All the "_Max" reductions below make a bad quantity (impulse/sway/drain/lowering/flinch)
-	// smaller, which is good for the player — they're Bonus knobs even though the formula
-	// reduces the multiplier (result = base * (1.0f - frac * lerp)).
-
-	// Max impulse (recoil/lag) reduction at STR 10 — feeds the multi-feature GetInertiaImpulseMult,
-	// so it lives in SharedTuning::kStrImpulseBonusFrac_Max.
-
-	// Sway magnitude reduction at STR 10 -> moved to FatigueOscillator::kStrSwayBonusFrac_Max.
-
-
-	// ---- Endurance (END) Buffs ----
-
-	// AP drain reduction at END 10 -> moved to FatigueSystem::kEndDrainBonusFrac_Max (folded into
-	// FatigueSystem::GetDrainScale).
-
-	// Fatigue-curve reduction at END 10 feeds GetFatigueCurveModifier, which is dual-consumer
-	// (FatigueSystem + FatigueOscillator) — so it lives in SharedTuning::kEndCurveBonusFrac_Max.
-
-
-	// ---- Agility (AGI) Buffs ----
-
-	// kAgiInertiaKBonusFrac_Max / GetAgilityKMult were dead (JumpImpulse uses its own local frac) — removed.
-	// Max weapon lowering reduction at AGI 10 — feeds the multi-feature GetLoweringMagnitudeMult,
-	// so it lives in SharedTuning::kAgiLoweringBonusFrac_Max.
-
-
-	// ---- Perception (PER) Buffs ----
-
-	// Flinch impulse/vignette PER reductions -> moved to Flinch (kPerFlinchBonusFrac_Max /
-	// kPerVignetteBonusFrac_Max), along with the power-armor flat bonus below.
-
-
-	// ---- Power Armor Global Modifiers ----
-
-	// kPowerArmorFlinchBonusFrac -> moved to Flinch::kPowerArmorFlinchBonusFrac.
-	// (Was: extra flat flinch reduction while suited in power armor.)
-
-
-	// ---- Global Limits ----
-	// kMaxStatLevel / kStatCacheFrames are provider intrinsics — see SharedTuning::kMaxStatLevel /
-	// SharedTuning::kStatCacheFrames.
-
-
-	// ============================================================
-	//  INTERNAL STATE & MATH
-	// ============================================================
+	// BuffValue = MaxBuffAtLevel10 * pow((Stat - 1) / 9.0, kGlobalStatCurveExp) — 0 at stat 1,
+	// max at stat 10. Per-stat _BonusFrac_Max constants mostly live in SharedTuning.h or their
+	// owning feature; this file keeps only the multi-feature ones (impulse, fatigue curve, lowering).
 
 	static float s_strength = 5.0f;
 	static float s_endurance = 5.0f;
@@ -81,13 +24,7 @@ namespace
 	static int  s_sniperPerkRank = 0;
 	static bool s_hasAquaticBreathing = false;
 
-	// Actor::GetPerkRank(BGSPerk*) — not exposed by CommonLibF4 (perk ownership at runtime lives in
-	// an opaque per-Actor "Perks" struct at +0x420, forward-declared only; TESActorBase's
-	// BGSPerkRankArray is a DIFFERENT thing — an NPC's CK-authored starting perks, which stays empty
-	// for the player regardless of leveling/console-added perks). Found via Ghidra: non-virtual
-	// member, reads Actor::currentProcess (+0x300, matches CommonLibF4) and forwards to
-	// AIProcess::GetPerkRank; this is exactly what Papyrus Actor.HasPerk() calls under the hood.
-	// REL::ID(1368313) resolved from the 1.10.163 Address Library (offset 0xDA6600).
+	// Actor::GetPerkRank(BGSPerk*) — not exposed by CommonLibF4. REL::ID(1368313).
 	using GetPerkRank_t = std::int8_t(RE::Actor*, RE::BGSPerk*);
 
 	std::int8_t GetActorPerkRank(RE::Actor* a_actor, RE::BGSPerk* a_perk)
@@ -130,11 +67,7 @@ namespace
 		return std::pow((a_stat - 1.0f) / (SharedTuning::kMaxStatLevel - 1.0f), SharedTuning::kGlobalStatCurveExp);
 	}
 
-	// Cheap engine call — refreshed every frame (unlike the SPECIAL stat curves below,
-	// which are the expensive part and stay on the slower cache). Other systems
-	// (WeightScaling's non-PA-armor snapshot in particular) key directly off
-	// IsInPowerArmor() and need it to reflect the engine's real state without a
-	// multi-frame lag, or a refresh landing in that lag window can latch a stale value.
+	// Refreshed every frame, unlike the stat curves below — WeightScaling's PA snapshot needs no lag.
 	void RefreshPowerArmorState()
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
@@ -162,8 +95,6 @@ namespace
 		s_endLerp = GetCurveMult(s_endurance);
 		s_perLerp = GetCurveMult(s_perception);
 
-		// Impulse (multi-feature) and lowering (multi-feature) mults + the fatigue-onset curve
-		// (dual-consumer) stay here; sway/flinch/agiK mults moved to their owning features.
 		s_cachedImpulseMult = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (SharedTuning::kStrImpulseBonusFrac_Max * s_strLerp));
 		s_cachedCurveModifier = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (SharedTuning::kEndCurveBonusFrac_Max * s_endLerp));
 		s_cachedLoweringMult = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (SharedTuning::kAgiLoweringBonusFrac_Max * s_agiLerp));

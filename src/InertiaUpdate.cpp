@@ -76,15 +76,12 @@ namespace
 	static InertiaUpdate::SpringParams s_stanceParams;
 	static InertiaUpdate::SpringParams s_stanceRotParams;
 
-	// Direct-assignment offset storage only — SprintTransition computes the easing itself (sigmoid
-	// curve) and writes the result via SetSprintOffset, so there's no SpringParams/K/damping config
-	// for this channel (removed — it was never read by anything).
+	// Direct-assignment only — SprintTransition/ReloadADSHold own their own easing curves and write
+	// the result via Set*Offset, so no SpringParams/K/damping config exists for these channels.
 	static SpringState             s_sprintState;
 	static SpringState             s_sprintRotState;
 	static float                   s_sprintTimer = 0.f;
 
-	// Direct-assignment offset storage only — ReloadADSHold computes the easing itself (plateau/
-	// decay curve) and writes the result via SetReloadHoldOffset; same rationale as Sprint above.
 	static SpringState             s_reloadHoldState;
 	static SpringState             s_reloadHoldRotState;
 
@@ -101,7 +98,6 @@ namespace
 	static float  s_pipboyFader    = 1.0f;
 	static bool  s_pipboyActive   = false; // driven by pipboyLightOff/pipboyLightOn events
 
-	// Explosion Reactions Compatibility
 	static RE::TESQuest*  s_explosionReactionQuest = nullptr;
 	static bool           s_checkedExplosionMod     = false;
 	static bool           s_explosionModFound       = false;
@@ -163,16 +159,9 @@ namespace
 		s_pipboyFader = (s_pipboyActive || explosionActive || AnimEventHook::IsIncapacitated()) ? 0.0f : 1.0f;
 	}
 
-	// Safeguard ceiling caps to prevent stock clipping through the camera
-	static constexpr float kMaxUpwardZ = 1.0f;       // Maximum vertical translation in game units
+	static constexpr float kMaxUpwardZ = 1.0f; // clamps stock clipping through the camera, game units
 
-	// ---- Per-Channel Tuning Matrix ----
-	// The per-channel K-scale fracs now live with their owning feature/section:
-	//   ADS, Stance -> TransitionTuning::ADS / TransitionTuning::Stance
-	//   Recoil      -> ProcRecoil
-	//   Flinch/Expl -> Flinch
-	// InertiaUpdate is the consumer only; each case below reads them + its own weapon curve exponent.
-
+	// K-scale fracs live with their owning feature (TransitionTuning::ADS/Stance, ProcRecoil, Flinch).
 	float GetMovementKMult(float a_penaltyFrac) {
 		return MathUtils::LinearPenaltyKMult(MovementScaling::GetSpeedFactor(), a_penaltyFrac);
 	}
@@ -181,8 +170,8 @@ namespace
 	float GetEffectiveKScale(InertiaUpdate::SpringType a_type) {
 		using namespace MathUtils;
 
-		const float fK = FatigueSystem::GetControlFactor(); // Standard fatigue (for recoil)
-		const float fKSpring = FatigueSystem::GetSpringControlFactor(); // Aggressive fatigue (for transitions)
+		const float fK = FatigueSystem::GetControlFactor(); // recoil
+		const float fKSpring = FatigueSystem::GetSpringControlFactor(); // transitions
 		const float armCond = FatigueSystem::GetArmConditionFactor();
 		const float legCond = FatigueSystem::GetLegConditionFactor();
 		
@@ -222,7 +211,7 @@ namespace
 			const float recoilWeaponCurve = std::pow(weaponLerp, ProcRecoil::kWeaponWeightCurveExp);
 			float weightMult = (1.0f - ProcRecoil::kRecoil_WeightPenaltyFrac * recoilWeaponCurve) * Lerp(1.0f, 0.6f, armLerp);
 			float statMult = 1.0f + (ProcRecoil::kRecoil_StrBonusFrac * strLerp);
-			float fatigueMult = 1.0f - ProcRecoil::kRecoil_FatiguePenaltyFrac * (1.0f - fK); // Recoil stays snappier
+			float fatigueMult = 1.0f - ProcRecoil::kRecoil_FatiguePenaltyFrac * (1.0f - fK);
 			float armCondMult = 1.0f - ProcRecoil::kRecoil_ArmConditionPenaltyFrac * (1.0f - armCond);
 			float moveMult = GetMovementKMult(ProcRecoil::kRecoil_MovePenaltyFrac);
 			float crouchMult = 1.0f + ProcRecoil::kRecoil_CrouchBonusFrac * MovementScaling::GetCrouchBlend();
@@ -269,10 +258,6 @@ namespace
 	static RE::NiMatrix3 s_proceduralSwayRot;
 	static RE::NiPoint3  s_translationOscillatorTrans{ 0.f, 0.f, 0.f };
 	static RE::NiMatrix3 s_translationOscillatorRot;
-	// InstabilityLayer's oscillation output — cached each frame from its own Tick() call (same
-	// convention as s_proceduralSwayTrans/Rot above). An earlier "stutter" sub-feature (a fast,
-	// heavily-overdamped spring channel) was tried and removed after testing — InstabilityLayer is
-	// oscillation-only now.
 	static RE::NiPoint3  s_instabilityOscTrans{ 0.f, 0.f, 0.f };
 	static RE::NiMatrix3 s_instabilityOscRot;
 
@@ -329,14 +314,11 @@ namespace
 
 	void IntegrateStep(SpringState& st, float effectiveK, float effectiveC, float maxOffset, float maxSpeed, float dragCoeff, float stepDt)
 	{
-		// Basic spring-damper: acceleration = Force_spring - Force_damping
 		float ax = -effectiveK * st.offset.x - effectiveC * st.velocity.x;
 		float ay = -effectiveK * st.offset.y - effectiveC * st.velocity.y;
 		float az = -effectiveK * st.offset.z - effectiveC * st.velocity.z;
 
-		// Viscous Drag: resistance grows with the square of velocity (v * |v|)
-		// This creates a 'thick fluid' feel that naturally limits high-speed snaps.
-		if (dragCoeff > 0.0f) {
+		if (dragCoeff > 0.0f) { // v*|v| drag — thick-fluid feel, limits high-speed snaps
 			ax -= dragCoeff * st.velocity.x * std::abs(st.velocity.x);
 			ay -= dragCoeff * st.velocity.y * std::abs(st.velocity.y);
 			az -= dragCoeff * st.velocity.z * std::abs(st.velocity.z);
@@ -355,8 +337,7 @@ namespace
 
 	void TickSpring(SpringState& st, const InertiaUpdate::SpringParams& params, float kScale, float dtClamped)
 	{
-		// Stance springs are updated via Follower logic in UpdateStanceFollower, skip here.
-		if (&st == &s_stanceState || &st == &s_stanceRotState) return;
+		if (&st == &s_stanceState || &st == &s_stanceRotState) return; // updated via UpdateStanceFollower
 
 		if (st.hasPending) {
 			st.velocity.x += st.pendingImpulse.x;
@@ -371,8 +352,6 @@ namespace
 
 		const float effectiveK = params.stiffness * kScale;
 		const float effectiveC = 2.0f * params.dampingMult * std::sqrt(effectiveK);
-
-		// Viscous drag removed (previously only applied to Draw).
 		const float dragCoeff = 0.0f;
 
 		MathUtils::ExecuteSubsteps(dtClamped, [&](float stepDt) {
@@ -391,13 +370,8 @@ namespace
 
 		const float dtClamped = std::clamp(dt, 0.001f, 0.1f);
 
-		// Refreshed before any consumer of FatigueSystem's arm/leg condition getters runs
-		// this frame (ClipSpeed below is the earliest).
-		LimbPainOverride::Tick();
-
-		// Frame-by-frame weapon draw speed (Havok hkbClipGenerator::playbackSpeed).
+		LimbPainOverride::Tick(); // before any consumer of FatigueSystem's arm/leg getters (ClipSpeed is earliest)
 		ClipSpeed::Tick(dtClamped);
-
 
 		auto* player = RE::PlayerCharacter::GetSingleton();
 
@@ -422,11 +396,8 @@ namespace
 
 		FatigueSystem::Tick(dtClamped);
 
-		// Environmental shiver — camera-independent so accumulation/cool-down keep advancing in
-		// third person. Placed after SpecialScaling::Update() so IsInPowerArmor()/Endurance are fresh.
-		WetShiver::Tick(dtClamped);
+		WetShiver::Tick(dtClamped); // camera-independent; after SpecialScaling::Update() for fresh PA/Endurance
 
-		// Viewmodel systems only run in first-person; skip entirely in third-person.
 		const auto* playerCam = RE::PlayerCamera::GetSingleton();
 		if (playerCam && playerCam->currentState &&
 			playerCam->currentState->id == RE::CameraStates::kFirstPerson) {
@@ -444,9 +415,7 @@ namespace
 			StrafeRoll::Tick(dtClamped);
 			Flinch::Tick(dtClamped);
 
-			// LookInertia/LeanPositioning/WeaponDrift are camera-only effects with no ranged-only
-			// dependency (their ADS fades just settle to hip-fire amplitude when unarmed/melee, same
-			// as StrafeRoll above) — ticked unconditionally so they're active for melee weapons too.
+			// Ticked unconditionally (active for melee too) — ADS fades just settle to hip-fire amplitude unarmed.
 			WeaponDrift::Tick(dtClamped, s_translationOscillatorTrans, s_translationOscillatorRot);
 			LeanPositioning::Tick(dtClamped);
 			LookInertia::Tick(dtClamped);
@@ -575,8 +544,7 @@ void InertiaUpdate::ApplyImpulse(float x, float y, float z, SpringType type)
 	SpringParams* pm = nullptr;
 	ResolveSpring(type, st, pm);
 
-	// Recoil, flinch and explosion springs have their own weight/SPECIAL/crouch scaling applied
-	// in their respective logic files before calling here — skip the generic recoil impulse scale for them.
+	// Recoil/Flinch/Explosion apply their own weight/SPECIAL/crouch scaling before calling here.
 	const bool applyAutoScale = (type != SpringType::kRecoil_Rot &&
 								 type != SpringType::kRecoil_Trans &&
 								 type != SpringType::kFlinch_Rot  &&
@@ -601,9 +569,7 @@ void InertiaUpdate::UpdateStanceFollower(const RE::NiPoint3& a_transDelta, const
 	UpdatePipboyFader();
 	const float dtClamped = std::clamp(a_dt, 0.001f, 0.1f);
 
-	// 1. Engine Negation: subtract this frame's stance-driven camera movement from the spring
-	// offset, which holds the rendered camera where it was. The caller is responsible for the
-	// delta being stance-only; anything else in it gets negated too.
+	// Caller is responsible for a_transDelta/a_rotDelta being stance-only.
 	s_stanceState.offset.x -= a_transDelta.x;
 	s_stanceState.offset.y -= a_transDelta.y;
 	s_stanceState.offset.z -= a_transDelta.z;
@@ -614,7 +580,6 @@ void InertiaUpdate::UpdateStanceFollower(const RE::NiPoint3& a_transDelta, const
 	s_stanceRotState.offset.z -= a_rotDelta.z;
 	s_stanceRotState.offset = MathUtils::ClampLen(s_stanceRotState.offset, s_stanceRotParams.maxOffset);
 
-	// 2. Spring Integration — relaxes the offset back to zero, easing the camera into the stance.
 	const float kScale = GetEffectiveKScale(InertiaUpdate::SpringType::kStance);
 
 	const float effectiveK = s_stanceParams.stiffness * kScale;
@@ -628,7 +593,6 @@ void InertiaUpdate::UpdateStanceFollower(const RE::NiPoint3& a_transDelta, const
 		IntegrateStep(s_stanceRotState, effectiveKRot, effectiveCRot, s_stanceRotParams.maxOffset, s_stanceRotParams.maxSpeed, 0.0f, stepDt);
 	});
 
-	// 3. Output with Pipboy fading
 	a_outTrans = {
 		s_stanceState.offset.x * s_pipboyFader,
 		s_stanceState.offset.y * s_pipboyFader,
@@ -674,9 +638,6 @@ void InertiaUpdate::GetSprintFollowerState(RE::NiPoint3& a_transOffset, RE::NiPo
 void InertiaUpdate::GetSprintRotation(RE::NiMatrix3& a_out)
 {
 	UpdatePipboyFader();
-	// Offset is the negated accumulated weapon rotation in the camera/screen frame, so reconstructing
-	// it gives the screen-space correction that restores the pre-sprint weapon orientation.
-	// Stored as real euler radians (roll=x, pitch=y, yaw=z) matching GetCameraRotationMatrix.
 	a_out = MathUtils::GetCameraRotationMatrix(
 		s_sprintRotState.offset.x * s_pipboyFader,
 		s_sprintRotState.offset.y * s_pipboyFader,
@@ -718,44 +679,15 @@ void InertiaUpdate::GetReloadHoldRotation(RE::NiMatrix3& a_out)
 void InertiaUpdate::GetProceduralTransform(RE::NiPoint3& a_translate, RE::NiMatrix3& a_rotate)
 {
 	UpdatePipboyFader();
-	// Recoil rotation (kRecoil_Rot) is handled entirely in ComputeOrbitedRotationNoJitter — only
-	// its separate translation channel (kRecoil_Trans, automatic-fire-only screen-space kick)
-	// contributes here.
+	// kRecoil_Rot is handled in ComputeOrbitedRotationNoJitter — only Trans (auto-fire kick) here.
 	RE::NiPoint3 combined = {
 		s_recoilTransState.offset.x + s_flinchTransState.offset.x + s_explosionTransState.offset.x,
 		s_recoilTransState.offset.y + s_flinchTransState.offset.y + s_explosionTransState.offset.y,
 		s_recoilTransState.offset.z + s_flinchTransState.offset.z + s_explosionTransState.offset.z
 	};
 
-	// Every rotation source below orbits the real Weapon node instead of composing camera-local —
-	// see InertiaUpdate::GetOrbitedRotation / MathUtils::OrbitAroundPivot. This function only
-	// collects TRANSLATION contributions from them; each system's rotate out-param is discarded
-	// into dummyRot (GetOrbitedRotation recomputes the real rotate values from the same, idempotent
-	// GetNodeContribution calls).
-	//
-	// NOTE: sprint rotation, stance rotation, RelaxedLower rotation, and the ADS rotation smoother
-	// stay on the legacy camera-local path instead. Sprint is pre-conjugated into the camera world
-	// frame separately (see GetSprintRotation) for heading-independence reasons unrelated to the
-	// orbit mechanism. Stance rotation drives the stance-proxy skeleton node (CameraHooks.cpp), not
-	// the camera, so orbiting doesn't apply to it at all. RelaxedLower measures a live pose delta
-	// (relPosScreen/relRotMatrix, same architecture as SprintTransition) and applies a tightly
-	// coupled rotation+translation "hold, then release" illusion as ONE unit — splitting its
-	// rotation onto the orbit path while its translation stayed on this legacy direct path broke
-	// that coherence (confirmed in-game: translation smoothing stopped working once RelaxedLower's
-	// rotation was moved onto the orbit path). The ADS smoother is the same kind of pose-delta
-	// follower and belongs here for the same reason: on the orbit path its correction was applied
-	// with inverted handedness, so instead of holding the weapon behind the animation it pushed it
-	// ahead — an overshoot that was imperceptible on the small ready->ADS sweep but visibly swung
-	// the viewmodel past its settled pose on the large GunDown->ADS sweep. Matches SprintTransition's
-	// precedent for exclusion.
-	//
-	// StrafeRoll is a partial exception: it splits its roll angle between the orbit path (here,
-	// discarded into dummyRot like the others) and this legacy path (strafeLegacyRot, below) by
-	// an ADS-driven blend factor, rather than living fully on one side or the other. Rolling
-	// around the weapon-node pivot displaces the camera laterally (see StrafeRoll.h's
-	// GetNodeContribution comment) — invisible at hip-fire, but it drifts iron sights off-center
-	// in ADS — so the blend eases toward 100% legacy (pure camera-local roll, no drift) only
-	// while ADS is active, and eases back to the orbit-path look at hip-fire.
+	// Rotation out-params below discarded into dummyRot — GetOrbitedRotation recomputes them via
+	// the same idempotent calls. See ARCHITECTURE.md#InertiaUpdate.
 	RE::NiMatrix3 dummyRot;
 	dummyRot.MakeIdentity();
 
@@ -790,11 +722,7 @@ void InertiaUpdate::GetProceduralTransform(RE::NiPoint3& a_translate, RE::NiMatr
 	RE::NiPoint3 waterRaiseTrans = { 0.0f, 0.0f, 0.0f };
 	WaterRaise::GetNodeContribution(waterRaiseTrans, dummyRot);
 
-	// CQB Aiming: translate is added AFTER the upward-Z safeguard below alongside sprint-hold/
-	// reload-hold/WaterRaise since it's a deliberate large stance offset, not a spring artifact the
-	// clamp is meant to catch. Rotate is discarded here (dummyRot) — CQB's rotation now lives
-	// entirely in CameraHooks.cpp's HookedMove1stPersonToOrigin (folded into the reference matrix
-	// fed to OrbitAroundPivot) rather than this function's legacy a_rotate; see that call site.
+	// CQB's rotation lives in CameraHooks.cpp's HookedMove1stPersonToOrigin instead.
 	RE::NiPoint3 cqbTrans = { 0.0f, 0.0f, 0.0f };
 	CQBAiming::GetNodeContribution(cqbTrans, dummyRot);
 
@@ -803,7 +731,7 @@ void InertiaUpdate::GetProceduralTransform(RE::NiPoint3& a_translate, RE::NiMatr
 	lowerTrans.z += crouchTrans.z + strafeTrans.z + proximityTrans.z + jumpTrans.z + leanTrans.z + lookInertiaTrans.z;
 
 	RE::NiPoint3  jitterTrans;
-	AdrenalineJitter::GetContribution(jitterTrans, dummyRot); // rotate orbits — see GetOrbitedRotation
+	AdrenalineJitter::GetContribution(jitterTrans, dummyRot); // rotate orbits — GetOrbitedRotation
 
 	a_translate = {
 		(combined.x + s_proceduralSwayTrans.x + s_instabilityOscTrans.x + lowerTrans.x + jitterTrans.x) * s_pipboyFader,
@@ -811,84 +739,42 @@ void InertiaUpdate::GetProceduralTransform(RE::NiPoint3& a_translate, RE::NiMatr
 		(combined.z + s_proceduralSwayTrans.z + s_instabilityOscTrans.z + lowerTrans.z + jitterTrans.z) * s_pipboyFader
 	};
 
-	// Safeguard: clamp upward Z translation
 	a_translate.z = std::min(a_translate.z, kMaxUpwardZ);
 
-	// Sprint hold is added AFTER the upward-Z safeguard: holding the weapon at its pre-sprint pose
-	// is a legitimate large upward (positive-Z) offset that the clamp would otherwise crush. It
-	// reproduces the normal (non-sprinting) weapon position, so it carries no new clipping risk.
+	// Sprint/reload-hold/CQB/WaterRaise added AFTER the clamp — deliberate stance offsets, not
+	// spring artifacts the clamp is meant to catch.
 	a_translate.x += s_sprintState.offset.x * s_pipboyFader;
 	a_translate.y += s_sprintState.offset.y * s_pipboyFader;
 	a_translate.z += s_sprintState.offset.z * s_pipboyFader;
 
-	// Reload-ADS-hold is added AFTER the upward-Z safeguard for the same reason sprint-hold is:
-	// it's a deliberate large hold-toward-ADS offset, not a spring artifact.
 	a_translate.x += s_reloadHoldState.offset.x * s_pipboyFader;
 	a_translate.y += s_reloadHoldState.offset.y * s_pipboyFader;
 	a_translate.z += s_reloadHoldState.offset.z * s_pipboyFader;
 
-	// CQB Aiming is added AFTER the upward-Z safeguard for the same reason sprint-hold is: it's a
-	// deliberate toggled stance offset, not a spring artifact the clamp is meant to catch.
 	a_translate.x += cqbTrans.x * s_pipboyFader;
 	a_translate.y += cqbTrans.y * s_pipboyFader;
 	a_translate.z += cqbTrans.z * s_pipboyFader;
 
-	// WaterRaise is added AFTER the upward-Z safeguard for the same reason sprint-hold is: it's a
-	// deliberate large raise to keep the muzzle out of water, not a spring artifact the clamp is
-	// meant to catch. X/Y aren't affected by the Z-only clamp either way.
 	a_translate.x += waterRaiseTrans.x * s_pipboyFader;
 	a_translate.y += waterRaiseTrans.y * s_pipboyFader;
 	a_translate.z += waterRaiseTrans.z * s_pipboyFader;
 
-	// Translation oscillator is added last so its Z bypasses the upward-Z clamp.
+	// Last, so its Z bypasses the upward-Z clamp.
 	a_translate.x += s_translationOscillatorTrans.x * s_pipboyFader;
 	a_translate.y += s_translationOscillatorTrans.y * s_pipboyFader;
 	a_translate.z += s_translationOscillatorTrans.z * s_pipboyFader;
 
-	// CQB Aiming's translate is deliberately NOT rotated by cqbRot here — three attempts at that
-	// (VecMatMul then MatVecMul, with and without an axis-convention permutation) were all
-	// confirmed in-game to still be wrong, the last one producing a visible orbit/arc as roll was
-	// adjusted. Root cause: this whole a_translate is projected into world space by CameraHooks via
-	// s_origCamR (the camera's REAL, un-rolled current orientation) — pre-rotating the LOCAL vector
-	// by cqbRot and then feeding it through that SAME UNCHANGED projection just compounds an extra
-	// rotation on top of the mismatch instead of fixing it. The real fix is to change what
-	// CameraHooks projects THROUGH (augment s_origCamR itself with cqbRot, the same "prepend
-	// camera-local on top of the real view" pattern already used for Sprint's rotation), not to
-	// pre-rotate the vector here where s_origCamR isn't even in scope — see CameraHooks.cpp's
-	// HookedMove1stPersonToOrigin.
+	// CQB translate deliberately NOT rotated by cqbRot here — see ARCHITECTURE.md#InertiaUpdate.
 
-	// Rotation: RelaxedLower and the ADS rotation smoother both live here on the legacy camera-local
-	// path (both are pose-delta followers — see the exclusion comment above). AdrenalineJitter and
-	// the other procedural sources orbit the weapon pivot instead (see GetOrbitedRotation).
-	//
-	// The ADS offset is accumulated with the -= convention in AccumulateAnimationDelta, i.e.
-	// offset = -(cumulative weapon rotation from the ADS baseline). RelaxedLower's known-correct
-	// legacy convention is +cumulative, so feed the NEGATED offset into the same matrix builder to
-	// match it exactly — this is the inverse (opposing) correction that holds the weapon behind the
-	// animation and eases in, rather than the wrong-handed one that overshot on the orbit path.
+	// ADS uses AccumulateAnimationDelta's -= convention; RelaxedLower's is +cumulative, so negate
+	// ADS to match.
 	RE::NiMatrix3 adsRot = MathUtils::GetCameraRotationMatrix(
 		-s_adsRotState.offset.x, -s_adsRotState.offset.y, -s_adsRotState.offset.z);
 
-	// strafeLegacyRot carries StrafeRoll's ADS-blended legacy share (see the StrafeRoll note
-	// above and StrafeRoll.h's GetNodeContribution comment) — identity at hip-fire, ramping to
-	// the full roll as ADS settles in.
-	//
-	// cqbRot (CQB Aiming) is deliberately NOT composed here (unlike RelaxedLower/Sprint/Stance/the
-	// ADS smoother, the rest of this "pose-delta follower" family). Two earlier placements were
-	// tried and reverted: (1) composed here alongside the others — left LookInertia's lag (and
-	// every other orbited system) computed entirely in the pre-CQB-tilt frame, so it visibly didn't
-	// track CQB's tilt; (2) conjugating cqbRot around the orbited rotation in CameraHooks.cpp while
-	// ALSO leaving it composed here — broke ordinary look-tracking, and on top of that double-counts
-	// cqbRot (present in both places, not cancelling). CQB's rotation now lives ENTIRELY in
-	// CameraHooks.cpp's HookedMove1stPersonToOrigin instead, folded into the reference matrix fed to
-	// MathUtils::OrbitAroundPivot (origRotWithCqb) — see that call site for the current approach and
-	// its rationale. Do not re-add cqbRot here without removing it there, or it will double-count.
+	// cqbRot deliberately NOT composed here — lives in CameraHooks.cpp's HookedMove1stPersonToOrigin
+	// (origRotWithCqb); don't re-add it here without removing it there, or it double-counts.
 	a_rotate = MathUtils::MatMul(strafeLegacyRot, MathUtils::MatMul(relaxedRot, adsRot));
 
-	// Binary mask: when Pip-Boy / explosion / incapacitated suppression is active,
-	// the procedural rotation is fully zeroed to identity — matching the translation
-	// gate above. (s_pipboyFader is only ever 0.0 or 1.0, so the old per-element lerp
-	// only ever produced identity here.)
 	if (s_pipboyFader < 0.999f) {
 		a_rotate.MakeIdentity();
 	}
@@ -896,33 +782,19 @@ void InertiaUpdate::GetProceduralTransform(RE::NiPoint3& a_translate, RE::NiMatr
 
 namespace
 {
-	// Composes every ORBITED rotation source EXCEPT AdrenalineJitter — InertiaUpdate::
-	// GetOrbitedRotation composes jitter on top of this separately, and GetTotalDeviation calls
-	// this directly to get a jitter-free bullet-aim rotation. Cancelling jitter back out
-	// algebraically (right-multiply by its transpose) only works if it's the rightmost factor of
-	// the whole product; computing the jitter-free base directly here avoids that fragility.
+	// Every orbited source EXCEPT AdrenalineJitter (composed separately by GetOrbitedRotation) and
+	// ADS rotation (legacy path). See ARCHITECTURE.md#InertiaUpdate.
 	void ComputeOrbitedRotationNoJitter(RE::NiMatrix3& a_rotate)
 	{
-		// ADS rotation smoothing is NOT composed here. It is a pose-delta follower (same kind as
-		// RelaxedLower/Sprint/Stance) and lives on the legacy camera-local path in
-		// GetProceduralTransform. It used to be on this orbit path, which produced a wrong-handed
-		// overshoot on large GunDown->ADS transitions — see the exclusion note in GetProceduralTransform.
-
-	// Recoil-derived rotation (kRecoil_Rot) — same spring-channel convention as
-	// kFlinch_Rot/kExplosion_Rot below (x=Pitch, y=Yaw, z=Roll; recoil doesn't use Roll). Runs
-	// on every shot regardless of fire mode; the separate kRecoil_Trans channel (automatic-fire
-	// screen-space kick) is collected in GetProceduralTransform instead.
+	// x=Pitch, y=Yaw, z=Roll (recoil doesn't use Roll). Trans (auto-fire kick) is in GetProceduralTransform.
 	float recoilPitch = s_recoilRotState.offset.x * ProcRecoil::kRotRadiansPerUnit;
 	float recoilYaw   = s_recoilRotState.offset.y * ProcRecoil::kRotRadiansPerUnit;
 	RE::NiMatrix3 recoilRot = MathUtils::GetCameraRotationMatrix(0.f, recoilPitch, recoilYaw);
 
-	// Bullet near-miss flinch (small, tight response) — same formulas GetProceduralTransform
-	// used before the split.
 	float flinchRoll  = s_flinchRotState.offset.z * Flinch::kFlinchRotRadiansPerUnit;
 	float flinchPitch = s_flinchRotState.offset.x * Flinch::kFlinchRotRadiansPerUnit;
 	float flinchYaw   = s_flinchRotState.offset.y * Flinch::kFlinchRotRadiansPerUnit;
 
-	// Explosion flinch (larger scale — blast waves produce dramatic camera displacement)
 	float explosionRoll  = s_explosionRotState.offset.z * Flinch::kExplosionRotRadiansPerUnit;
 	float explosionPitch = s_explosionRotState.offset.x * Flinch::kExplosionRotRadiansPerUnit;
 	float explosionYaw   = s_explosionRotState.offset.y * Flinch::kExplosionRotRadiansPerUnit;
@@ -933,17 +805,11 @@ namespace
 		flinchYaw + explosionYaw
 	);
 
-	// FatigueOscillator (breathing sway), WeaponDrift (idle drift), and InstabilityLayer's
-	// oscillation rotations are cached each frame from their own Tick() calls (see DoUpdate) —
-	// not recomputed here.
-	const RE::NiMatrix3& swayRot  = s_proceduralSwayRot;
+	const RE::NiMatrix3& swayRot  = s_proceduralSwayRot; // cached from Tick() in DoUpdate
 	const RE::NiMatrix3& driftRot = s_translationOscillatorRot;
 	const RE::NiMatrix3& instabilityOscRot = s_instabilityOscRot;
 
-	// Re-invoke every GetNodeContribution-style system for its ROTATE out-param (idempotent reads
-	// of already-ticked state, same pattern as the original single-pass composition this replaced —
-	// see GetProceduralTransform for the matching translate-only pass over the same calls).
-	RE::NiPoint3 dummyTrans;
+	RE::NiPoint3 dummyTrans; // rotate-only pass; matches GetProceduralTransform's translate-only pass
 
 	RE::NiMatrix3 speedRot;
 	speedRot.MakeIdentity();
@@ -953,10 +819,7 @@ namespace
 	crouchRot.MakeIdentity();
 	CrouchLower::GetNodeContribution(dummyTrans, crouchRot);
 
-	// strafeRot picks up only StrafeRoll's orbit-path share (ADS-blended down toward 0 as ADS
-	// settles in — the legacy share lives in GetProceduralTransform's a_rotate instead, see the
-	// exclusion comment there). strafeLegacyRotUnused is discarded here; this call still needs
-	// to run every frame so StrafeRoll's spring state stays ticked/read consistently.
+	// Orbit-path share only (legacy share lives in GetProceduralTransform's a_rotate).
 	RE::NiMatrix3 strafeRot;
 	strafeRot.MakeIdentity();
 	RE::NiMatrix3 strafeLegacyRotUnused;
@@ -967,8 +830,7 @@ namespace
 	proximityRot.MakeIdentity();
 	ProximityLower::GetNodeContribution(dummyTrans, proximityRot);
 
-	// RelaxedLower deliberately stays off the orbit path — see the exclusion comment in
-	// GetProceduralTransform above; its rotation stays in that function's legacy a_rotate.
+	// RelaxedLower stays off the orbit path — see GetProceduralTransform's legacy a_rotate.
 
 	RE::NiMatrix3 jumpRot;
 	jumpRot.MakeIdentity();
@@ -978,7 +840,7 @@ namespace
 	leanRot.MakeIdentity();
 	LeanPositioning::GetNodeContribution(dummyTrans, leanRot);
 
-	RE::NiPoint3  lookInertiaTrans; // unused here — LookInertia's translate stays in the legacy path
+	RE::NiPoint3  lookInertiaTrans; // unused — translate stays in the legacy path
 	RE::NiMatrix3 lookInertiaRot;
 	lookInertiaRot.MakeIdentity();
 	LookInertia::GetNodeContribution(lookInertiaTrans, lookInertiaRot);
@@ -1016,10 +878,8 @@ void InertiaUpdate::GetOrbitedRotation(RE::NiMatrix3& a_rotate)
 {
 	ComputeOrbitedRotationNoJitter(a_rotate);
 
-	// AdrenalineJitter orbits the weapon pivot too (for visual correctness) but is applied as the
-	// outermost/rightmost factor here specifically so GetTotalDeviation can get a jitter-free
-	// rotation by calling ComputeOrbitedRotationNoJitter directly instead of needing to
-	// algebraically cancel jitter back out of this result.
+	// Rightmost factor — lets GetTotalDeviation get a jitter-free rotation by calling
+	// ComputeOrbitedRotationNoJitter directly instead of cancelling jitter back out.
 	RE::NiPoint3  jitterTrans;
 	RE::NiMatrix3 jitterRot;
 	AdrenalineJitter::GetContribution(jitterTrans, jitterRot);
@@ -1166,11 +1026,6 @@ void InertiaUpdate::GetFlinchContribution(RE::NiPoint3& outTrans, RE::NiPoint3& 
 
 void InertiaUpdate::GetFlinchExplosionContribution(RE::NiPoint3& outTrans, RE::NiPoint3& outRot)
 {
-	// Same shape as GetFlinchContribution, but the Explosion channels (kExplosion_Trans/
-	// kExplosion_Rot) — a separate spring pair from Flinch's, sharing only the same composited
-	// matrix in ComputeOrbitedRotationNoJitter, converted with Flinch::kExplosionRotRadiansPerUnit
-	// (a bigger degrees-per-unit than kFlinchRotRadiansPerUnit — explosions are a larger-scale kick)
-	// instead of kFlinchRotRadiansPerUnit, same x=Pitch/y=Yaw/z=Roll axis convention.
 	outTrans = s_explosionTransState.offset;
 	outRot = {
 		s_explosionRotState.offset.z * Flinch::kExplosionRotRadiansPerUnit, // roll
@@ -1181,12 +1036,9 @@ void InertiaUpdate::GetFlinchExplosionContribution(RE::NiPoint3& outTrans, RE::N
 
 void InertiaUpdate::SeedADSFollower(const RE::NiPoint3& a_transOffset, const RE::NiPoint3& a_rotOffset)
 {
-	// s_adsState.offset is read directly (see GetADSSpringOffset) with no extra negation, so this
-	// reproduces the same translation the caller was already applying.
 	s_adsState.offset   = a_transOffset;
 	s_adsState.velocity = { 0.f, 0.f, 0.f };
-	// GetProceduralTransform reads -s_adsRotState.offset (AccumulateAnimationDelta's -= convention),
-	// so negate here to reproduce the same rotation the caller was already applying.
+	// Negated to match GetProceduralTransform's -s_adsRotState.offset convention.
 	s_adsRotState.offset   = { -a_rotOffset.x, -a_rotOffset.y, -a_rotOffset.z };
 	s_adsRotState.velocity = { 0.f, 0.f, 0.f };
 }
@@ -1409,56 +1261,26 @@ void InertiaUpdate::GetTotalDeviationMatrix(RE::NiMatrix3& outRotate)
 	RE::NiMatrix3 rotate;
 	GetProceduralTransform(translate, rotate);
 
-	// CameraHooks composes the legacy rotate (above) first, then left-composes the orbited rotation
-	// on top of THAT — see MathUtils::OrbitAroundPivot's derivation (it applies MatTranspose(rotDelta)
-	// as the effective local-frame rotation, which works out to writing back
-	// MatMul(rotDelta, campRotAfterLegacy) onto the engine's world.rotate). Match that same
-	// effective delta here so the bullet aims where the visually-composited barrel actually ends
-	// up pointing.
-	// Jitter is cosmetic camera shake — it does not represent where the barrel is pointing, so use
-	// the jitter-EXCLUDED orbited rotation directly (ComputeOrbitedRotationNoJitter) rather than
-	// calling GetOrbitedRotation and algebraically cancelling jitter back out — that cancellation
-	// only works if jitter is the rightmost factor of the whole product, which isn't guaranteed.
+	// Matches CameraHooks' compose order. Jitter-excluded (cosmetic, not barrel-pointing) — see
+	// ARCHITECTURE.md#InertiaUpdate.
 	RE::NiMatrix3 orbitedRot;
 	ComputeOrbitedRotationNoJitter(orbitedRot);
 	rotate = MathUtils::MatMul(orbitedRot, rotate);
 
-	// Fold in the ANIMATION-driven barrel pose (sprint pose, relaxed-lower pose,
-	// etc.). GetProceduralTransform's rotate only carries the mod's PROCEDURAL
-	// rotations (WeaponDrift/StrafeRoll/JumpImpulse/ADS) — it does not know where
-	// the game animation is actually pointing the weapon. CameraHooks measures the
-	// live weapon-node orientation relative to a captured neutral "ready" pose and
-	// exposes it as screen-frame euler (same convention as GetCameraRotationMatrix).
-	// This is a direct pose measurement, so it stays offset for as long as the
-	// weapon is held in that pose (no follower decay), and is identity when the
-	// weapon is at its neutral ready pose.
+	// Animation-driven barrel pose (sprint/relaxed-lower/etc) — direct pose measurement, no follower decay.
 	float barRoll = 0.f, barPitch = 0.f, barYaw = 0.f;
 	CameraHooks::GetBarrelPoseDeviation(barRoll, barPitch, barYaw);
-	// Transpose (= inverse rotation): the measured pose delta is neutral->current;
-	// the bullet deviation needs the opposite handedness to aim where the barrel
-	// points (validated in-game — the un-transposed form deviated the wrong way).
+	// Transposed: measured delta is neutral->current, bullet needs the opposite handedness.
 	RE::NiMatrix3 barrelPoseRot = MathUtils::MatTranspose(
 		MathUtils::GetCameraRotationMatrix(barRoll, barPitch, barYaw));
 
-	// The pose above is the RAW game-animation pose. For sprint the base-game
-	// transition is snappy; the mod smooths it by holding the weapon via the render
-	// camera (GetSprintRotation). The bullet must follow the SMOOTHED (visible)
-	// weapon, i.e. the raw pose seen through that hold. Left-composing the hold makes
-	// the deviation ≈0 during the full hold and ease out to the raw pose as the hold
-	// releases (S ≈ rawPose while holding, so S·rawPose^T ≈ identity). Identity when
-	// not sprinting, so relaxed-lower (already smooth via GunDown) is unaffected.
-	RE::NiMatrix3 sprintHold;
+	RE::NiMatrix3 sprintHold; // identity when not sprinting
 	GetSprintRotation(sprintHold);
 	barrelPoseRot = MathUtils::MatMul(sprintHold, barrelPoseRot);
 
 	rotate = MathUtils::MatMul(barrelPoseRot, rotate);
 
-	// Return the composed LOCAL (camera-relative, node-frame X=Fwd/Y=Up/Z=Right) deviation
-	// matrix directly. Do NOT decompose this into two scalar angles and add them onto the
-	// shot's world xAngle/zAngle — that additive shortcut is only a first-order approximation
-	// valid near level aim; it diverges (yaw-only, worsening smoothly, independent of heading)
-	// as the camera's pitch approaches vertical, since camera-relative yaw and world yaw stop
-	// corresponding 1:1 near the poles. Callers must compose this matrix with the shot's actual
-	// base world angles via MathUtils::ComposeWorldAimAngles instead.
+	// Do NOT decompose into scalars added onto world xAngle/zAngle (breaks down near vertical
+	// pitch) — callers compose via MathUtils::ComposeWorldAimAngles instead.
 	outRotate = rotate;
 }

@@ -89,9 +89,7 @@ namespace
         outElDeg = ToDeg(std::atan2(-dz, horiz));
     }
 
-    // ── World-to-screen projection ────────────────────────────────────────────
-    // Projects a world-space point to screen pixel coordinates using player aim angles.
-    // Returns false if the point is behind the camera.
+    // Projects a world-space point to screen pixels; false if behind the camera.
     static bool WorldToScreen(
         const RE::NiPoint3& worldPos,
         const RE::NiPoint3& camPos,
@@ -144,10 +142,7 @@ namespace
     static bool  s_drawFlinchOverlays = true;
     static bool  s_drawShelterVolumes = true;
 
-    // Vertical FOV (degrees) for all overlay screen-space projections. Reads the live first-person
-    // NiCamera frustum (CameraHooks::GetCurrentVerticalFovRad) so it tracks the player's actual FOV
-    // setting AND live ADS/scope zoom, instead of assuming a fixed value. Falls back to the manual
-    // slider only if the camera/frustum isn't resolved yet (returns 0).
+    // Live vertical FOV (tracks ADS/scope zoom); falls back to the manual slider if unresolved.
     static float GetEffectiveWorldFovDeg()
     {
         const float liveFovRad = CameraHooks::GetCurrentVerticalFovRad();
@@ -155,13 +150,8 @@ namespace
         return s_worldFovDeg;
     }
 
-    // ── Barrel + bullet direction visualization ───────────────────────────────
-    // White circle  = barrel world position (where the barrel IS on screen).
-    // Orange dot    = where the current bullet would cross the barrel depth plane.
-    //   Perfect tracking: orange dot overlaps the white circle.
-    //   Bullet reluctance: orange dot drifts toward screen center.
-    // Green dot     = where a straight-forward (zero-deviation) shot would cross
-    //                 the barrel depth plane — always near screen center, reference only.
+    // White circle = barrel world position. Orange dot = current bullet direction at barrel
+    // depth (overlaps white when tracking is perfect). Green dot = zero-deviation reference.
     void DrawDeviationReticle()
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -171,14 +161,8 @@ namespace
         const RE::NiPoint3 muzOff = CameraHooks::GetMuzzleCamRelRenderPos();
         if (muzOff.x == FLT_MAX) return;
 
-        // Project against the ACTUAL rendered camera basis (CameraHooks::GetRenderCameraTransform),
-        // not an idealized yaw/pitch-only camera built from player->data.angle. muzOff already
-        // bakes in every rotation the mod applies to the true render camera (lean roll, sway,
-        // recoil, ADS, jitter, ...) — projecting it with a basis that ignores all of that caused
-        // the reticle to visibly drift off the viewmodel barrel under any camera ROTATION (lean,
-        // shake) while staying locked under pure translation (crouch), since translation doesn't
-        // affect a projection basis. camPos is likewise the skeleton "Camera" bone position that
-        // muzOff was measured relative to (see CameraHooks.cpp), not cam->cameraRoot.
+        // Must project against the actual rendered camera basis (not an idealized yaw/pitch-only
+        // camera) since muzOff already bakes in every rotation the mod applies to it.
         RE::NiPoint3 camPos, fwd, right, up;
         CameraHooks::GetRenderCameraTransform(camPos, fwd, right, up);
         if (MathUtils::LenSq(fwd) < 1e-6f) return; // no Camera bone resolved yet
@@ -203,16 +187,9 @@ namespace
         if (!WorldToScreen(barrelPos, camPos, fwdX, fwdY, fwdZ, rightX, rightY, rightZ, upX, upY, upZ, fovRad, sw, sh, barrelPx))
             return;
 
-        // Depth of the barrel from the camera (along forward axis).
         const float barrelDepth = fwdX*muzOff.x + fwdY*muzOff.y + fwdZ*muzOff.z;
-        // Below ~12 units the perspective projection blows up (depth -> 0 amplifies noise),
-        // producing a violently shaking dot right before it vanishes. Suppress the perspective
-        // reticle in that range — the overhead (top-down) diagram covers the near-camera case,
-        // e.g. when the ADS origin blend pulls the barrel origin back to the eye.
-        if (barrelDepth < 12.f) return;
+        if (barrelDepth < 12.f) return; // near-camera perspective blowup; overhead diagram covers this case
 
-        // Helper: project a direction ray from camPos to the barrel depth plane,
-        // then return the screen position of that intersection.
         auto RayToBarrelDepth = [&](float dx, float dy, float dz, ImVec2& outPx) -> bool {
             const float depthComp = fwdX*dx + fwdY*dy + fwdZ*dz;
             if (depthComp < 0.001f) return false;
@@ -228,24 +205,11 @@ namespace
                 dl->AddCircleFilled(fwdPx, 4.f, IM_COL32(80, 220, 80, 180));
         }
 
-        // Orange dot: GetTotalDeviationMatrix bullet direction at barrel depth, expressed
-        // camera-relative to the ACTUAL rendered camera (fwd/right/up) — the SAME basis the
-        // white-circle barrel/muzzle marker (muzOff, entirely cameraNode-relative) is measured
-        // against. This used to compose the deviation onto player->data.angle (the true,
-        // un-lagged engine aim — still what FireDeviationHook itself uses; that part is correct
-        // and untouched) via ComposeWorldAimAngles, then project the resulting world direction
-        // through this rendered basis. That was self-consistent in Conventional mode, where the
-        // render camera never diverges from player->data.angle, but broke in Bodycam mode:
-        // LookInertia::GetStanceLagContribution rotates the real cameraNode (and therefore this
-        // render basis) independently of player->data.angle, so the old math silently mixed an
-        // un-lagged world direction with a lagged projection basis — the dot appeared to drift
-        // by the camera's own visual lag on top of the real illusion-only deviation, even though
-        // the true fired bullet is unaffected by that lag. Since this view's entire purpose is
-        // comparing the bullet direction against the VISUAL barrel (itself purely camera-node
-        // relative), applying deviationRotate directly to the render camera's own local axes —
-        // node frame X=Fwd/Y=Up/Z=Right, the same convention GetCameraRotationMatrix and this
-        // matrix are built in — keeps both dots in one consistent frame in every mode. This is a
-        // debug-overlay display fix only; it does not change FireDeviationHook's real ballistics.
+        // Orange dot: applies deviationRotate directly to the render camera's own local axes
+        // (node frame X=Fwd/Y=Up/Z=Right) rather than composing onto player->data.angle and
+        // reprojecting — keeps it consistent with the render-relative white/green dots in
+        // Bodycam mode too, where the render camera diverges from data.angle. Display-only; does
+        // not affect FireDeviationHook's real ballistics.
         {
             RE::NiMatrix3 deviationRotate;
             InertiaUpdate::GetTotalDeviationMatrix(deviationRotate);

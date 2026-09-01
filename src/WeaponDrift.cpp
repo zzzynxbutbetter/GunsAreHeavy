@@ -112,22 +112,8 @@ namespace WeaponDrift
 		const bool adsActive = RaiseSuppression::IsADSActive();
 		s_wasADSActive = adsActive;
 
-		// s_adsFade is a critically-damped spring toward 0 (ADS active) or 1 (hip-fire), fading
-		// this channel's own amplitude to zero in place — the same way every other orbited channel
-		// (SpeedLower, LeanPositioning, etc.) fades out on ADS — instead of the old instant-cut +
-		// TransferDriftOffset hand-off. That hand-off repositioned this rotation from its sandwiched
-		// spot inside ComputeOrbitedRotationNoJitter's matrix-multiplication chain (flinchExplosionRot
-		// * recoilRot * swayRot * driftRot * lowerRot * lookInertiaRot) to the outermost factor of a
-		// completely different composition (the legacy ADS/RelaxedLower path); since 3D rotation
-		// composition doesn't commute, the same numeric value produced a different net camera
-		// rotation in the two positions — a real single-frame spike confirmed via geodesic
-		// rotation-delta diagnostics. A continuous spring (rather than a fixed-duration progress
-		// timer that gets reset on every transition) is required, not optional: resetting a
-		// timer-driven fade on a direction change forces the fade to jump to whatever value the
-		// curve takes at t=1 under the NEW direction, discarding wherever the fade actually was —
-		// confirmed in-game as a second snap when ADS is toggled again before the previous fade
-		// finished. A spring has no such reset; reversing its target just continues integrating
-		// smoothly from the current offset/velocity in the opposite direction.
+		// Critically-damped spring, not a fixed-duration timer — see ARCHITECTURE.md#WeaponDrift for
+		// the confirmed single-frame-spike and re-toggle-snap bugs this fixes.
 		const float target = adsActive ? 0.f : 1.f;
 		const float c = MathUtils::CriticalDamping(kAdsFadeSpringK, kAdsFadeDampingRatio);
 		const float accel = kAdsFadeSpringK * (target - s_adsFade) - c * s_adsFadeVel;

@@ -16,7 +16,7 @@ namespace
 {
 	using namespace ProcRecoil;  // tuning constants now live in ProcRecoil.h
 
-	static float s_recoilAccumulation = 0.0f; // dont touch this
+	static float s_recoilAccumulation = 0.0f;
 
 	static std::mt19937 s_rng{ std::random_device{}() };
 	static std::uniform_real_distribution<float> s_dist(-1.0f, 1.0f);
@@ -60,8 +60,7 @@ namespace ProcRecoil
 {
 	void Install()
 	{
-		// Rotation and translation channels share the same spring tuning (both need to be snappier
-		// than draw/ADS movement); only their impulse magnitudes and gating differ.
+		// Rotation and translation channels share the same spring tuning; only impulse magnitude/gating differ.
 		InertiaUpdate::SpringParams params;
 		params.stiffness = kRecoilStiffness;
 		params.dampingMult = kRecoilDamping;
@@ -83,43 +82,23 @@ namespace ProcRecoil
 	{
 		if (!kEnabled) return;
 
-		// Weight-based scaling (includes Strength/SPECIAL bonuses).
-		const float weightRecoilScale = WeightScaling::GetImpulseScale();
+		const float weightRecoilScale = WeightScaling::GetImpulseScale(); // includes Strength/SPECIAL bonuses
 
-		// Movement-based recoil scaling: sprinting increases kick (worse control = Penalty).
 		const float speed = MovementScaling::GetCurrentSpeed();
 		const float speedRef = MovementScaling::GetRefSpeed();
-		// Final Mult = 1.0 + (Speed / kRefSpeed) * PenaltyFrac
 		const float speedRecoilPenalty = 1.0f + (speed / speedRef) * kRecoilSpeedPenaltyFrac;
 
-		// Stance-based reduction: crouching significantly reduces recoil (a Bonus).
 		const float stanceMult = 1.0f - kCrouchRecoilBonusFrac * MovementScaling::GetCrouchBlend();
-
-		// Fatigue-based recoil: low stability increases kick (worse control = Penalty).
 		const float stabilityMult = 1.0f + (1.0f - FatigueSystem::GetStabilityFactor()) * kFatigueRecoilPenaltyFrac;
-
-		// Arm-condition-based recoil: worse arm condition increases kick, independently tunable
-		// from fatigue (see kArmConditionRecoilPenaltyFrac comment).
 		const float armCondMult = 1.0f + (1.0f - FatigueSystem::GetArmConditionFactor()) * kArmConditionRecoilPenaltyFrac;
-
-		// Combat pressure: sustained fire under pressure increases kick (Penalty).
 		const float combatPressureMult = 1.0f + Flinch::GetCombatPressure() * kCombatPressureRecoilPenaltyFrac;
-
-		// Power armor: stabilizes the weapon, reduces kick (a Bonus).
 		const float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - kPowerArmorRecoilBonusFrac) : 1.0f;
-
-		// Bipod/wall brace stability buff (a Bonus — reduces effective recoil).
 		const float braceMult = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kRecoil);
 
-		// Combined control factor from every non-fire-mode modifier above. Feeds the final recoil
-		// magnitude — NOT the per-shot accumulation rise below, which uses its own deliberately
-		// narrower factor set (see accumRiseMult).
-		// Attachment-based control factor: derived from the equipped weapon instance's patched
-		// BGSAimModel vs. the base form's — see AttachmentScaling for the ratio math.
+		// Feeds final recoil magnitude only — NOT accumRiseMult (a deliberately narrower factor set below).
 		const float controlScale = weightRecoilScale * speedRecoilPenalty * stanceMult * stabilityMult * armCondMult
 		                          * combatPressureMult * powerArmorMult * braceMult * AttachmentScaling::GetRecoilImpulseScale();
 
-		// --- Check if the weapon is automatic via InstanceData ---
 		bool isAutomatic = false;
 		auto* player = RE::PlayerCharacter::GetSingleton();
 
@@ -140,10 +119,8 @@ namespace ProcRecoil
 			}
 		}
 
-		// Auto weapons: accumulate over the burst and scale up; semi-auto: flat kSemiAutoRecoilScale.
-		// Rise-per-shot uses a deliberately NARROWER factor set than controlScale — penalty fatigue,
-		// bonus Strength/crouch/power-armor only (no weight/movement/brace/attachment) — mirrors
-		// Flinch::TriggerFlinch's accumRiseMult exactly.
+		// Auto weapons accumulate over the burst; semi-auto uses flat kSemiAutoRecoilScale. Narrower
+		// factor set than controlScale — see ARCHITECTURE.md#ProcRecoil.
 		float accumMult = 1.0f;
 		if (isAutomatic) {
 			const float accumFatigueMult = 1.0f + kRecoilAccum_FatiguePenaltyFrac * (1.0f - FatigueSystem::GetControlFactor());
@@ -164,12 +141,9 @@ namespace ProcRecoil
 #endif
 		}
 		const float fireModeMult = isAutomatic ? accumMult : kSemiAutoRecoilScale;
-
-		// Combine all modifiers
 		const float recoilScale = controlScale * fireModeMult;
 
-		// Normalised sway velocity ∈ [-amplitude, +amplitude].
-		const float swayRoll = FatigueOscillator::GetCurrentRollVelocity();
+		const float swayRoll = FatigueOscillator::GetCurrentRollVelocity();  // normalised ∈ [-amplitude, +amplitude]
 		const float swayPitch = FatigueOscillator::GetCurrentPitchVelocity();
 
 		// Each kick component = max * (sway_fraction + rng_fraction).
@@ -178,8 +152,7 @@ namespace ProcRecoil
 		const float yawImpulse   = kMaxKickYaw   * (swayPitch * kSwayInfluence + rngValYaw * kRecoilVariance);
 		const float pitchImpulse = kMaxKickPitch * (swayRoll  * kSwayInfluence + rngValPitch * kRecoilVariance);
 
-		// Translation only fires on fully automatic weapons — semi-auto gets rotation alone.
-		// Independent RNG draws so translation isn't perfectly locked to the rotation impulse.
+		// Automatic-only; independent RNG draws so translation isn't locked to the rotation impulse.
 		float transX = 0.f, transZ = 0.f;
 		if (isAutomatic) {
 			const float rngValTransX = s_dist(s_rng);
@@ -213,16 +186,13 @@ namespace ProcRecoil
 		s_lastSwayPitch = swayRoll * kSwayInfluence;
 		s_lastRngPitch = rngValPitch * kRecoilVariance;
 
-		// Shift and record shot history
 		for (int i = 9; i > 0; --i) {
 			s_shotHistory[i] = s_shotHistory[i - 1];
 		}
 		s_shotHistory[0] = { yawImpulse * recoilScale, pitchImpulse * recoilScale };
 #endif
 
-		// Rotation applies on every shot regardless of fire mode, using the same convention as
-		// kFlinch_Rot/kExplosion_Rot: spring x=Pitch, y=Yaw, z=Roll (unused here).
-		// InertiaUpdate::ComputeOrbitedRotationNoJitter reads this spring's offset directly.
+		// Every shot regardless of fire mode. Convention matches kFlinch_Rot/kExplosion_Rot: x=Pitch, y=Yaw, z=Roll (unused).
 		InertiaUpdate::ApplyImpulse(
 			pitchImpulse * recoilScale,
 			yawImpulse * recoilScale,
@@ -230,8 +200,6 @@ namespace ProcRecoil
 			InertiaUpdate::SpringType::kRecoil_Rot
 		);
 
-		// Translation applies on top, automatic fire only — InertiaUpdate::GetProceduralTransform
-		// collects this spring's offset as screen-space kick.
 		if (isAutomatic) {
 			InertiaUpdate::ApplyImpulse(
 				transX * recoilScale,
@@ -245,7 +213,6 @@ namespace ProcRecoil
 #ifdef GUNSAREHEAVY_OVERLAY
 	DebugData GetDebugData()
 	{
-		// Query if current weapon is automatic
 		bool isAutomatic = false;
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (player && player->currentProcess && player->currentProcess->middleHigh) {

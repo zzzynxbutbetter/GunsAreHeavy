@@ -2,8 +2,7 @@
 
 namespace ViewmodelDoF
 {
-	// Master enable switch for this feature. When false, OnFire()/OnADSEnter()/OnADSExit()/Tick()
-	// all no-op — no depth-of-field IMOD is ever applied. Maps 1:1 to a future MCM toggle.
+	// Master enable switch. When false, OnFire()/OnADSEnter()/OnADSExit()/Tick() all no-op.
 	inline bool kEnabled = true;
 
 	// ---- Tuning constants ----
@@ -45,11 +44,8 @@ namespace ViewmodelDoF
 		float currentZoom = 0.f;
 		float targetStrength = 0.f;
 
-		// Strength actually written to the persistent ADS DoF imod at the last apply call (ramp
-		// phase: every frame; steady phase: every kReapplyInterval seconds) — distinct from
-		// targetStrength above, which is a live recompute off the CURRENT zoom and can drift ahead
-		// of what's actually been applied between reapplies. 0 whenever nothing has been applied
-		// this ADS hold yet (or since the last exit).
+		// Last value actually written to the imod (vs. targetStrength, a live recompute that can
+		// drift ahead between reapplies). 0 if nothing applied yet this ADS hold.
 		float lastAppliedStrength = 0.f;
 	};
 

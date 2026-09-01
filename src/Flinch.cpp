@@ -25,10 +25,7 @@ namespace
 	static float s_flinchAccumulation = 0.0f; // don't touch this
 	static float s_combatPressure = 0.0f;
 
-	// 0..1 blend easing grenade-whoosh's ADS attenuation toward RaiseSuppression::IsADSActive() —
-	// same idiom as StrafeRoll's s_adsBlend. See kGrenadeWhooshADSBlendSpringK for why this can't
-	// just gate on the raw bool.
-	static float s_grenadeADSBlend    = 0.0f;
+	static float s_grenadeADSBlend    = 0.0f; // eases toward RaiseSuppression::IsADSActive() — see kGrenadeWhooshADSBlendSpringK
 	static float s_grenadeADSBlendVel = 0.0f;
 
 	// Returns [0, 1]: 1.0 = fully open LOS, lower = attenuated by geometry.
@@ -110,12 +107,9 @@ namespace
 	static RE::TESImageSpaceModifier* s_vignetteIMOD  = nullptr;
 	static float                      s_vignetteLevel = 0.0f;  // budget used; decays at 1/kFlinchVignetteDuration per second
 
-	// Interrupt sprint if the player was sprinting and the effective flinch intensity is above threshold.
-	// Perception (via GetFlinchImpulseMult) reduces the effective intensity — higher PER means the player
-	// concentrates through the stimulus more easily, raising the effective threshold and shortening duration.
+	// Interrupts sprint if effective flinch intensity (Perception-scaled) is above threshold.
 	void TriggerSprintInterrupt(float a_rawIntensity)
 	{
-		// Perception scales down the perceived intensity before the threshold check.
 		const float effectiveIntensity = a_rawIntensity * Flinch::GetFlinchImpulseMult();
 		if (effectiveIntensity < kSprintInterruptThreshold) return;
 
@@ -132,10 +126,8 @@ namespace
 		const float duration = MathUtils::Lerp(kSprintInterruptMinDuration, kSprintInterruptMaxDuration,
 		                                       std::clamp(normalizedExcess, 0.0f, 1.0f));
 
-		// Don't shorten an already longer block already in progress.
 		if (duration > s_sprintBlockTimer) {
 			s_sprintBlockTimer = duration;
-			// Send the stop event immediately for responsive feel; Tick will suppress re-entry.
 			player->sprintToggled = false;
 			player->NotifyAnimationGraphImpl("SprintStop");
 		}
@@ -151,8 +143,7 @@ namespace
 		return a_a + ab * std::clamp(t, 0.0f, 1.0f);
 	}
 
-	// a_accumRateScale governs only escalation-under-sustained-fire terms (flinch accumulation,
-	// combat pressure, vignette budget) — NOT the base impulse, which stays purely intensity-driven.
+	// a_accumRateScale scales only the escalation terms (accumulation/pressure/vignette), not the base impulse.
 	void TriggerFlinch(const RE::NiPoint3& a_closestPoint, float a_intensity, bool a_isGrenade, float a_accumRateScale = 1.0f)
 	{
 		if (!Flinch::kEnabled) return;
@@ -212,8 +203,6 @@ namespace
 			transX       *= (1.0f + kGrenadeWhooshBonusFrac);
 			transZ       *= (1.0f + kGrenadeWhooshBonusFrac);
 
-			// Attenuate while ADS (eased via s_grenadeADSBlend, not a hard IsADSActive() gate — see
-			// kGrenadeWhooshADSBlendSpringK) so unattenuated whoosh doesn't disrupt aiming.
 			const float adsMult = 1.0f - kGrenadeWhooshADSBonusFrac * s_grenadeADSBlend;
 			pitchImpulse *= adsMult;
 			yawImpulse   *= adsMult;
@@ -221,14 +210,7 @@ namespace
 			transX       *= adsMult;
 			transZ       *= adsMult;
 		} else {
-			// Bullet/beam accumulation: first near-miss is soft; sustained suppression escalates.
-			// Applied on top of flinchScale; grenades and explosions are exempt.
-			//
-			// Accum-rise multiplier: penalty fatigue, bonus perception/crouch/power-armor. Deliberately
-			// applied ONLY to s_flinchAccumulation below, NOT to s_combatPressure's rise further down —
-			// Flinch itself drives combat pressure, so it must not be rescaled by these player-state
-			// factors, and its rise uses its own independent constant (kCombatPressureRisePerEvent),
-			// not kFlinchAccumRisePerEvent.
+			// Bullet/beam accumulation: first near-miss is soft, sustained suppression escalates.
 			const float fK = FatigueSystem::GetControlFactor();
 			const float fatigueMult = 1.0f + kFlinchAccum_FatiguePenaltyFrac * (1.0f - fK);
 			const float percMult = 1.0f - kFlinchAccum_PerceptionBonusFrac_Max * SpecialScaling::GetPerceptionLerp();
@@ -248,9 +230,6 @@ namespace
 			transZ       *= accumMult;
 		}
 
-		// Combat pressure: bullets/missiles/grenades all fire frame-by-frame now, so both use
-		// per-tick-sized rises, each with its own dedicated constant. Explosions (ProcessExplosion)
-		// are the only genuine one-shot event and keep kCombatPressureLargeRise.
 		if (a_isGrenade) {
 			s_combatPressure = std::min(1.0f, s_combatPressure + kGrenadeCombatPressureRisePerEvent * a_intensity);
 		} else {
@@ -303,10 +282,7 @@ namespace
 		bool trigger        = false;  // fire TriggerFlinch this call
 		bool wallBlocked    = false;
 		float beamFlinchScale = 1.0f;
-		float measuredSpeed  = 0.f;  // grenade/missile only — measured from actual position delta, NOT
-		                             // a_proj->velocity (unreliable at rest: the engine appears to stop
-		                             // meaningfully updating it once a projectile settles, so a truly
-		                             // stationary mine/grenade could otherwise still read a nonzero speed)
+		float measuredSpeed  = 0.f;  // measured from position delta, not a_proj->velocity (unreliable at rest)
 
 		if (a_proj->IsBeamProjectile()) {
 			auto* beam = static_cast<RE::BeamProjectile*>(a_proj);
@@ -424,14 +400,10 @@ namespace
 					float whooshScale = 1.0f;
 					float accumRateScale = 1.0f;
 					if (isGrenade) {
-						// Whoosh scales continuously from 0 at rest — no whoosh for stationary
-						// mines/landed grenades, full intensity once flying at reference speed.
+						// 0 at rest (no whoosh for landed grenades/mines) to 1 at reference speed.
 						whooshScale = MathUtils::SmoothStep01(std::clamp(measuredSpeed / kGrenadeWhooshRefSpeed, 0.0f, 1.0f));
 						intensity *= whooshScale;
 					} else if (!a_proj->IsBeamProjectile()) {
-						// Slower missiles escalate flinch accumulation/suppression more slowly
-						// than faster ones under sustained fire — see kMissileSpeedRef. The base
-						// per-hit reaction (impulse) is left untouched by this.
 						accumRateScale = MathUtils::SmoothStep01(std::clamp(measuredSpeed / kMissileSpeedRef, 0.0f, 1.0f));
 					}
 
@@ -530,15 +502,12 @@ namespace
 		s_lastFlinchIsGrenade = false;
 #endif
 
-		// localDir = camera-local direction from blast to player (already points AWAY from blast).
-		// TriggerFlinch negates dir because dir points TOWARD the stimulus; here no negation is
-		// needed — localDir already points the right way for "push weapon away from blast."
+		// localDir already points away from the blast (unlike TriggerFlinch's dir), so no negation here.
 		// spring channel mapping: x=Pitch, y=Yaw, z=Roll (same as TriggerFlinch).
 		float pitchImpulse =  localDir.z * kExplosionMaxRot * intensity;
 		float yawImpulse   =  -localDir.x * kExplosionMaxRot * intensity;
 		float rollImpulse = -(localDir.x * localDir.z) * kExplosionMaxRot * 1.5f * intensity;
 
-		// Translation: weapon pushed away from blast (localDir already points away, no negation needed).
 		float transX = localDir.x * kExplosionMaxTrans * intensity;
 		float transZ = localDir.z * kExplosionMaxTrans * intensity;
 
@@ -617,8 +586,6 @@ namespace
 
 namespace Flinch
 {
-	// Weight-based flinch damping (heavier weapon/armor resists involuntary flinch). Formerly
-	// WeightScaling::GetFlinchImpulseScale — Flinch is the sole consumer.
 	float GetFlinchImpulseScale()
 	{
 		if (!kEnabled) return 1.0f;
@@ -627,8 +594,6 @@ namespace Flinch
 		return std::clamp(weaponMult * armorMult, SharedTuning::kMinScale, SharedTuning::kMaxScale);
 	}
 
-	// PER-based flinch-impulse reduction (+flat power-armor bonus). Formerly
-	// SpecialScaling::GetFlinchImpulseMult.
 	float GetFlinchImpulseMult()
 	{
 		if (!kEnabled) return 1.0f;
@@ -637,8 +602,6 @@ namespace Flinch
 		return m;
 	}
 
-	// PER-based flinch-vignette reduction (+flat power-armor bonus). Formerly
-	// SpecialScaling::GetFlinchVignetteMult.
 	float GetFlinchVignetteMult()
 	{
 		if (!kEnabled) return 1.0f;
@@ -720,10 +683,7 @@ namespace Flinch
 	void Tick(float a_dt)
 	{
 		if (!kEnabled) {
-			// Hold the vignette at 0 while disabled — TriggerFlinch/ProcessExplosion are
-			// themselves gated so s_vignetteLevel never accumulates, but push 0 explicitly so a
-			// stale nonzero level from before a runtime toggle-off doesn't stick on screen.
-			VignetteOverlay::UpdateAlpha(0.0f);
+			VignetteOverlay::UpdateAlpha(0.0f); // clears any stale level from before a runtime toggle-off
 			return;
 		}
 
@@ -732,8 +692,6 @@ namespace Flinch
 
 		VignetteOverlay::UpdateAlpha(s_vignetteLevel);
 
-		// Ease the grenade-whoosh ADS attenuation toward the current ADS state — see
-		// kGrenadeWhooshADSBlendSpringK for why this can't be a hard bool gate.
 		{
 			const float blendTarget = RaiseSuppression::IsADSActive() ? 1.0f : 0.0f;
 			const float blendC = MathUtils::CriticalDamping(kGrenadeWhooshADSBlendSpringK, 1.0f);
@@ -755,8 +713,6 @@ namespace Flinch
 			s_sprintBlockTimer = std::max(0.0f, s_sprintBlockTimer - a_dt);
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (player) {
-				// Suppress sprint state every frame of the block window.
-				// Clears toggle-sprint; SprintStop event was already fired at block onset.
 				player->sprintToggled = false;
 			}
 		}

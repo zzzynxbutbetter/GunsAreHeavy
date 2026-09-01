@@ -11,24 +11,15 @@ namespace StrafeRoll
     inline constexpr float kSpringK      = 30.0f;   // strafeFactor smoothing spring stiffness
     inline constexpr float kDampingRatio = 1.1f;    // over-damped zeta (C = 2*zeta*sqrt(K))
 
-    // Critically-damped 0..1 blend spring stiffness driving s_adsBlend toward
-    // RaiseSuppression::IsADSActive(). Same idiom/value as LookInertia's kAdsFadeSpringK /
-    // kBodycamBlendSpringK — keeps the orbit->legacy handoff on the same settle feel as other
-    // ADS-gated blends in this codebase.
-    inline constexpr float kAdsBlendSpringK = 180.0f;
+    inline constexpr float kAdsBlendSpringK = 180.0f; // critically-damped, matches LookInertia's kAdsFadeSpringK
 
     void Install();
     void Tick(float dt);
     void Reset();
 
-    // Splits the total roll angle between two rotation matrices by the current ADS blend:
-    // outOrbitRotate gets roll*(1-blend) (composed on the orbit-pivot path — see
-    // InertiaUpdate::ComputeOrbitedRotationNoJitter), outLegacyRotate gets roll*blend (composed
-    // on the camera-local legacy path — see InertiaUpdate::GetProceduralTransform). Roll is a
-    // single-axis rotation, so the two shares recombine to the same total roll regardless of the
-    // split — only how much of it goes through the weapon-pivot orbit (which drifts the camera
-    // laterally, fine for hip-fire) vs. a pure camera-local roll (needed in ADS to keep iron
-    // sights aligned) changes as s_adsBlend eases in/out.
+    // Splits the total roll angle by the ADS blend: outOrbitRotate gets roll*(1-blend) (orbit-pivot
+    // path, drifts the camera laterally — fine for hip-fire), outLegacyRotate gets roll*blend
+    // (camera-local, needed in ADS to keep iron sights aligned). The two recombine to the same total.
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outOrbitRotate, RE::NiMatrix3& outLegacyRotate);
 
 #ifdef GUNSAREHEAVY_OVERLAY

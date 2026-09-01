@@ -4,18 +4,11 @@
 
 namespace LookInertia
 {
-	// Master enable switch for this feature. When false, Tick() short-circuits and
-	// GetNodeContribution()/GetStanceLagContribution() return zero/identity — the latter is read
-	// unconditionally every frame by CameraHooks' stance-follower composition, so it must never
-	// return anything but identity when disabled. Maps 1:1 to a future MCM toggle.
+	// Master enable switch. When false, Tick() short-circuits and GetNodeContribution()/
+	// GetStanceLagContribution() return zero/identity.
 	inline bool kEnabled = true;
 
-	// ---- Named per-mode defaults for every Params field below ----
-	// Every tuning value has exactly ONE canonical symbol per mode (kConventionalX / kBodycamX),
-	// read by both the Params struct's own default-member initializer (which IS what
-	// kConventionalDefaults{} uses — see below) and kBodycamDefaults' explicit override. This
-	// means there is never a second, easy-to-miss copy of a value to edit — retuning a mode's
-	// default is always exactly one edit, here, regardless of which mode reads it.
+	// ---- Named per-mode defaults for every Params field below (kConventionalX / kBodycamX) ----
 	inline constexpr float kConventionalRotGainDeg  = 2.9f; // deg of rotational lag per rad/s of look speed
 	inline constexpr float kConventionalMaxAngleDeg = 16.0f; // deg, output clamp
 	inline constexpr float kBodycamRotGainDeg  = 11.5f;
@@ -26,11 +19,7 @@ namespace LookInertia
 	inline constexpr float kBodycamSpringK     = 400.0f;
 	inline constexpr float kBodycamDampingMult = 1.0f;
 
-	// Independent spring stiffness/damping for the pitch and (Bodycam-only) roll axes — the
-	// yaw axis feels distinctly different in Bodycam (its target is a delayed-camera hold gap
-	// released by the spring, vs. pitch's identical mechanism and roll's plain rate-driven
-	// spring), so each axis needs its own K/zeta to be tunable independently instead of all
-	// three sharing springK/dampingMult above.
+	// Independent spring stiffness/damping per axis.
 	inline constexpr float kConventionalPitchSpringK     = 170.0f;
 	inline constexpr float kConventionalPitchDampingMult = 1.2f;
 	inline constexpr float kConventionalRollSpringK      = 170.0f; // Bodycam only; unused by Conventional (no roll spring there)
@@ -45,18 +34,8 @@ namespace LookInertia
 	inline constexpr float kBodycamMaxAngularVelocity   = 50.0f;
 	inline constexpr float kBodycamVelocitySmoothingTau = 0.001f;
 
-	// Weight/Fatigue/SPECIAL/Movement/Crouch/CombatPressure/PowerArmor scaling — each driver
-	// affects TWO independent effects that stack, but with INDEPENDENTLY TUNABLE fracs (a
-	// mag* and a stiff* constant per driver, not one shared frac feeding both formula shapes):
-	//  1. TARGET MAGNITUDE (same mechanism as adsMult below) — heavier weapons, worse arm
-	//     condition, more fatigue, faster movement, and higher combat pressure make the lag
-	//     swing FURTHER; the stat, crouching, and power armor pull it back down.
-	//  2. SPRING STIFFNESS — the same drivers make the spring SOFTER (slower to settle,
-	//     mushier); the stat, crouching, and power armor stiffen it back up. Independent of
-	//     magnitude: a tired, heavy-weapon, low-stat character gets a bigger swing that also
-	//     takes longer to settle, not just a bigger one.
-	// "The stat" is Strength in Conventional mode, Agility in Bodycam mode — see GetStatLerp() in
-	// LookInertia.cpp. Same curve shape, different SPECIAL driver per mode.
+	// Each driver has an independently-tunable mag* (target magnitude) and stiff* (spring
+	// stiffness) frac. "The stat" is Strength (Conventional) / Agility (Bodycam) — see GetStatLerp().
 	inline constexpr float kConventionalMagWeightPenaltyFrac       = 1.25f; // magnitude: 1 + frac*weaponCurve
 	inline constexpr float kConventionalStiffWeightPenaltyFrac     = 0.40f; // stiffness: max(0.1, 1 - frac*weaponCurve)
 	inline constexpr float kConventionalMagFatiguePenaltyFrac      = 1.20f; // magnitude: 1 + frac*(1-fKSpring)
@@ -69,10 +48,7 @@ namespace LookInertia
 	inline constexpr float kConventionalStiffMovePenaltyFrac       = 0.30f; // stiffness: max(0.1, 1 - frac*speedFactor)
 	inline constexpr float kConventionalMagCrouchBonusFrac         = 0.20f; // magnitude: max(0.1, 1 - frac*crouchBlend)
 	inline constexpr float kConventionalStiffCrouchBonusFrac       = 0.50f; // stiffness: 1 + frac*crouchBlend
-	// Combat pressure is a PENALTY in Conventional mode (more swing/softer spring under fire, illusion-only
-	// viewmodel lag) but a BONUS in Bodycam mode (character reads as more focused/agile under fire,
-	// less swing/stiffer spring on the real world camera) — see GetMagnitudeScale/GetStiffnessScale's
-	// isBodycamBranch branch for the flipped formula shape.
+	// Combat pressure flips shape between modes — see ARCHITECTURE.md#LookInertia.
 	inline constexpr float kConventionalMagCombatPressureFrac   = 0.60f; // magnitude: 1 + frac*cp
 	inline constexpr float kConventionalStiffCombatPressureFrac = 0.70f; // stiffness: max(0.1, 1 - frac*cp)
 	inline constexpr float kConventionalMagPowerArmorBonusFrac   = 0.40f; // magnitude: powerArmor ? (1-frac) : 1
@@ -97,37 +73,18 @@ namespace LookInertia
 	inline constexpr float kBodycamStiffPowerArmorBonusFrac = 0.80f;
 	inline constexpr float kBodycamAdsMult = 1.0f;
 
-	// Bodycam-only: seconds of simulated input latency applied to the turn/pitch spring TARGETS
-	// before the spring integrates them (real Bodycam runs a genuine time-delay on the world
-	// camera on top of its spring, not just a softer spring). Read ONLY via bodycamParams in
-	// Tick()'s Bodycam branch — s_params.inputDelay is never read in the Conventional branch, so
-	// there is no meaningful "Conventional" value; Params::inputDelay default-initializes to a
-	// plain literal below instead of a named constant.
+	// Bodycam-only: seconds of simulated input latency. Never read in Conventional mode.
 	inline constexpr float kBodycamInputDelay = 0.025f;
 
-	// Bodycam-only: roll ("bank into the turn") is driven directly by yaw angular velocity
-	// through its own gain/clamp, completely independent of the yaw undershoot-lag spring above.
-	// Read ONLY via bodycamParams in Tick()'s Bodycam branch — s_params.rollGain/maxRollAngle are
-	// never read in the Conventional branch (GetStanceLagContribution is identity there), so
-	// Params::rollGain/maxRollAngle default-initialize to plain literals below.
+	// Bodycam-only: roll ("bank into the turn"), driven directly by yaw angular velocity.
 	inline constexpr float kBodycamRollGainDeg     = 3.4f; // deg of roll per rad/s of yaw look speed
 	inline constexpr float kBodycamMaxRollAngleDeg = 12.0f; // deg, output clamp
 
-	// Bodycam-only: stiffness of the DEDICATED critically-damped filter applied only to the
-	// viewmodel/orbit-bound copy of the yaw/pitch undershoot-lag offset (see
-	// LookInertia.cpp's s_bodycamViewYaw/Pitch comment) — the world-camera copy
-	// (GetStanceLagContribution) is unaffected and stays on the raw offset. Lower values filter
-	// more aggressively (smoother, but more lag before the viewmodel "catches up" to the true
-	// hold gap); higher values track closer to raw (snappier, but more of the raw signal's
-	// jitter gets through the orbit's weapon-pivot lever-arm amplification). Read ONLY via
-	// bodycamParams in Tick()'s Bodycam branch — never read in the Conventional branch, so
-	// Params::viewmodelSmoothingK default-initializes to a plain literal below.
+	// Bodycam-only: smoothing-filter stiffness for the viewmodel/orbit-bound copy of the undershoot-
+	// lag offset. Lower = smoother/more lag; higher = snappier/more jitter. See ARCHITECTURE.md#LookInertia.
 	inline constexpr float kBodycamViewmodelSmoothingK = 1500.f;
 
-	// Runtime-tunable constants (defaults match the tuned-in-game values, sourced from the named
-	// kConventionalX constants above — this struct's own defaults ARE kConventionalDefaults{}, see
-	// below). Mirrors InertiaUpdate::SpringParams — editable live via the debug overlay so no
-	// rebuild is needed to retune feel.
+	// Runtime-tunable constants, editable live via the debug overlay. Defaults ARE kConventionalDefaults{}.
 	struct Params
 	{
 		float rotGain	  = MathUtils::DegToRad(kConventionalRotGainDeg);  // rad; see kConventionalRotGainDeg
@@ -171,27 +128,16 @@ namespace LookInertia
 		float viewmodelSmoothingK = 0.f; // Bodycam-only; never read in Conventional mode — see kBodycamViewmodelSmoothingK
 	};
 
-	// Conventional: lag applied to the viewmodel only (current/default behavior — the spring rotation
-	// orbits the camera around the real Weapon node, see MathUtils::OrbitAroundPivot, so the
-	// weapon appears to lag the view). Turning (yaw angular velocity) drives a YAW rotation
-	// spring here. Rotation alone gives a decent sense of inertia now that the orbit correction
-	// produces genuine pivot displacement, so this mode is rotation-only — no translation.
-	//
-	// Bodycam: lag applied to the world camera instead (via CameraHooks' stance-proxy
-	// composition, since that proxy is what actually reaches the world camera), with the
-	// exact inverse composed onto the viewmodel pipeline to cancel it there — the viewmodel
-	// stays locked to raw mouse input while the world lags/settles behind the turn. Turning
-	// (yaw angular velocity) drives a ROLL rotation spring here instead of yaw — pitch lag
-	// (looking up/down) still drives a pitch spring in both modes. Translation is unused.
+	// Conventional: lag applied to the viewmodel only, orbiting the weapon around the real Weapon
+	// node (rotation-only). Bodycam: lag applied to the world camera instead, with the exact
+	// inverse composed onto the viewmodel to cancel it. See ARCHITECTURE.md#LookInertia.
 	enum class Mode
 	{
 		kConventional,
 		kBodycam
 	};
 
-	// Compiled-in default tuning per mode. Bodycam moves the real world camera (not an
-	// illusion trick), so its defaults start more conservative than Conventional's — expect these
-	// to be re-tuned live via the debug overlay rather than treated as final values.
+	// Compiled-in default tuning per mode — expect retuning live via the debug overlay.
 	inline constexpr Params kConventionalDefaults{};
 	inline constexpr Params kBodycamDefaults{
 		.rotGain   = MathUtils::DegToRad(kBodycamRotGainDeg),
@@ -239,30 +185,17 @@ namespace LookInertia
 	void SetMode(Mode mode);
 	Mode GetMode();
 
-	// Independent of SetMode/GetMode. When enabled AND the base mode (GetMode()) is kConventional,
-	// LookInertia smoothly blends to Bodycam-style inertia (using the fixed kBodycamDefaults
-	// Params, not the live-tunable Params from SetParams) while the player is ADS, and blends
-	// back to base Conventional behavior when ADS ends — see s_bodycamBlendWeight in LookInertia.cpp.
-	// No-op when base mode is kBodycam (LookInertia is already Bodycam everywhere). Does not
-	// call Reset() or touch Params; the blend spring is what keeps toggling pop-free.
+	// Independent of SetMode/GetMode. When enabled and base mode is kConventional, blends to
+	// Bodycam-style inertia (fixed kBodycamDefaults, not the live SetParams) while ADS. No-op when
+	// base mode is already kBodycam. See ARCHITECTURE.md#LookInertia.
 	void SetBodycamInADS(bool enabled);
 	bool GetBodycamInADS();
 
-	// Pendulum-lag contribution (rotation only — see Mode::kConventional comment above) for the
-	// viewmodel camera pass. Same two-arg signature/convention as the other GetNodeContribution-
-	// style systems InertiaUpdate::GetProceduralTransform composes (StrafeRoll is the one
-	// exception, with a third out-param split for its ADS-blended orbit/legacy roll — see
-	// StrafeRoll.h); outTranslate is always zero in both modes here (kept for signature
-	// compatibility).
-	//
-	// kConventional: rotate is the yaw/pitch lag spring (roll unused in pure Conventional).
-	// kBodycam: rotate is the exact inverse (transpose) of GetStanceLagContribution's output,
-	// cancelling the lag that reaches the world camera via the stance proxy so the viewmodel
-	// stays locked to raw mouse input.
+	// Pendulum-lag contribution for the viewmodel camera pass (rotation only, outTranslate always
+	// zero). kConventional: yaw/pitch lag spring. kBodycam: inverse of GetStanceLagContribution's output.
 	void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate);
 
-	// World-camera-facing contribution, consumed by CameraHooks' stance-follower block (the
-	// stance proxy is what actually reaches the true world camera). Identity in kConventional mode.
+	// World-camera-facing contribution via CameraHooks' stance proxy. Identity in kConventional mode.
 	void GetStanceLagContribution(RE::NiMatrix3& outRotate);
 
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -311,9 +244,7 @@ namespace LookInertia
 		float stiffnessCombatPressureMult = 1.f;
 		float stiffnessPowerArmorMult = 1.f;
 
-		// ADS Bodycam-blend telemetry (see SetBodycamInADS). bodycamBlendWeight is 0 when the
-		// toggle is off or base mode is already kBodycam. The blended*/adsBodycam* fields mirror
-		// exactly what GetNodeContribution/GetStanceLagContribution compute this frame.
+		// ADS Bodycam-blend telemetry — see SetBodycamInADS.
 		bool  bodycamInADSEnabled = false;
 		float bodycamBlendWeight  = 0.f;
 

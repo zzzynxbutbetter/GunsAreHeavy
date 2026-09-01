@@ -8,6 +8,30 @@ Overhauls weapon handling mechanics in Fallout 4 to be in-line with modern day t
 
 ---
 
+## Design Rationale — `ARCHITECTURE.md`
+
+**Read `ARCHITECTURE.md` before making any non-trivial change to a feature it covers.** This
+project is published for the wider FO4 modding community to read, so `src/` comments are kept
+short and readable (what/how, not why) — the actual design rationale for the mod's denser
+systems (non-obvious decisions, sign/unit conventions, invariants, empirically-tuned constants,
+and "tried X and reverted it" history, including regressions that were fixed once and could
+silently reappear) lives instead in `ARCHITECTURE.md` at the repo root, one section per feature,
+organized to mirror the Source Map below. A short inline comment pointing to a section
+(`See ARCHITECTURE.md#Feature`) is how the source marks "there's more context here" — always
+follow that pointer before touching the code it's attached to, and treat the doc as more
+authoritative than any inference from reading the code alone, since it captures history
+(reverted experiments, confirmed bugs) that isn't derivable from the current code state at all.
+
+Not every feature has a section — many files are simple enough that short inline
+comments are the whole story (no hidden rationale to extract). When implementing or changing a
+feature with a genuinely non-obvious design decision — whether or not it already has a section —
+add or update its `ARCHITECTURE.md` entry rather than writing a long inline comment in the
+source; a missing or stale doc section for a real "why" is a bug in the documentation, not just
+an inconvenience, since future work (by a human or by an AI in a fresh session with no
+memory of this codebase's history) depends on it being there.
+
+---
+
 ## Build Order for Testing
 
 `release` and `debug` presets both deploy to the **same**

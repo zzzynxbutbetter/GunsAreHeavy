@@ -144,7 +144,7 @@ namespace SpeedLower
             s_lowerFactor += s_lowerVelocity * stepDt;
         });
 
-        s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f);
+        s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f); // small overshoot allowed past [0,1], not hard-clamped
 
         const float lateralTarget = (RaiseSuppression::IsSuppressed() || RelaxedLower::IsActive())
             ? 0.f

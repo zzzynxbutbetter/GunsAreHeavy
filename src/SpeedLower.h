@@ -2,13 +2,10 @@
 
 namespace SpeedLower
 {
-    // Master enable switch for this feature. When false, Tick() short-circuits before any spring
-    // work or fidget-sound calls, and GetNodeContribution() returns zero/identity. Maps 1:1 to a
-    // future MCM toggle.
+    // Master enable switch. When false, Tick() short-circuits and GetNodeContribution() returns zero/identity.
     inline bool kEnabled = true;
 
-    // Exponent shaping speed -> contextual-lowering sensitivity (formerly MovementScaling; this is the
-    // only consumer). std::pow(t, exp): <1 = more sensitive to speed, >1 = less sensitive.
+    // std::pow(t, exp): <1 = more sensitive to speed, >1 = less sensitive.
     inline constexpr float kLoweringCurveExp = 1.0f;
 
     // ---- Tuning constants ----
@@ -24,10 +21,7 @@ namespace SpeedLower
     inline constexpr float kSpringK_Strafe = 20.0f;
     inline constexpr float kDampingRatio   = 1.1f; // over-damped zeta (C = 2*zeta*sqrt(K))
 
-    // ---- Spring stiffness scaling (K multiplier); applies to kSpringK_Normal/Fast/Strafe alike ----
-    // No movement penalty — SpeedLower's target is already speed-driven, so a redundant movement
-    // K-penalty on top doesn't apply here. Combat pressure is a BONUS (stiffer), not a penalty —
-    // same "distracted/focused" direction as RelaxedLower's Raise spring.
+    // ---- Spring stiffness scaling (K multiplier); no movement penalty (redundant, already speed-driven) ----
     inline constexpr float kWeightPenaltyFrac         = 0.40f; // max penalty at max weapon weight
     inline constexpr float kArmArmorWeightPenaltyFrac = 0.15f; // max penalty at max arm armor weight
     inline constexpr float kFatiguePenaltyFrac        = 0.60f; // max penalty at 0 AP
@@ -37,8 +31,7 @@ namespace SpeedLower
     inline constexpr float kCombatPressureBonusFrac   = 0.60f; // stiffness bonus at 100% combat pressure
     inline constexpr float kPowerArmorBonusFrac       = 0.50f; // stiffness bonus in power armor
 
-    // Fidget / sound settle thresholds. Independent per-feature knobs (CrouchLower/RelaxedLower have
-    // their own); the default value coincides but each is tunable separately — do NOT re-merge.
+    // Independent per-feature knobs (CrouchLower/RelaxedLower have their own) — do NOT re-merge.
     inline constexpr float kLowerFidgetThreshold = 0.75f;
     inline constexpr float kRaiseFidgetThreshold = 0.25f;
 
@@ -48,7 +41,6 @@ namespace SpeedLower
     void Reset();
     bool IsFastRaise();
 
-    // Writes the calculated transform contribution.
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate);
 
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -79,9 +71,7 @@ namespace SpeedLower
 		float combatPressureMult = 1.f;
 		float powerArmorMult = 1.f;
 
-		// Live max constants — exposed so the overlay's deflection bars scale against the real
-		// tuning constants instead of a hardcoded duplicate. Real applied value = lowerFactor *
-		// maxXxx (see GetNodeContribution); strafeLateralFactor is already the real applied offset.
+		// Real applied value = lowerFactor * maxXxx (see GetNodeContribution).
 		float maxStrafeLateral = 0.f;
 		float maxTranslateY    = 0.f;
 		float maxTranslateVert = 0.f;

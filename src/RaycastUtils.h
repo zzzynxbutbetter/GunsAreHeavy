@@ -4,39 +4,25 @@ namespace RaycastUtils
 {
     static constexpr float kNoHit = 9999.0f;
 
-    // Layer-bit constants for the optional excludeMask param below. WATER=11 and TERRAIN=13 were
-    // obtained directly from FO4Edit and have been verified sound in-game (see WaterRaise/
-    // ProximityLower's ground/water raycast suppression, which relies on them).
-    inline constexpr std::uint64_t kLayerWater   = 1ULL << 11;
+    inline constexpr std::uint64_t kLayerWater   = 1ULL << 11; // from FO4Edit, verified in-game
     inline constexpr std::uint64_t kLayerTerrain = 1ULL << 13;
 
-    // Lazy-init the L_BIPED collision layer mask. Returns false if the filter root
-    // is not yet ready — retry next frame. Must be true before calling CastRay*.
-    bool TryInitLayer();
+    bool TryInitLayer(); // must be true before calling CastRay*; retry next frame if false
 
-    // Returns the player's current cell, or nullptr. Passed directly to TESObjectCELL::Pick
-    // by the Cast* functions below — no separate bhkWorld resolution needed.
     RE::TESObjectCELL* GetCellForPlayer();
 
-    // General-purpose single-hit ray. (dirX, dirY, dirZ) must be a unit vector.
-    // Returns hit distance in game units, or kNoHit on miss or fraction >= 1.
-    // excludeMask: layer bits (see kLayerWater/kLayerTerrain above) to remove from the shared
-    // collision mask for THIS call only — the cached mask itself is untouched, so other callers
-    // are unaffected. Default 0 preserves existing behavior exactly.
+    // Unit vector direction. Returns hit distance in game units, or kNoHit on miss.
+    // excludeMask: layer bits to drop from the mask for this call only.
     float CastRay3D(RE::TESObjectCELL* cell, const RE::NiPoint3& origin,
                     float dirX, float dirY, float dirZ, float maxDist,
                     std::uint64_t excludeMask = 0);
 
-    // Horizontal shorthand (dirZ = 0).
     float CastHorizontalRay(RE::TESObjectCELL* cell, const RE::NiPoint3& origin,
                              float dirX, float dirY, float maxDist);
 
-    // Straight-down shorthand.
     float CastDownRay(RE::TESObjectCELL* cell, const RE::NiPoint3& origin, float maxDist);
 
-    // Low-level: ray between two exact world points; returns raw hit fraction [0, 1].
-    // Returns 1.0f on miss. Used by Flinch occlusion which needs both fractions.
-    // excludeMask: see CastRay3D above.
+    // Raw hit fraction [0,1] between two points, 1.0f on miss — Flinch occlusion needs both fractions.
     float CastRayFraction(RE::TESObjectCELL* cell, const RE::NiPoint3& from, const RE::NiPoint3& to,
                           std::uint64_t excludeMask = 0);
 }

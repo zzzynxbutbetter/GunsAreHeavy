@@ -4,19 +4,11 @@
 
 namespace RelaxedLower
 {
-    // Master enable switch for this feature. When false, Tick()/Toggle()/Update() all short-
-    // circuit and IsActive()/IsFastRaise()/GetLowerFactor() read back false/0, GetNodeContribution()
-    // returns zero/identity. IsGatingADS() is hard-gated to false regardless of internal state —
-    // CameraHooks reads it to directly block ADS, so it must never get stuck true. Maps 1:1 to a
-    // future MCM toggle.
+    // Master enable switch. IsGatingADS() stays hard-gated false when disabled — CameraHooks
+    // reads it to directly block ADS, so it must never get stuck true.
     inline bool kEnabled = true;
 
-    // Keyboard hotkey for toggling relaxed-lower, compared directly against
-    // ButtonEvent::idCode (InertiaUpdate.cpp) for RE::INPUT_DEVICE::kKeyboard. FO4's
-    // keyboard idCode matches the Win32 virtual-key (VK_*) table: letters/digits are
-    // plain char literals ('T', '5' — VK code == ASCII for A-Z/0-9), everything else
-    // uses the named VK_* constants from <Windows.h> (e.g. VK_F5, VK_SPACE, VK_OEM_COMMA,
-    // VK_TAB). Change this one value to rebind to any keyboard key.
+    // ButtonEvent::idCode for kKeyboard (Win32 VK_* table).
     inline constexpr std::uint32_t kHotkeyCode = 'T';
 
     // ---- Lower (GunDown) spring tuning & scaling ----
@@ -58,7 +50,7 @@ namespace RelaxedLower
     inline constexpr float kTransitionDuration      = 0.4f;
     inline constexpr float kTeleportDistSqThreshold = 100.0f; // reject teleport/anim-swap spikes (per-tracker guard)
 
-    // ---- Pose spring clamps (prevent clipping through the camera) ----
+    // ---- Pose spring clamps (avoid clipping through the camera) ----
     inline constexpr float kPoseSpring_MaxTransLen = 8.0f;
     inline constexpr float kPoseSpring_MaxRotLen   = MathUtils::PI / 2.0f;
 
@@ -70,11 +62,7 @@ namespace RelaxedLower
     bool IsActive() noexcept;
     bool IsFastRaise() noexcept;
     bool IsGatingADS() noexcept;
-    // True only during the brief lower/raise spring transition itself (internal s_lowering/
-    // s_raising, cleared once kTransitionDuration elapses) — NOT the same as IsActive(), which is
-    // the raw hotkey-toggle state and stays true for the whole held-down duration. Exposed for
-    // InstabilityLayer, which needs "is a pose transition actively in flight right now" rather
-    // than "is relaxed-lower currently toggled on."
+    // True only during the brief spring transition itself, not IsActive()'s raw toggle state.
     bool IsTransitioning() noexcept;
     float GetLowerFactor() noexcept;
 

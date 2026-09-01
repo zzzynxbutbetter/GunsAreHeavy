@@ -49,12 +49,8 @@ namespace
         const float normY = std::cos(az) * cosAx;
         const float normZ = -sinAx;
 
-        // WaterRaise dominance: while it's actively raising/leveling the weapon to clear the water
-        // surface (or the muzzle has just dipped under the clearance target, ahead of the springs
-        // catching up — see IsMuzzleUnderClearance()'s doc comment), stop counting ground/water
-        // hits from this forward ray. Otherwise the ray hitting the water plane or nearby lake bed
-        // reads as "close to an obstacle" and drives this system's own lowering pose directly
-        // against what WaterRaise is trying to do.
+        // Exclude ground/water hits while WaterRaise is active — otherwise the ray hitting the
+        // water plane reads as "close to an obstacle" and fights WaterRaise's own raise pose.
         const bool suppressGroundWater = WaterRaise::IsMuzzleUnderClearance() || WaterRaise::IsActive();
         const std::uint64_t excludeMask = suppressGroundWater
             ? (RaycastUtils::kLayerWater | RaycastUtils::kLayerTerrain)
@@ -204,18 +200,14 @@ namespace ProximityLower
         const float lf = s_lowerFactor;
         const float rf = std::clamp(WaterRaise::GetRaiseFactor(), 0.f, 1.f);
 
-        // Blend the ANGLES/TRANSLATE components between the lowered pose and the raised
-        // "ProximityWaterRaise" pose, weighted by rf, then build rotation once — never lerp
-        // NiMatrix3 directly (not orthonormal-preserving), same convention GetCameraRotationMatrix
-        // callers use throughout this codebase. Both poses stay scaled by lf (this system's own
-        // raycast-driven intensity) — rf only selects which pose direction to lean toward.
+        // Lerp angles/translate (never NiMatrix3 directly — not orthonormal-preserving) between
+        // the lowered and ProximityWaterRaise poses, weighted by rf; both stay scaled by lf.
         const float roll  = lf * MathUtils::Lerp(kMaxRollAngle,  kProximityWaterRaiseRoll,  rf);
         const float pitch = lf * MathUtils::Lerp(kMaxPitchAngle, kProximityWaterRaisePitch, rf);
         const float yaw   = lf * MathUtils::Lerp(kMaxYawAngle,   kProximityWaterRaiseYaw,   rf);
         outRotate = MathUtils::GetCameraRotationMatrix(roll, pitch, yaw);
 
-        // Z is NOT blended — WaterRaise's own unconditional clearance-tracking Z addition already
-        // keeps the muzzle above water "at all costs," independent of this system.
+        // Z not blended — WaterRaise's own clearance-tracking Z addition handles it independently.
         outTranslate = {
             lf * MathUtils::Lerp(kMaxTranslateX, kProximityWaterRaiseX, rf),
             lf * MathUtils::Lerp(kMaxTranslateY, kProximityWaterRaiseY, rf),

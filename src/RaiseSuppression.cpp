@@ -36,6 +36,8 @@ namespace RaiseSuppression
 
         bool isReversing = false;
         if (pc) {
+            // Thresholds below (0.5/0.2/-0.1) are empirically playtested, not formula-derived —
+            // see ARCHITECTURE.md Known Gaps.
             RE::NiPoint2 currentInput = pc->data.moveInputVec;
             bool isPureY = std::abs(currentInput.y) > 0.5f && std::abs(currentInput.x) < 0.2f;
             bool isPureX = std::abs(currentInput.x) > 0.5f && std::abs(currentInput.y) < 0.2f;

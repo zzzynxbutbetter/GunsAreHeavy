@@ -108,21 +108,14 @@ namespace
             combatPressureFrac    = kRaise_CombatPressureBonusFrac;
         }
 
-        // Apply weight scaling
         float weightMult = (1.0f - weightPenaltyFrac * weaponCurve) * (1.0f - armArmorWeightPenaltyFrac * armLerp);
-        // Apply strength bonus
         float statMult = 1.0f + (strBonusFrac * strLerp);
-        // Apply fatigue penalty
         float fatigueMult = 1.0f - fatiguePenaltyFrac * (1.0f - fKSpring);
-        // Apply arm condition penalty
         float armCondMult = 1.0f - armConditionPenaltyFrac * (1.0f - armCond);
-        // Apply movement penalty
         float moveMult = MathUtils::LinearPenaltyKMult(speedFactor, movePenaltyFrac);
-        // Apply crouch bonus
         float crouchMult = 1.0f + crouchBonusFrac * MovementScaling::GetCrouchBlend();
-        // Apply power armor bonus
         float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f + powerArmorBonusFrac) : 1.0f;
-        // Apply combat pressure: penalty (softer) while lowering, bonus (stiffer) while raising/fast-raising
+        // Penalty (softer) while lowering, bonus (stiffer) while raising/fast-raising.
         float combatPressureMult = isLowering
             ? MathUtils::LinearPenaltyKMult(Flinch::GetCombatPressure(), combatPressureFrac)
             : 1.0f + combatPressureFrac * Flinch::GetCombatPressure();
@@ -152,22 +145,14 @@ namespace RelaxedLower
             }
         }
 
-        // WaterRaise dominance is checked FIRST — it must win over fire-suppress/sprint (which
-        // only Reset() silently, with no GunUp notify) or the animation graph never actually
-        // leaves the lowered pose even though this system thinks it forced a raise.
+        // Checked first — must win over fire-suppress/sprint below, which Reset() silently with no GunUp notify.
         if (WaterRaise::GetRaiseFactor() > WaterRaise::kInputBlockThreshold)
         {
             if (s_active || s_lowerFactor > 0.05f) {
                 s_active = false;
                 s_fastRaiseActive = false;
 
-                // Mirror Toggle()'s raise-direction setup (NOT the ADS branch's s_raising=false),
-                // so Update()'s "hold behind the animation, then release" pose-delta tracking keeps
-                // running through this transition — otherwise the animation graph raises the
-                // weapon on its own but this system's own offset spring (kRaise_BaseK) never gets
-                // fed real motion and just sits inert, since s_transOffset/s_rotOffset were already
-                // at rest.
-                s_raising = true;
+                s_raising = true; // mirrors Toggle()'s raise setup, unlike the ADS branch below, so Update() keeps tracking
                 s_lowering = false;
                 s_transitionTimer = kTransitionDuration;
                 if (s_cachedSteadyPos.x != FLT_MAX) {
@@ -240,7 +225,6 @@ namespace RelaxedLower
         float target = s_active ? 1.0f : 0.0f;
         const bool isLowering = target > 0.5f;
 
-        // Fidget sounds
         if (isLowering) {
             s_raiseFidgetFired = false;
             if (!s_lowerFidgetFired && s_lowerFactor >= kLowerFidgetThreshold)
@@ -265,12 +249,10 @@ namespace RelaxedLower
             s_fastRaiseActive = false;
         }
 
-        // Spring integration
         float k = 0.0f;
         float c = 0.0f;
         GetStiffnessAndDamping(k, c, isLowering, s_fastRaiseActive);
 
-        // Clamping offsets to prevent clipping through the camera
         static constexpr float maxOffset = kPoseSpring_MaxTransLen;
         static constexpr float maxSpeed = 250.0f;
 
@@ -404,7 +386,6 @@ namespace RelaxedLower
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!player) return;
 
-        // Reset/skip if weapon is not drawn or if melee
         if (player->weaponState != RE::WEAPON_STATE::kDrawn || AnimEventHook::IsMeleeEquipped()) {
             if (s_lowering || s_raising || s_transOffset.x != 0.0f || s_rotOffset.x != 0.0f) {
                 s_lowering = false;
@@ -429,22 +410,20 @@ namespace RelaxedLower
                 s_lastRelRotEuler = { 0.f, 0.f, 0.f };
             }
             else {
-                // Calculate relRot (rotation from starting pose matrix to current matrix)
                 RE::NiMatrix3 relRot = MathUtils::MatMul(MathUtils::MatTranspose(s_startRelRotMatrix), relRotMatrix);
                 RE::NiPoint3 relRotEuler;
                 MathUtils::GetEulerAngles(relRot, relRotEuler.x, relRotEuler.y, relRotEuler.z);
 
-                // Calculate cumulative translation deviation in screen space
+                // Cumulative translation deviation, screen space (axes reordered for the game-space math below).
                 RE::NiPoint3 initialRelPosGame = { s_startRelPos.y, s_startRelPos.z, s_startRelPos.x };
                 RE::NiPoint3 relPosScreenGame2 = { relPosScreen.y, relPosScreen.z, relPosScreen.x };
                 RE::NiPoint3 transDevGame = relPosScreenGame2 - MathUtils::VecMatMul(initialRelPosGame, relRot);
                 RE::NiPoint3 transDev = { transDevGame.z, transDevGame.x, transDevGame.y };
 
-                // Calculate frame-to-frame deltas
                 const RE::NiPoint3 transDelta = transDev - s_lastTransDev;
                 const RE::NiPoint3 rotDelta = MathUtils::GetAngleDelta(relRotEuler, s_lastRelRotEuler);
 
-                // Telemetry spike check
+                // Reject teleport/anim-swap spikes.
                 bool transOk = MathUtils::LenSq(transDelta) < kTeleportDistSqThreshold;
                 bool rotOk = std::abs(rotDelta.x) < 0.5f &&
                              std::abs(rotDelta.y) < 0.5f &&

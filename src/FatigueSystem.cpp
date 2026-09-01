@@ -13,44 +13,8 @@
 // ============================================================
 namespace
 {
-	// ---- AP drain / regen while ADS ----
-	//
-	//  STANDING:
-	//    Stationary: AP frozen — counteract all vanilla regen each frame.
-	//    Moving    : drain scales linearly with speed (kMovementDrainRate at kReferenceRunSpeed).
-	//
-	//  CROUCHING (kCrouchMultiplier = 0.50 applied to both drain and regen):
-	//    Stationary: actively regenerate AP at 50% of the player's true vanilla regen rate.
-	//                True vanilla rate = 6% of maxAP/s × restoreAPRate AV (perks).
-	//                Computed dynamically each frame so it scales correctly with build.
-	//    Moving    : drain = kMovementDrainRate * kCrouchMultiplier.
-	//    The same 2× advantage vs standing ADS applies to both drain and regen.
-	//
-	//  Regen rationale: delta-tracking (pass 50% of vanilla's per-frame delta through)
-	//    fails in practice because vanilla applies a post-sprint delay and near-full-AP
-	//    slowdown — delta is often < 0.01 AP/frame, making crouch regen imperceptible.
-	//    The active approach computes a fixed fraction of the player's true rate and
-	//    applies it unconditionally, then advances the freeze latch to match.
-	//
-	// Examples (standing, vanilla speeds):
-	//   Stationary    (  0 u/s): AP frozen  (no drain, no regen)
-	//   Walk          (150 u/s): drain = 20*(150/350) ≈  8.6 AP/s
-	//   Jog           (250 u/s): drain = 20*(250/350) ≈ 14.3 AP/s
-	//   Run           (350 u/s): drain = 20*(350/350) = 20.0 AP/s
-	//
-	// Examples (crouching, base character ≈ 100 maxAP, no Action Boy):
-	//   Stationary: AP regens at ~vanillaRate * 0.50 AP/s (dynamic, build-accurate)
-	//   Jog: drain ≈ 14.3 * 0.50 ≈ 7.1 AP/s
-	//
-	// MCM range suggestions:
-	//   kMovementDrainRate : 0–40 AP/s  (default 20)
-	//   kReferenceRunSpeed : 200–700 u/s (default 350)
-	//   kMovingThreshold   : 5–30 u/s dead-zone (default 10)
-	//   kCrouchMultiplier  : 0–1 fraction  (default 0.50)
-	//
-	// Crouch stationary regen — dynamic (not a constant):
-	//   Crouch stationary regen = 50% of the player's live vanilla AP/s, read directly
-	//   from the restoreAPRate AV (already includes Agility, Action Boy/Girl, etc.).
+	// AP drain/regen state machine while ADS (standing/crouching x stationary/moving) — see
+	// ARCHITECTURE.md#FatigueSystem for the full behavior table and regen-rationale.
 	using namespace FatigueSystem;  // tuning constants now live in FatigueSystem.h
 
 	// ---- State ----
@@ -89,13 +53,8 @@ namespace
 		return RE::ActorValue::GetSingleton()->actionPoints;
 	}
 
-	// True base jump height, computed the same way the engine itself does (confirmed via Ghidra:
-	// bhkCharacterController::Jump writes controllerScale * height * kHavokUnitsPerGameUnit into
-	// jumpHeight, and Actor::Jump's normal player path sets height = fJumpHeightMin GMST for a
-	// non-swimming jump with no jump-height-modifying actor value set — the vanilla-default case).
-	// Reading the GMST directly means we never depend on charController->jumpHeight, which is an
-	// uninitialized placeholder until the engine's own Jump() has fired at least once (confirmed:
-	// observed 0.4408 pre-jump vs. the correct 1.2859 = 90 * 1.0 * kHavokUnitsPerGameUnit post-jump).
+	// Reads fJumpHeightMin GMST directly rather than charController->jumpHeight (uninitialized
+	// until the engine's own Jump() has fired once) — Ghidra-confirmed, see ARCHITECTURE.md#FatigueSystem.
 	float GetTrueBaseJumpHeight(const RE::bhkCharacterController* a_charController)
 	{
 		constexpr float kHavokUnitsPerGameUnit = 0.0142875f;
@@ -131,51 +90,33 @@ namespace
 		const float apRatio = FatigueSystem::GetAPRatio();
 		const float endMod = SpecialScaling::GetFatigueCurveModifier();
 
-		// Control Factor: Loss of stiffness. 
-		// Endurance delays the drop (higher power = stays snappy longer).
-		const float controlPower = 1.0f + (1.5f * (1.0f - endMod)); // Low END -> higher power -> faster drop
+		// Low END -> higher power -> faster stiffness drop.
+		const float controlPower = 1.0f + (1.5f * (1.0f - endMod));
 		s_cachedControlFactor = 1.0f - kControlPenaltyFrac_Max * std::pow(1.0f - apRatio, 1.0f / controlPower);
-
-		// Spring Control Factor: More aggressive floor for transitions.
 		s_cachedSpringControlFactor = 1.0f - kSpringControlPenaltyFrac_Max * std::pow(1.0f - apRatio, 1.0f / controlPower);
 
-		// Stability Factor: Sway and recoil magnitude.
 		// Higher power = "cliff" effect where sway only kicks in at low AP.
 		const float stabilityPower = kStabilityOnsetCurveExp * endMod;
 		const float t = 1.0f - apRatio;
 		const float stabilityRatio = 1.0f - std::pow(std::clamp(t, 0.0f, 1.0f), stabilityPower);
 		s_cachedStabilityFactor = stabilityRatio;
 
-		// NOTE: arm condition is deliberately NOT folded in here. GetControlFactor/
-		// GetSpringControlFactor/GetStabilityFactor are pure AP/END-based fatigue signals.
-		// Every consumer that wants arm condition to matter applies GetArmConditionFactor()
-		// itself via its own discrete tuning constant — baking it in here made it impossible
-		// for a consumer to zero out arm-condition sensitivity independently of fatigue
-		// sensitivity (they were multiplied together, not adjustable separately).
+		// Arm condition deliberately not folded in — these are pure AP/END signals; consumers
+		// apply GetArmConditionFactor() themselves via their own discrete constant.
 	}
 
-	// -------------------------------------------------------
-	//  Compute the effective MOVEMENT drain for this frame.
-	//  Returns 0 when not ADS or when stationary.
-	//  Stationary freeze is handled separately in DrainAP.
-	// -------------------------------------------------------
-	//  Computes the target AP/s drain for the current ADS + movement state.
-	//  Stationary freeze is handled separately in DrainAP.
-	// -------------------------------------------------------
+	// Target AP/s drain for the current ADS + movement state; 0 when stationary (freeze handled in DrainAP).
 	float EffectiveDrainRate()
 	{
 		if (!s_adsActive) return 0.f;
 
 		float drain = kStationaryADSDrain;
 
-		// Movement bonus — linear above the dead-zone threshold.
 		if (MovementScaling::GetCurrentSpeed() >= MovementScaling::GetMovingThreshold())
 			drain += kMovementDrainRate * MovementScaling::GetSpeedFactor();
 
 		if (drain <= 0.f) return 0.f;
 
-		// Weight + SPECIAL scaling (via WeightScaling cache — no per-frame cost).
-		// Heavier weapon/armor and lower END push drain up; higher END pulls it down.
 		drain *= FatigueSystem::GetDrainScale();
 
 		const float crouchFatigueMult = MovementScaling::IsCrouching() ? FatigueSystem::kCrouchFatigueRateFrac : 1.0f;
@@ -184,35 +125,8 @@ namespace
 		return drain;
 	}
 
-	// -------------------------------------------------------
-	//  Internal drain / freeze implementation.
-	//
-	//  Confirmed: vanilla FO4 does NOT suppress AP regen during ADS.
-	//
-	//  STANDING STATIONARY ADS:
-	//    Latch AP on first frame; each frame drain 100% of any regen delta back down.
-	//    Net: AP bar is completely frozen.
-	//
-	//  CROUCHING STATIONARY ADS:
-	//    Vanilla regen is frozen entirely (same as standing), then 50% of the player's
-	//    true vanilla regen rate is applied via ModActorValue each frame.  True rate is
-	//    read directly from restoreAPRate AV (includes Agility, Action Boy, etc.).
-	//    The freeze latch advances by the same amount so the next frame doesn't see our
-	//    own regen as a vanilla delta.
-	//    Net: AP regens at a perceptible, build-accurate rate regardless of vanilla regen
-	//    conditions.  Delta-tracking (old approach) was imperceptible in practice because
-	//    vanilla delta is often < 0.01 AP/frame during post-sprint delay or near-full AP.
-	//
-	//  STANDING MOVING ADS:
-	//    Apply full movement drain (kMovementDrainRate scaled by speed).
-	//
-	//  CROUCHING MOVING ADS:
-	//    Apply kCrouchMultiplier (50%) of the standing moving drain.
-	//
-	//  ModActorValue modifier index 2 = kTemporary (confirmed):
-	//    positive delta → adds to pool (AP rises)
-	//    negative delta → removes from pool (AP falls)
-	// -------------------------------------------------------
+	// Vanilla does not suppress AP regen during ADS, so this actively counters/replaces it — see
+	// ARCHITECTURE.md#FatigueSystem for the per-state behavior and why delta-tracking regen was replaced.
 	void DrainAP(float a_dt)
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
@@ -231,7 +145,6 @@ namespace
 
 		constexpr auto kTemporary = static_cast<RE::ACTOR_VALUE_MODIFIER>(2);
 
-		// Crouch detection: centralized in MovementScaling.
 		const float drain = EffectiveDrainRate() * a_dt;
 
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -242,14 +155,10 @@ namespace
 #endif
 
 		if (drain <= 0.f) {
-			// ---- Stationary ADS ----
 			if (s_frozenAP < 0.f) {
 				s_frozenAP = currentAP;
 			}
 
-			// Stationary ADS: freeze vanilla regen entirely, then apply
-			// the lerped portion of the player's live vanilla regen rate.
-			// restoreAPRate is the engine's already-computed AP/s value.
 			if (currentAP > s_frozenAP) {
 				player->ModActorValue(kTemporary, *avi, -(currentAP - s_frozenAP));
 			} else if (currentAP < s_frozenAP) {
@@ -273,7 +182,6 @@ namespace
 			return;
 		}
 
-		// ---- Moving ADS ----
 		if (s_frozenAP >= 0.f) {
 			s_frozenAP = -1.f;
 		}
@@ -292,7 +200,6 @@ namespace
 // ============================================================
 
 // Combined AP-drain multiplier: weapon + total-armor weight penalties * Endurance reduction.
-// Formerly WeightScaling::GetDrainScale composed with SpecialScaling::GetFatigueDrainMult.
 float FatigueSystem::GetDrainScale()
 {
 	const float weaponMult = 1.0f + kDrainWeaponPenaltyFrac_Heavy * WeightScaling::GetWeaponWeightLerp();
@@ -343,17 +250,11 @@ void FatigueSystem::Tick(float a_dt)
 			using StateType = RE::hknpCharacterState::hknpCharacterStateType;
 			const bool isJumping = (charController->context.currentState == StateType::kJumping);
 
-			// Read live every tick from the engine's own fJumpHeightMin GMST (see
-			// GetTrueBaseJumpHeight) rather than charController->jumpHeight itself — that field is
-			// an uninitialized placeholder until the engine's Jump() has actually fired once, and a
-			// one-time cached read would also miss a runtime GMST change (e.g. via GCM/MCM).
 			const float baseJumpHeight = GetTrueBaseJumpHeight(charController);
 
-			// Read AP ratio before this tick's jump-start cost (below) is paid, so a jump's own
-			// height isn't penalized by the AP it just spent to trigger.
+			// Before this tick's jump-start cost is paid, so a jump isn't penalized by its own cost.
 			const float apRatio = GetAPRatio();
 
-			// Jump Edge Detection (AP Drain)
 			if (kEnabled && isJumping && !s_prevJumping) {
 				const float cost = kBaseJumpAPCost * FatigueSystem::GetDrainScale();
 				constexpr auto kTemporary = static_cast<RE::ACTOR_VALUE_MODIFIER>(2);
@@ -361,11 +262,8 @@ void FatigueSystem::Tick(float a_dt)
 			}
 			s_prevJumping = isJumping;
 
-			// Jump Height Scaling (Continuous)
 			const float weightLerp = (WeightScaling::GetWeaponWeightLerp() + WeightScaling::GetTotalArmorWeightLerp()) * 0.5f;
 
-			// Use a power curve for fatigue so it stays at 100% height longer, 
-			// then drops off as the player nears 0 AP (less harsh than linear).
 			const float t = 1.0f - apRatio;
 			const float fatigueCurve = 1.0f - std::pow(std::clamp(t, 0.0f, 1.0f), kJumpHeightFatigueCurveExp);
 
@@ -373,14 +271,12 @@ void FatigueSystem::Tick(float a_dt)
 			const float fatigueMult = 1.0f - kJumpHeightPenaltyFrac_Fatigue * (1.0f - fatigueCurve);
 			const float strMult = 1.0f + (kJumpHeightBonusFrac_Str * SpecialScaling::GetStrengthLerp());
 
-			// Speed-based jump height bonus
 			const float currentSpeed = MovementScaling::GetCurrentSpeed();
 			const float refSpeed = MovementScaling::GetRefSpeed();
 			const float speedRatio = (refSpeed > 0.0f) ? std::clamp(currentSpeed / refSpeed, 0.0f, 1.0f) : 1.0f;
 			const float speedCurve = std::pow(speedRatio, kJumpHeightSpeedCurveExp);
 			const float speedMult = 1.0f + (kJumpHeightBonusFrac_Speed * speedCurve);
 
-			// Leg condition scaling
 			const float legCond = GetLegConditionFactor();
 			const float legMult = 1.0f - kJumpHeightPenaltyFrac_Leg * (1.0f - legCond);
 

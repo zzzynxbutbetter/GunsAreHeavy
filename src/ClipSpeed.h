@@ -1,23 +1,10 @@
 #pragma once
-// ============================================================================
-//  ClipSpeed — frame-by-frame weapon DRAW speed control via Havok.
-// ----------------------------------------------------------------------------
-//  Confirmed in-game (1.10.163 pre-NG):
-//    * player active graph  = manager->GetGraph(activeGraph)  (index 1)
-//    * activeNodes[i] is hkbNodeInfo*; live node = m_nodeClone @ +0x08
-//    * draw/sheathe clip    = animationName contains "Equip" / "Unequip", mode == 0
-//    * write lever          = clip->playbackSpeed (+0xB0)
-//
-//  Driver v1: during the transition window we scale the Equip/Unequip clone's playbackSpeed
-//  with a weight-scaled ease — slow start (overcome inertia) ramping to a peak
-//  that is lower for heavier weapons (longer draw = more heft). The clip ends
-//  naturally; we restore on interrupt.
-// ============================================================================
+// Frame-by-frame weapon draw/sheathe/chamber/reload speed control via direct Havok clip
+// manipulation. See ARCHITECTURE.md#ClipSpeed for RE'd offsets and the self-start bug history.
 
 namespace ClipSpeed
 {
-	// ---- Tuning constants (Natural Sigmoid Ramp) ----
-	// speed = minSpeed + (1 - minSpeed) * (p^3 / (K^3 + p^3)); the "Window" (K) is the scaling factor.
+	// Sigmoid (Hill Equation) ramp: speed = minSpeed + (1-minSpeed) * p^3/(K^3+p^3), K = window.
 	inline bool  kEnabled   = true;
 	inline constexpr float kFindGrace = 0.01f; // seconds
 	inline constexpr float kLostGrace = 0.01f; // seconds
@@ -50,10 +37,7 @@ namespace ClipSpeed
 		.combatPressureWindowPenalty = 0.20f,
 		.powerArmorWindowBonus       = 0.15f };
 
-	// Chambering/Cycling animation scaling (milder) — bolt-action per-shot cycling ONLY
-	// (clip name contains "Bolt", excludes "Reload"). Completely unrelated to the magazine
-	// reload animation below — kept functionally distinct on purpose (a bolt cycle can occur
-	// independent of any reload, and vice versa).
+	// Bolt-action per-shot cycling (clip name contains "Bolt", excludes "Reload").
 	inline constexpr TuningParams kChamberTuning = {
 		.minSpeed                    = 0.30f,
 		.baseWindow                  = 0.01f,
@@ -67,35 +51,16 @@ namespace ClipSpeed
 		.combatPressureWindowPenalty = 0.15f,
 		.powerArmorWindowBonus       = 0.20f };
 
-	// Magazine reload animation (clip name contains "Reload", e.g. confirmed in-game
-	// "WPNReloadTactical.hkt"). Distinct from kChamberTuning — reload and bolt-cycling are
-	// unrelated animations/events and must not affect one another.
-	//
-	// Deliberately NOT on the sigmoid/Hill-equation ramp system the other three clip types use —
-	// a flat constant penalty instead: 0 (native/unscaled) in hip-fire, and a single flat
-	// penalty fraction while ReloadADSHold::IsActive(). No weight/arm/movement/fatigue/
-	// armCondition/strength/crouch/combatPressure scaling applies to reload at all.
+	// Magazine reload: flat penalty, not the sigmoid ramp — see ARCHITECTURE.md#ClipSpeed.
 	inline constexpr float kADSReloadSpeedPenalty = 0.25f;
-
-	// Additional penalty fraction stacked on kADSReloadSpeedPenalty when reloading under a
-	// zoomed sight — mirrors ViewmodelDoF's zoom-scaled focus blur (CameraHooks.h's
-	// GetCurrentZoomMagnification(), 1.0 = no zoom). Ramps linearly from no extra penalty at
-	// mag=1 up to the full extra penalty at SharedTuning::kMaxZoomMagnification, so iron-sight/
-	// no-scope reloads are byte-for-byte unchanged from today.
-	inline constexpr float kADSReloadZoomSpeedPenalty = 0.30f; // extra penalty fraction at/above the shared max-zoom cap
+	inline constexpr float kADSReloadZoomSpeedPenalty = 0.30f; // extra penalty, ramps to full at max zoom
 
 	// --- Driver ---
 	void OnBeginDraw();      // AnimEventHook: BeginWeaponDraw
 	void OnDrawInterrupt();  // AnimEventHook: sheathe / cancel — restore speed
 	void OnBeginSheathe();   // AnimEventHook: BeginWeaponSheathe
 	void OnSheatheInterrupt(); // AnimEventHook: cancel / draw — restore speed
-	// Called by Tick()'s own self-start detection (see its comment) — NOT event-driven. The
-	// natural candidate event, initiateBoltStart ("Bolt-cycle event after fire"), was confirmed
-	// via in-game logging to also fire on plain semi-auto weapons (10mm pistol) while ADS'd, with
-	// no genuine "Bolt"-named clip ever appearing afterward — so it cannot be trusted to mean a
-	// real chamber cycle is happening. Detecting the clip's actual presence directly, the same way
-	// OnBeginDraw()'s self-start already does for the Equip clip, sidesteps that unreliability
-	// entirely and needs no event at all.
+	// Called by Tick()'s self-start detection, not event-driven — see ARCHITECTURE.md#ClipSpeed.
 	void OnBeginChamber();
 	void OnChamberInterrupt(); // AnimEventHook: ReloadEnd / cancel — restore speed
 	bool IsChamberActive();  // AnimEventHook: guard against double-trigger
@@ -106,15 +71,8 @@ namespace ClipSpeed
 
 	void Tick(float a_dt);   // InertiaUpdate::DoUpdate, every frame
 
-	// True while a weapon-draw Havok clip is confirmed active (found and not yet at
-	// 100% progress, or still within the initial find-grace window). Goes false the
-	// instant the actual draw animation clip finishes or disappears — the authoritative
-	// "is the draw animation still playing" signal, independent of animation-event timing.
-	bool IsDrawActive();
-
-	// Same "confirmed active" signal as IsDrawActive(), for the sheathe clip instead of draw —
-	// previously only visible via the overlay-only DebugData::sheatheActive.
-	bool IsSheatheActive();
+	bool IsDrawActive();    // true while the draw Havok clip is confirmed active
+	bool IsSheatheActive(); // same, for the sheathe clip
 
 	// --- Diagnostics (armed after first manual sheathe) ---
 	void Arm();
@@ -165,9 +123,7 @@ namespace ClipSpeed
 		float combatPressure = 0.f;
 		bool  inPowerArmor = false;
 
-		// ADS-reload flat speed multiplier (ReloadADSHold::IsActive() only, and only while a
-		// reload clip is actually being tracked — never affects kChamberTuning/kDrawTuning)
-		bool  adsReloadActive = false;
+		bool  adsReloadActive = false; // ReloadADSHold::IsActive() while a reload clip is tracked
 		float adsReloadSpeedMult = 1.f;
 	};
 

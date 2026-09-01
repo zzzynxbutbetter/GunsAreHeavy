@@ -9,10 +9,8 @@ namespace
 	static bool s_active = false;
 	static int  s_frameCounter = 0;
 
-	// MagicTarget::HasEffect(EffectSetting*) — the exact function Actor.HasMagicEffect()
-	// calls into (confirmed via Ghidra: mem_Actor_HasMagicEffect's entire body is
-	// MagicTarget::HasEffect(actor + 0x110, effect), and RE::Actor publicly inherits
-	// RE::MagicTarget at that same +0x110, so a plain static_cast<MagicTarget*> suffices).
+	// The function Actor.HasMagicEffect() calls into (confirmed via Ghidra); RE::Actor publicly
+	// inherits RE::MagicTarget at +0x110, so a plain static_cast<MagicTarget*> suffices.
 	using HasEffect_t = bool(*)(RE::MagicTarget*, RE::EffectSetting*);
 	static REL::Relocation<HasEffect_t> s_hasEffect{ REL::ID(668117) };
 }

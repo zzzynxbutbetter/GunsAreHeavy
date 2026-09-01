@@ -16,7 +16,7 @@ namespace
 	static float s_preSprintSpeedMult = 0.f;
 	static bool  s_prevSprinting      = false;
 
-	constexpr auto kTemporary = static_cast<RE::ACTOR_VALUE_MODIFIER>(2);
+	constexpr auto kTemporary = static_cast<RE::ACTOR_VALUE_MODIFIER>(2); // positive delta adds, negative removes
 
 	inline float GetRampTime()
 	{
@@ -29,9 +29,8 @@ namespace
 		const float combatPressure = Flinch::GetCombatPressure();
 		const bool  inPowerArmor   = SpecialScaling::IsInPowerArmor();
 
-		// Movement speed is deliberately NOT a term here — Update()'s pre-warm block already
-		// credits pre-sprint speed by seeding s_linearProgress partway up the ramp curve, so a
-		// second movement bonus here would double-count the same effect.
+		// No movement-speed term here — Update()'s pre-warm block already credits pre-sprint
+		// speed via s_linearProgress, so a term here would double-count it.
 		float T = kBaseRampTime
 		        + weaponLerp      * kWeightRampPenalty_Seconds
 		        + armorLerp       * kArmorRampPenalty_Seconds
@@ -68,21 +67,16 @@ namespace SprintSpeedModulation
 
 		const bool isSprinting = player->sprintToggled;
 
-		// naturalSM = SpeedMult excluding our own kTemporary modifier.
-		// While not sprinting this equals the player's true run SpeedMult.
-		// While sprinting FO4 adds its own kTemporary modifier a few frames in to normalize
-		// SpeedMult to ~100 regardless of the player's base value, so naturalSM shifts then too.
+		// SpeedMult excluding our own modifier. FO4 adds its own kTemporary modifier a few
+		// frames into a sprint to normalize SpeedMult to ~100, so this shifts then too.
 		const float naturalSM = player->GetActorValue(*avs->speedMult) - s_appliedModifier;
 		if (!isSprinting) {
 			s_preSprintSpeedMult = naturalSM;
 		}
 
 		if (isSprinting && !s_prevSprinting) {
-			// Pre-warm: set linearProgress to the point on the power curve that corresponds to
-			// the player's pre-sprint speed as a fraction of full sprint speed.  This credits
-			// existing momentum so faster runners immediately start higher on the curve — they
-			// experience an instant speed boost above their run speed and reach full sprint much
-			// sooner than someone who was standing still.
+			// Pre-warm: seed linearProgress from pre-sprint speed so faster runners start higher
+			// on the ramp curve instead of everyone starting from a standstill.
 			const float speedFactor   = std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f);
 			const float runEquivSM0   = s_preSprintSpeedMult / kSprintSpeedMult;
 			const float preSpeedBlend = std::clamp(runEquivSM0 / 100.f, 0.f, 1.f) * speedFactor;
@@ -99,10 +93,8 @@ namespace SprintSpeedModulation
 			s_linearProgress = (std::max)(0.f, s_linearProgress - dt / (std::max)(0.05f, kDecayWindow));
 		}
 
-		// targetMod drives effectiveSM from runEquivSM (world speed = pre-sprint run speed) toward
-		// naturalSM (full sprint speed) as blend approaches 1. Reading naturalSM live each frame
-		// means FO4's own sprint normalization (adds kTemporary to force SM→100) is absorbed
-		// automatically with no special-case branching.
+		// Blends effective SpeedMult from runEquivSM toward naturalSM as blend approaches 1;
+		// reading naturalSM live absorbs FO4's own sprint normalization automatically.
 		const float runEquivSM = s_preSprintSpeedMult / kSprintSpeedMult;
 		const float blend      = std::pow(s_linearProgress, kRampCurveExp);
 		const float targetMod  = isSprinting ? (runEquivSM - naturalSM) * (1.f - blend) : 0.f;

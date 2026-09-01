@@ -132,7 +132,7 @@ namespace CrouchLower
             s_crouchFactor += s_crouchVelocity * stepDt;
         });
 
-        s_crouchFactor = std::clamp(s_crouchFactor, -0.1f, 1.1f);
+        s_crouchFactor = std::clamp(s_crouchFactor, -0.1f, 1.1f); // small overshoot allowed past [0,1], not hard-clamped
     }
 
     bool IsFastRaise()
