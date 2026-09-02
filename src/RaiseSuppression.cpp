@@ -84,7 +84,7 @@ namespace RaiseSuppression
 
     void OnMelee()
     {
-        TriggerFastRaise(); // Reuse fire suppression for melee for now
+        TriggerFastRaise();
     }
 
     void TriggerFastRaise()

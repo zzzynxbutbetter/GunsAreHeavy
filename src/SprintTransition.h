@@ -26,11 +26,11 @@ namespace SprintTransition
 	inline constexpr float kSprintExit_BaseWindow     = 0.15f;
 	inline constexpr float kSprintExit_WeightPenalty_Seconds  = 0.35f;
 	inline constexpr float kSprintExit_ArmPenalty_Seconds     = 0.20f;
-	inline constexpr float kSprintExit_MoveBonus_Seconds      = 0.00f; // unused
+	inline constexpr float kSprintExit_MoveBonus_Seconds      = 0.00f; // inactive by default
 	inline constexpr float kSprintExit_FatiguePenalty_Seconds = 0.35f;
 	inline constexpr float kSprintExit_ArmConditionPenalty_Seconds = 0.35f;
 	inline constexpr float kSprintExit_StrBonus_Seconds       = 0.15f;
-	inline constexpr float kSprintExit_CrouchPenalty_Seconds         = 0.00f; // unused
+	inline constexpr float kSprintExit_CrouchPenalty_Seconds         = 0.00f; // inactive by default
 	inline constexpr float kSprintExit_CombatPressureBonus_Seconds   = 0.15f;
 	inline constexpr float kSprintExit_PowerArmorBonus_Seconds       = 0.20f;
 	inline constexpr float kSprintExit_FastSettleRate = 1.6f; // time-step mult when crouching during exit
