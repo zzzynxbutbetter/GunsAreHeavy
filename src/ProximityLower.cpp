@@ -76,10 +76,23 @@ namespace
         return std::pow(linearFactor, kPowerCurveExponent);
     }
 
-    float GetNPCLowerFactor()
+    // Single implementation shared by Tick() and GetDebugData() — the latter also wants the
+    // found/distance/friendly/neutral breakdown, not just the final factor.
+    struct NPCLowerInfo
     {
+        float factor = 0.f;
+        bool  found = false;
+        float distance = 0.f;
+        bool  isFriendly = false;
+        bool  isNeutral = false;
+    };
+
+    NPCLowerInfo GetNPCLowerInfo()
+    {
+        NPCLowerInfo info{};
+
         auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!player) return 0.0f;
+        if (!player) return info;
 
         RE::Actor* actor = nullptr;
 
@@ -98,10 +111,13 @@ namespace
             }
         }
 
-        if (!actor || actor->IsDead(false)) return 0.0f;
+        if (!actor || actor->IsDead(false) || actor->GetHostileToActor(player)) return info;
 
-        float dist = (float)std::sqrt(MathUtils::DistSq(player->data.location, actor->data.location));
-        if (dist >= kFriendlyMaxDist) return 0.0f;
+        const float dist = (float)std::sqrt(MathUtils::DistSq(player->data.location, actor->data.location));
+        if (dist >= kFriendlyMaxDist) return info;
+
+        info.found = true;
+        info.distance = dist;
 
         float npcFactor = 1.0f;
         if (dist > kFriendlyMinDist) {
@@ -109,18 +125,15 @@ namespace
             npcFactor = std::pow(linear, kPowerCurveExponent);
         }
 
-        // Relationship checks
-        if (actor->GetHostileToActor(player)) return 0.0f;
-
         auto* dfm = RE::BGSDefaultObjectManager::GetSingleton();
         auto* playerFaction = dfm ? dfm->GetDefaultObject<RE::TESFaction>(RE::DEFAULT_OBJECT::kPlayerFaction) : nullptr;
-        bool isFriendly = playerFaction && actor->IsInFaction(playerFaction);
+        info.isFriendly = playerFaction && actor->IsInFaction(playerFaction);
+        info.isNeutral = !info.isFriendly;
 
-        if (isFriendly) {
-            return kLowerOnFriendly ? npcFactor : 0.0f;
-        } else {
-            return kLowerOnNeutral ? npcFactor : 0.0f;
-        }
+        info.factor = info.isFriendly
+            ? (kLowerOnFriendly ? npcFactor : 0.0f)
+            : (kLowerOnNeutral ? npcFactor : 0.0f);
+        return info;
     }
 }
 
@@ -153,7 +166,7 @@ namespace ProximityLower
         if (!kEnabled) return;
 
         const float dist      = DoRaycast();
-        const float npcFactor = GetNPCLowerFactor();
+        const float npcFactor = GetNPCLowerInfo().factor;
 
         float proxFactor = ProximityFactor(dist);
         s_npcDominant = (npcFactor > proxFactor);
@@ -237,53 +250,12 @@ namespace ProximityLower
         float rawDist = s_rayDebug.hitDist;
         float proxFactor = ProximityFactor(rawDist);
 
-        // Fetch NPC information
-        bool npcFound = false;
-        float npcDistance = 0.f;
-        bool isFriendly = false;
-        bool isNeutral = false;
-        float npcFactor = 0.f;
-
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        if (player) {
-            RE::Actor* actor = nullptr;
-            if (auto* t3d = player->targeted3D.get()) {
-                RE::NiAVObject* curr = t3d;
-                while (curr) {
-                    if (curr->userData) {
-                        auto* ref = reinterpret_cast<RE::TESObjectREFR*>(curr->userData);
-                        if (ref && ref->GetFormType() == RE::ENUM_FORM_ID::kACHR) {
-                            actor = static_cast<RE::Actor*>(ref);
-                            break;
-                        }
-                    }
-                    curr = curr->parent;
-                }
-            }
-
-            if (actor && !actor->IsDead(false) && !actor->GetHostileToActor(player)) {
-                float dist = (float)std::sqrt(MathUtils::DistSq(player->data.location, actor->data.location));
-                if (dist < kFriendlyMaxDist) {
-                    npcFound = true;
-                    npcDistance = dist;
-                    if (dist > kFriendlyMinDist) {
-                        float linear = 1.0f - (dist - kFriendlyMinDist) / (kFriendlyMaxDist - kFriendlyMinDist);
-                        npcFactor = std::pow(linear, kPowerCurveExponent);
-                    } else {
-                        npcFactor = 1.0f;
-                    }
-
-                    auto* dfm = RE::BGSDefaultObjectManager::GetSingleton();
-                    auto* playerFaction = dfm ? dfm->GetDefaultObject<RE::TESFaction>(RE::DEFAULT_OBJECT::kPlayerFaction) : nullptr;
-                    isFriendly = playerFaction && actor->IsInFaction(playerFaction);
-                    isNeutral = !isFriendly;
-
-                    // If friendly/neutral is disabled, npcFactor goes to zero
-                    if (isFriendly && !kLowerOnFriendly) npcFactor = 0.f;
-                    if (isNeutral && !kLowerOnNeutral) npcFactor = 0.f;
-                }
-            }
-        }
+        const NPCLowerInfo npcInfo = GetNPCLowerInfo();
+        const bool npcFound = npcInfo.found;
+        const float npcDistance = npcInfo.distance;
+        const bool isFriendly = npcInfo.isFriendly;
+        const bool isNeutral = npcInfo.isNeutral;
+        const float npcFactor = npcInfo.factor;
 
         float target = std::max(proxFactor, npcFactor);
         if (RelaxedLower::IsActive() || RaiseSuppression::IsHardLowered() ||

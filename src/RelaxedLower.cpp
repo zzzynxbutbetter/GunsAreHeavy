@@ -45,7 +45,17 @@ namespace
     static RE::NiPoint3  s_rotVelocity{ 0.f, 0.f, 0.f };
 
     // ---- Helpers ----
-    void GetStiffnessAndDamping(float& outK, float& outC, bool isLowering, bool isFastRaise)
+    // Single implementation shared by Tick() and GetDebugData(), called with whichever spring
+    // (Lower/Raise/FastRaise) is active that frame — mirrors SpeedLower/CrouchLower's own
+    // SpringKBreakdown/ComputeEffectiveSpringK convention.
+    struct SpringKBreakdown
+    {
+        float effectiveK = 0.f, effectiveC = 0.f;
+        float weightMult = 1.f, statMult = 1.f, fatigueMult = 1.f, armCondMult = 1.f,
+              moveMult = 1.f, crouchMult = 1.f, powerArmorMult = 1.f, combatPressureMult = 1.f;
+    };
+
+    SpringKBreakdown GetStiffnessAndDamping(bool isLowering, bool isFastRaise)
     {
         const float weaponLerp  = WeightScaling::GetWeaponWeightLerp();
         const float armLerp     = WeightScaling::GetArmArmorWeightLerp();
@@ -107,21 +117,23 @@ namespace
             combatPressureFrac    = kRaise_CombatPressureBonusFrac;
         }
 
-        float weightMult = MathUtils::PenaltyMult(weightPenaltyFrac, weaponCurve) * MathUtils::PenaltyMult(armArmorWeightPenaltyFrac, armLerp);
-        float statMult = MathUtils::BonusMult(strBonusFrac, strLerp);
-        float fatigueMult = MathUtils::PenaltyMult(fatiguePenaltyFrac, 1.0f - fKSpring);
-        float armCondMult = MathUtils::PenaltyMult(armConditionPenaltyFrac, 1.0f - armCond);
-        float moveMult = MathUtils::LinearPenaltyKMult(speedFactor, movePenaltyFrac);
-        float crouchMult = MathUtils::BonusMult(crouchBonusFrac, MovementScaling::GetCrouchBlend());
-        float powerArmorMult = MathUtils::ConditionalBonusMult(SpecialScaling::IsInPowerArmor(), powerArmorBonusFrac);
+        SpringKBreakdown b{};
+        b.weightMult = MathUtils::PenaltyMult(weightPenaltyFrac, weaponCurve) * MathUtils::PenaltyMult(armArmorWeightPenaltyFrac, armLerp);
+        b.statMult = MathUtils::BonusMult(strBonusFrac, strLerp);
+        b.fatigueMult = MathUtils::PenaltyMult(fatiguePenaltyFrac, 1.0f - fKSpring);
+        b.armCondMult = MathUtils::PenaltyMult(armConditionPenaltyFrac, 1.0f - armCond);
+        b.moveMult = MathUtils::LinearPenaltyKMult(speedFactor, movePenaltyFrac);
+        b.crouchMult = MathUtils::BonusMult(crouchBonusFrac, MovementScaling::GetCrouchBlend());
+        b.powerArmorMult = MathUtils::ConditionalBonusMult(SpecialScaling::IsInPowerArmor(), powerArmorBonusFrac);
         // Penalty (softer) while lowering, bonus (stiffer) while raising/fast-raising.
-        float combatPressureMult = isLowering
+        b.combatPressureMult = isLowering
             ? MathUtils::LinearPenaltyKMult(Flinch::GetCombatPressure(), combatPressureFrac)
             : MathUtils::BonusMult(combatPressureFrac, Flinch::GetCombatPressure());
 
-        outK = baseK * weightMult * statMult * fatigueMult * armCondMult * moveMult
-             * crouchMult * powerArmorMult * combatPressureMult;
-        outC = 2.0f * dampingRatio * std::sqrt(outK);
+        b.effectiveK = baseK * b.weightMult * b.statMult * b.fatigueMult * b.armCondMult
+                     * b.moveMult * b.crouchMult * b.powerArmorMult * b.combatPressureMult;
+        b.effectiveC = 2.0f * dampingRatio * std::sqrt(b.effectiveK);
+        return b;
     }
 }
 
@@ -232,9 +244,9 @@ namespace RelaxedLower
             s_fastRaiseActive = false;
         }
 
-        float k = 0.0f;
-        float c = 0.0f;
-        GetStiffnessAndDamping(k, c, isLowering, s_fastRaiseActive);
+        const SpringKBreakdown spring = GetStiffnessAndDamping(isLowering, s_fastRaiseActive);
+        const float k = spring.effectiveK;
+        const float c = spring.effectiveC;
 
         static constexpr float maxOffset = kPoseSpring_MaxTransLen;
         static constexpr float maxSpeed = 250.0f;
@@ -453,81 +465,8 @@ namespace RelaxedLower
 #ifdef GUNSAREHEAVY_OVERLAY
 	DebugData GetDebugData()
 	{
-		const float weaponLerp  = WeightScaling::GetWeaponWeightLerp();
-		const float armLerp     = WeightScaling::GetArmArmorWeightLerp();
-		const float strLerp     = SpecialScaling::GetStrengthLerp();
-		const float fKSpring    = FatigueSystem::GetSpringControlFactor();
-		const float armCond     = FatigueSystem::GetArmConditionFactor();
-		const float speedFactor = MovementScaling::GetSpeedFactor();
-		const float weaponCurve = std::pow(weaponLerp, 1.5f);
-
-		float baseK                  = 0.0f;
-		float dampingRatio           = 0.0f;
-		float weightPenaltyFrac      = 0.0f;
-		float armArmorWeightPenaltyFrac = 0.0f;
-		float fatiguePenaltyFrac     = 0.0f;
-		float armConditionPenaltyFrac = 0.0f;
-		float movePenaltyFrac        = 0.0f;
-		float strBonusFrac           = 0.0f;
-		float crouchBonusFrac        = 0.0f;
-		float powerArmorBonusFrac    = 0.0f;
-		float combatPressureFrac     = 0.0f;
-
 		const bool isLowering = s_active;
-
-		if (s_fastRaiseActive) {
-			baseK             = kFastRaise_BaseK;
-			dampingRatio      = kFastRaise_DampingRatio;
-			weightPenaltyFrac       = kRaise_WeightPenaltyFrac;
-			armArmorWeightPenaltyFrac = kRaise_ArmArmorWeightPenaltyFrac;
-			fatiguePenaltyFrac      = kRaise_FatiguePenaltyFrac;
-			armConditionPenaltyFrac = kRaise_ArmConditionPenaltyFrac;
-			movePenaltyFrac       = kRaise_MovePenaltyFrac;
-			strBonusFrac          = kRaise_StrBonusFrac;
-			crouchBonusFrac       = kRaise_CrouchBonusFrac;
-			powerArmorBonusFrac   = kRaise_PowerArmorBonusFrac;
-			combatPressureFrac    = kRaise_CombatPressureBonusFrac;
-		}
-		else if (isLowering) {
-			baseK             = kLower_BaseK;
-			dampingRatio      = kLower_DampingRatio;
-			weightPenaltyFrac       = kLower_WeightPenaltyFrac;
-			armArmorWeightPenaltyFrac = kLower_ArmArmorWeightPenaltyFrac;
-			fatiguePenaltyFrac      = kLower_FatiguePenaltyFrac;
-			armConditionPenaltyFrac = kLower_ArmConditionPenaltyFrac;
-			movePenaltyFrac       = kLower_MovePenaltyFrac;
-			strBonusFrac          = kLower_StrBonusFrac;
-			crouchBonusFrac       = kLower_CrouchBonusFrac;
-			powerArmorBonusFrac   = kLower_PowerArmorBonusFrac;
-			combatPressureFrac    = kLower_CombatPressurePenaltyFrac;
-		}
-		else {
-			baseK             = kRaise_BaseK;
-			dampingRatio      = kRaise_DampingRatio;
-			weightPenaltyFrac       = kRaise_WeightPenaltyFrac;
-			armArmorWeightPenaltyFrac = kRaise_ArmArmorWeightPenaltyFrac;
-			fatiguePenaltyFrac      = kRaise_FatiguePenaltyFrac;
-			armConditionPenaltyFrac = kRaise_ArmConditionPenaltyFrac;
-			movePenaltyFrac       = kRaise_MovePenaltyFrac;
-			strBonusFrac          = kRaise_StrBonusFrac;
-			crouchBonusFrac       = kRaise_CrouchBonusFrac;
-			powerArmorBonusFrac   = kRaise_PowerArmorBonusFrac;
-			combatPressureFrac    = kRaise_CombatPressureBonusFrac;
-		}
-
-		float weight = (1.0f - weightPenaltyFrac * weaponCurve) * (1.0f - armArmorWeightPenaltyFrac * armLerp);
-		float stat = 1.0f + (strBonusFrac * strLerp);
-		float fatigue = 1.0f - fatiguePenaltyFrac * (1.0f - fKSpring);
-		float armC = 1.0f - armConditionPenaltyFrac * (1.0f - armCond);
-		float move = MathUtils::LinearPenaltyKMult(speedFactor, movePenaltyFrac);
-		float crouch = 1.0f + crouchBonusFrac * MovementScaling::GetCrouchBlend();
-		float powerArmor = SpecialScaling::IsInPowerArmor() ? (1.0f + powerArmorBonusFrac) : 1.0f;
-		float combatPressure = isLowering
-			? MathUtils::LinearPenaltyKMult(Flinch::GetCombatPressure(), combatPressureFrac)
-			: 1.0f + combatPressureFrac * Flinch::GetCombatPressure();
-
-		float outK = baseK * weight * stat * fatigue * armC * move * crouch * powerArmor * combatPressure;
-		float outC = 2.0f * dampingRatio * std::sqrt(outK);
+		const SpringKBreakdown b = GetStiffnessAndDamping(isLowering, s_fastRaiseActive);
 
 		return DebugData{
 			.active = s_active,
@@ -541,16 +480,16 @@ namespace RelaxedLower
 			.transVelocity = s_transVelocity,
 			.rotOffset = s_rotOffset,
 			.rotVelocity = s_rotVelocity,
-			.stiffnessK = outK,
-			.dampingC = outC,
-			.weightMult = weight,
-			.statMult = stat,
-			.fatigueMult = fatigue,
-			.armCondMult = armC,
-			.moveMult = move,
-			.crouchMult = crouch,
-			.powerArmorMult = powerArmor,
-			.combatPressureMult = combatPressure,
+			.stiffnessK = b.effectiveK,
+			.dampingC = b.effectiveC,
+			.weightMult = b.weightMult,
+			.statMult = b.statMult,
+			.fatigueMult = b.fatigueMult,
+			.armCondMult = b.armCondMult,
+			.moveMult = b.moveMult,
+			.crouchMult = b.crouchMult,
+			.powerArmorMult = b.powerArmorMult,
+			.combatPressureMult = b.combatPressureMult,
 			.maxTransLen = kPoseSpring_MaxTransLen,
 			.maxRotLen = kPoseSpring_MaxRotLen
 		};
