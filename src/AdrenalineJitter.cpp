@@ -61,6 +61,44 @@ namespace
 		if (!player) return 0;
 		return static_cast<int>(player->GetActorValue(*s_adrenalineAV));
 	}
+
+	// Single implementation shared by Tick() and GetDebugData() — the latter computes this
+	// unconditionally (to show the hypothetical state even while disabled/no rank), while Tick()
+	// only uses the result when kEnabled/s_espFound/s_adrenalineAV all hold.
+	struct AdrenAmpBreakdown
+	{
+		int   rank = 0;
+		float bell = 0.f;
+		float weightFactor = 1.f;
+		float movementFactor = 1.f;
+		float percFactor = 1.f;
+		float crouchFactor = 1.f;
+		float braceMult = 1.f;
+		float powerArmorMult = 1.f;
+		float armCondMult = 1.f;
+		float combatPressureMult = 1.f;
+		float fatigueMult = 1.f;
+		float ampScale = 0.f;
+	};
+
+	static AdrenAmpBreakdown ComputeAdrenAmp(float weaponLerp, float armLerp, float percLerp, float armCond, float combatPressure)
+	{
+		AdrenAmpBreakdown b{};
+		b.rank = GetAdrenalineRank();
+		b.bell = BellCurve(b.rank, kPeakRank);
+		b.weightFactor = (1.0f - kWeaponWeightBonusFrac * weaponLerp) * (1.0f - kArmArmorWeightBonusFrac * armLerp);
+		b.movementFactor = 1.0f + MovementScaling::GetSpeedFactor() * kMovementSpeedPenaltyFrac;
+		b.percFactor = 1.0f - std::pow(percLerp, kPercCurveExp) * kPerceptionBonusFrac_Max;
+		b.crouchFactor = 1.0f - kCrouchBonusFrac * MovementScaling::GetCrouchBlend();
+		b.braceMult = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kJitter);
+		b.powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - kPowerArmorBonusFrac) : 1.0f;
+		b.armCondMult = 1.0f + kArmConditionPenaltyFrac_Max * (1.0f - armCond);
+		b.combatPressureMult = 1.0f - kCombatPressureSuppressionFrac_Max * combatPressure;
+		b.fatigueMult = 1.0f + kFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
+		b.ampScale = b.bell * b.weightFactor * b.movementFactor * b.percFactor * b.crouchFactor * b.braceMult
+		           * b.powerArmorMult * b.armCondMult * b.combatPressureMult * b.fatigueMult;
+		return b;
+	}
 }
 
 // ============================================================
@@ -129,37 +167,12 @@ void AdrenalineJitter::Tick(float a_dt)
 	// still runs when adrenaline jitter alone is disabled.
 	float adrenAmp = 0.0f;
 	if (kEnabled && s_espFound && s_adrenalineAV) {
-		const int rank = GetAdrenalineRank();
-		if (rank > 0) {
-			const float bell           = BellCurve(rank, kPeakRank);
-			const float weightMult     = (1.0f - kWeaponWeightBonusFrac * weaponLerp) * (1.0f - kArmArmorWeightBonusFrac * armLerp);
-			const float movementFactor = 1.0f + MovementScaling::GetSpeedFactor() * kMovementSpeedPenaltyFrac;
-			const float percFactor     = 1.0f - std::pow(percLerp, kPercCurveExp) * kPerceptionBonusFrac_Max;
-			const float crouchFactor   = 1.0f - kCrouchBonusFrac * MovementScaling::GetCrouchBlend();
-			const float braceMult      = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kJitter);
-			const float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - kPowerArmorBonusFrac) : 1.0f;
-			const float armCondMult    = 1.0f + kArmConditionPenaltyFrac_Max * (1.0f - armCond);
-			const float combatPressureMult = 1.0f - kCombatPressureSuppressionFrac_Max * combatPressure;
-			const float fatigueMult    = 1.0f + kFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
-			adrenAmp = bell * weightMult * movementFactor * percFactor * crouchFactor * braceMult * powerArmorMult
-			         * armCondMult * combatPressureMult * fatigueMult;
-		}
+		adrenAmp = ComputeAdrenAmp(weaponLerp, armLerp, percLerp, armCond, combatPressure).ampScale;
 	}
 
 	// Independent of adrenaline; presentation-layer scaling with its own independently-tunable
 	// constants (not shared with adrenAmp's). See ARCHITECTURE.md#AdrenalineJitter.
-	const float shiverWeightMult = (1.0f - WetShiver::kShiverWeaponWeightBonusFrac * weaponLerp)
-	                              * (1.0f - WetShiver::kShiverArmArmorWeightBonusFrac * armLerp);
-	const float shiverMovementFactor = 1.0f + MovementScaling::GetSpeedFactor() * WetShiver::kShiverMovementPenaltyFrac;
-	const float shiverCrouchFactor   = 1.0f - WetShiver::kShiverCrouchBonusFrac * MovementScaling::GetCrouchBlend();
-	const float shiverBraceMult      = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kShiver);
-	const float shiverArmCondMult    = 1.0f + WetShiver::kShiverArmConditionPenaltyFrac_Max * (1.0f - armCond);
-	const float shiverCombatPressureMult = 1.0f - WetShiver::kShiverCombatPressureSuppressionFrac_Max * combatPressure;
-	const float shiverFatigueMult    = 1.0f + WetShiver::kShiverFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
-	const float shiverPowerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - WetShiver::kShiverPowerArmorBonusFrac) : 1.0f;
-	const float shiverAmp = WetShiver::GetShiverAmp01() * WetShiver::kMaxShiverAmp
-	                       * shiverWeightMult * shiverMovementFactor * shiverCrouchFactor * shiverBraceMult
-	                       * shiverArmCondMult * shiverCombatPressureMult * shiverFatigueMult * shiverPowerArmorMult;
+	const float shiverAmp = WetShiver::ComputeShiverScale(weaponLerp, armLerp, armCond, combatPressure).scaledAmp;
 
 	float ampScale = adrenAmp + shiverAmp;
 	if (ampScale <= 0.0f) {
@@ -224,25 +237,26 @@ void AdrenalineJitter::GetContribution(RE::NiPoint3& a_outTrans, RE::NiMatrix3& 
 #ifdef GUNSAREHEAVY_OVERLAY
 AdrenalineJitter::DebugData AdrenalineJitter::GetDebugData()
 {
-	const int rank = GetAdrenalineRank();
-	const float bell = BellCurve(rank, kPeakRank);
 	const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
 	const float armLerp = WeightScaling::GetArmArmorWeightLerp();
-	const float weightFactor = (1.0f - kWeaponWeightBonusFrac * weaponLerp) * (1.0f - kArmArmorWeightBonusFrac * armLerp);
-	const float movementFactor = 1.0f + MovementScaling::GetSpeedFactor() * kMovementSpeedPenaltyFrac;
 	const float percLerp = SpecialScaling::GetPerceptionLerp();
-	const float percFactor = 1.0f - std::pow(percLerp, kPercCurveExp) * kPerceptionBonusFrac_Max;
-	const float crouchFactor = 1.0f - kCrouchBonusFrac * MovementScaling::GetCrouchBlend();
-	const float braceMult = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kJitter);
-	const float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - kPowerArmorBonusFrac) : 1.0f;
 	const float armCondition = FatigueSystem::GetArmConditionFactor();
-	const float armCondMult = 1.0f + kArmConditionPenaltyFrac_Max * (1.0f - armCondition);
 	const float combatPressure = Flinch::GetCombatPressure();
-	const float combatPressureMult = 1.0f - kCombatPressureSuppressionFrac_Max * combatPressure;
-	const float fatigueMult = 1.0f + kFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
 
-	float ampScale = bell * weightFactor * movementFactor * percFactor * crouchFactor * braceMult * powerArmorMult
-	                * armCondMult * combatPressureMult * fatigueMult;
+	const auto b = ComputeAdrenAmp(weaponLerp, armLerp, percLerp, armCondition, combatPressure);
+	const int rank = b.rank;
+	const float bell = b.bell;
+	const float weightFactor = b.weightFactor;
+	const float movementFactor = b.movementFactor;
+	const float percFactor = b.percFactor;
+	const float crouchFactor = b.crouchFactor;
+	const float braceMult = b.braceMult;
+	const float powerArmorMult = b.powerArmorMult;
+	const float armCondMult = b.armCondMult;
+	const float combatPressureMult = b.combatPressureMult;
+	const float fatigueMult = b.fatigueMult;
+
+	float ampScale = b.ampScale;
 	float freqScale = 1.0f; // only fire-suppression affects frequency, not weight
 
 	float suppressMult = 1.0f;

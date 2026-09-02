@@ -3,13 +3,11 @@
 #include "SkyShim.h"
 #include "SpecialScaling.h"
 #include "MathUtils.h"
-#ifdef GUNSAREHEAVY_OVERLAY
 #include "WeightScaling.h"
 #include "MovementScaling.h"
 #include "ProximityBrace.h"
 #include "FatigueSystem.h"
 #include "Flinch.h"
-#endif
 
 #include <algorithm>
 #include <cstring>
@@ -486,6 +484,23 @@ float WetShiver::GetShiverAmp01()
 	return std::clamp(std::max(rainMag, waterMag), 0.f, 1.f);
 }
 
+WetShiver::ShiverScaleBreakdown WetShiver::ComputeShiverScale(float a_weaponLerp, float a_armLerp, float a_armCond, float a_combatPressure)
+{
+	ShiverScaleBreakdown b{};
+	b.weightFactor = (1.0f - kShiverWeaponWeightBonusFrac * a_weaponLerp) * (1.0f - kShiverArmArmorWeightBonusFrac * a_armLerp);
+	b.movementFactor = 1.0f + MovementScaling::GetSpeedFactor() * kShiverMovementPenaltyFrac;
+	b.crouchFactor = 1.0f - kShiverCrouchBonusFrac * MovementScaling::GetCrouchBlend();
+	b.braceFactor = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kShiver);
+	b.armConditionFactor = 1.0f + kShiverArmConditionPenaltyFrac_Max * (1.0f - a_armCond);
+	b.combatPressureFactor = 1.0f - kShiverCombatPressureSuppressionFrac_Max * a_combatPressure;
+	b.fatigueFactor = 1.0f + kShiverFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
+	b.powerArmorFactor = SpecialScaling::IsInPowerArmor() ? (1.0f - kShiverPowerArmorBonusFrac) : 1.0f;
+	b.scaledAmp = GetShiverAmp01() * kMaxShiverAmp
+	            * b.weightFactor * b.movementFactor * b.crouchFactor * b.braceFactor
+	            * b.armConditionFactor * b.combatPressureFactor * b.fatigueFactor * b.powerArmorFactor;
+	return b;
+}
+
 #ifdef GUNSAREHEAVY_OVERLAY
 WetShiver::DebugData WetShiver::GetDebugData()
 {
@@ -541,22 +556,20 @@ WetShiver::DebugData WetShiver::GetDebugData()
 	d.waterMag       = s_state.waterEnv * d.enduranceScale;
 	d.shiverAmp01    = GetShiverAmp01();
 
-	// Mirrors the presentation-layer scaling AdrenalineJitter.cpp applies to shiverAmp — recomputed
-	// live here purely for display.
+	// Calls the same ComputeShiverScale AdrenalineJitter::Tick() applies, so this display can't
+	// drift from what's actually contributed.
 	const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
 	const float armLerp    = WeightScaling::GetArmArmorWeightLerp();
-	d.shiverWeightFactor = (1.0f - kShiverWeaponWeightBonusFrac * weaponLerp) * (1.0f - kShiverArmArmorWeightBonusFrac * armLerp);
-	d.shiverMovementFactor = 1.0f + MovementScaling::GetSpeedFactor() * kShiverMovementPenaltyFrac;
-	d.shiverCrouchFactor   = 1.0f - kShiverCrouchBonusFrac * MovementScaling::GetCrouchBlend();
-	d.shiverBraceFactor    = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kShiver);
-	d.shiverArmConditionFactor = 1.0f + kShiverArmConditionPenaltyFrac_Max * (1.0f - FatigueSystem::GetArmConditionFactor());
-	d.shiverCombatPressureFactor = 1.0f - kShiverCombatPressureSuppressionFrac_Max * Flinch::GetCombatPressure();
-	d.shiverFatigueFactor    = 1.0f + kShiverFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
-	d.shiverPowerArmorFactor = SpecialScaling::IsInPowerArmor() ? (1.0f - kShiverPowerArmorBonusFrac) : 1.0f;
-	d.shiverScaledAmp      = d.shiverAmp01 * kMaxShiverAmp
-	                        * d.shiverWeightFactor * d.shiverMovementFactor * d.shiverCrouchFactor * d.shiverBraceFactor
-	                        * d.shiverArmConditionFactor * d.shiverCombatPressureFactor
-	                        * d.shiverFatigueFactor * d.shiverPowerArmorFactor;
+	const ShiverScaleBreakdown shiver = ComputeShiverScale(weaponLerp, armLerp, FatigueSystem::GetArmConditionFactor(), Flinch::GetCombatPressure());
+	d.shiverWeightFactor = shiver.weightFactor;
+	d.shiverMovementFactor = shiver.movementFactor;
+	d.shiverCrouchFactor   = shiver.crouchFactor;
+	d.shiverBraceFactor    = shiver.braceFactor;
+	d.shiverArmConditionFactor = shiver.armConditionFactor;
+	d.shiverCombatPressureFactor = shiver.combatPressureFactor;
+	d.shiverFatigueFactor    = shiver.fatigueFactor;
+	d.shiverPowerArmorFactor = shiver.powerArmorFactor;
+	d.shiverScaledAmp      = shiver.scaledAmp;
 	return d;
 }
 
