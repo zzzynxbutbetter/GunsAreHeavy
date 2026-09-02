@@ -27,8 +27,7 @@ namespace
 
     static float s_smoothedSpeed = 0.f;
 
-    static bool  s_lowerFidgetFired = false;
-    static bool  s_raiseFidgetFired = false;
+    static FidgetSound::FidgetState s_fidgetState{};
 
     float SpeedFactor(float speed) noexcept
     {
@@ -64,13 +63,13 @@ namespace
         const float combatPressure = Flinch::GetCombatPressure();
 
         SpringKBreakdown b{};
-        b.weightMult        = (1.0f - kWeightPenaltyFrac * weaponLerp) * (1.0f - kArmArmorWeightPenaltyFrac * armLerp);
-        b.statMult          = 1.0f + kStrBonusFrac * strLerp;
-        b.fatigueMult       = 1.0f - kFatiguePenaltyFrac * (1.0f - fKSpring);
-        b.armCondMult       = 1.0f - kArmConditionPenaltyFrac * (1.0f - armCond);
-        b.crouchMult        = 1.0f + kCrouchBonusFrac * crouchBlend;
-        b.combatPressureMult = 1.0f + kCombatPressureBonusFrac * combatPressure;
-        b.powerArmorMult    = SpecialScaling::IsInPowerArmor() ? (1.0f + kPowerArmorBonusFrac) : 1.0f;
+        b.weightMult        = MathUtils::PenaltyMult(kWeightPenaltyFrac, weaponLerp) * MathUtils::PenaltyMult(kArmArmorWeightPenaltyFrac, armLerp);
+        b.statMult          = MathUtils::BonusMult(kStrBonusFrac, strLerp);
+        b.fatigueMult       = MathUtils::PenaltyMult(kFatiguePenaltyFrac, 1.0f - fKSpring);
+        b.armCondMult       = MathUtils::PenaltyMult(kArmConditionPenaltyFrac, 1.0f - armCond);
+        b.crouchMult        = MathUtils::BonusMult(kCrouchBonusFrac, crouchBlend);
+        b.combatPressureMult = MathUtils::BonusMult(kCombatPressureBonusFrac, combatPressure);
+        b.powerArmorMult    = MathUtils::ConditionalBonusMult(SpecialScaling::IsInPowerArmor(), kPowerArmorBonusFrac);
         b.effectiveK = a_baseK * b.weightMult * b.statMult * b.fatigueMult * b.armCondMult
                      * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
         return b;
@@ -101,28 +100,8 @@ namespace SpeedLower
 
         const bool isLowering = target > 0.5f;
 
-        // Lower settle: weapon has descended far enough and spring has slowed.
-        if (isLowering) {
-            s_raiseFidgetFired = false;
-            if (!s_lowerFidgetFired &&
-                s_lowerFactor >= kLowerFidgetThreshold)
-            {
-                FidgetSound::PlayLowerSound();
-                FidgetSound::TriggerFidget();
-                s_lowerFidgetFired = true;
-            }
-        }
-        // Raise settle: weapon has returned far enough and spring has slowed.
-        else {
-            s_lowerFidgetFired = false;
-            if (!s_raiseFidgetFired &&
-                s_lowerFactor <= kRaiseFidgetThreshold)
-            {
-                FidgetSound::PlayRaiseSound();
-                FidgetSound::TriggerFidget();
-                s_raiseFidgetFired = true;
-            }
-        }
+        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, s_lowerFactor,
+            kLowerFidgetThreshold, kRaiseFidgetThreshold);
 
         if (RaiseSuppression::IsFastRaiseTriggered() && s_lowerFactor > 0.05f)
         {
@@ -169,8 +148,7 @@ namespace SpeedLower
         s_lowerVelocity        = 0.f;
         s_fastRaiseActive      = false;
         s_smoothedSpeed        = 0.f;
-        s_lowerFidgetFired     = false;
-        s_raiseFidgetFired     = false;
+        s_fidgetState          = {};
         s_strafeLateralFactor  = 0.f;
         s_strafeLateralVelocity = 0.f;
     }

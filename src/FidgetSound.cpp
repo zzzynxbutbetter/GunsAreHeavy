@@ -58,4 +58,24 @@ namespace FidgetSound
             player->NotifyAnimationGraphImpl(kFidgetEvent.data());
         }
     }
+
+    void UpdateLowerRaiseFidget(FidgetState& a_state, bool a_isLowering, float a_factor,
+        float a_lowerThreshold, float a_raiseThreshold)
+    {
+        if (a_isLowering) {
+            a_state.raiseFired = false;
+            if (!a_state.lowerFired && a_factor >= a_lowerThreshold) {
+                PlayLowerSound();
+                TriggerFidget();
+                a_state.lowerFired = true;
+            }
+        } else {
+            a_state.lowerFired = false;
+            if (!a_state.raiseFired && a_factor <= a_raiseThreshold) {
+                PlayRaiseSound();
+                TriggerFidget();
+                a_state.raiseFired = true;
+            }
+        }
+    }
 }

@@ -214,6 +214,86 @@ namespace MathUtils
 		return (std::max)(a_floor, 1.0f - a_penaltyFracAtX1 * x);
 	}
 
+	// Named multiplicative shapes every contextual spring-K breakdown in the project composes
+	// from (SpeedLower/CrouchLower/RelaxedLower's ComputeEffectiveSpringK/GetStiffnessAndDamping)
+	// — callers keep their own baseK, frac constants, driver reads, and which terms to include;
+	// only the per-term formula shape is shared. Pairs with LinearPenaltyKMult above for the
+	// floored/linear variant used by some terms instead of this unfloored one.
+	inline float PenaltyMult(float a_frac, float a_x) noexcept { return 1.0f - a_frac * a_x; }
+	inline float BonusMult(float a_frac, float a_x) noexcept { return 1.0f + a_frac * a_x; }
+	inline float ConditionalBonusMult(bool a_cond, float a_frac) noexcept { return a_cond ? (1.0f + a_frac) : 1.0f; }
+
+	// The transpose-multiply delta rotation from a_startRelRotMatrix, its Euler decomposition, and
+	// the axis-reordered cumulative translation deviation from a_startRelPos — the pose-
+	// reprojection step RelaxedLower::Update and both ReloadADSHold::Update branches each repeat
+	// against their own reference (start) pose. Transpose-multiply, not Euler subtraction, for the
+	// same reason InstabilityLayer's own rotation deltas use it — see
+	// ARCHITECTURE.md#InstabilityLayer "Why matrix transpose-multiply".
+	struct PoseReprojection
+	{
+		RE::NiMatrix3 relRot;
+		RE::NiPoint3  relRotEuler;
+		RE::NiPoint3  transDev;
+	};
+
+	inline PoseReprojection ReprojectRelativePose(const RE::NiPoint3& a_startRelPos, const RE::NiMatrix3& a_startRelRotMatrix,
+		const RE::NiPoint3& a_relPosScreen, const RE::NiMatrix3& a_relRotMatrix) noexcept
+	{
+		PoseReprojection out{};
+		out.relRot = MatMul(MatTranspose(a_startRelRotMatrix), a_relRotMatrix);
+		GetEulerAngles(out.relRot, out.relRotEuler.x, out.relRotEuler.y, out.relRotEuler.z);
+
+		const RE::NiPoint3 initialRelPosGame = { a_startRelPos.y, a_startRelPos.z, a_startRelPos.x };
+		const RE::NiPoint3 relPosScreenGame  = { a_relPosScreen.y, a_relPosScreen.z, a_relPosScreen.x };
+		const RE::NiPoint3 projected = VecMatMul(initialRelPosGame, out.relRot);
+		const RE::NiPoint3 transDevGame = { relPosScreenGame.x - projected.x, relPosScreenGame.y - projected.y, relPosScreenGame.z - projected.z };
+		out.transDev = { transDevGame.z, transDevGame.x, transDevGame.y };
+		return out;
+	}
+
+	// Resolves this plugin's own light (ESL-flagged) or full FormID from a local ID authored
+	// against a_espFilename's own load-order slot — not math, but every mod-form-owning feature
+	// (ViewmodelDoF, VignetteOverlay) needs the exact same smallFiles/files scan + compile-index
+	// shift, so it lives here rather than being re-implemented per file. Returns 0 if a_espFilename
+	// wasn't found in the load order (caller should treat that as "form not found").
+	inline std::uint32_t ResolveModFormID(const char* a_espFilename, std::uint32_t a_localID) noexcept
+	{
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh) return 0;
+
+		RE::TESFile* foundFile = nullptr;
+		bool isSmall = false;
+
+		// Iterate through smallFiles first (for ESL-flagged ESPs)
+		for (auto* file : dh->compiledFileCollection.smallFiles) {
+			if (file && _stricmp(file->GetFilename().data(), a_espFilename) == 0) {
+				foundFile = file;
+				isSmall = true;
+				break;
+			}
+		}
+
+		// Fallback to standard files if not found in smallFiles
+		if (!foundFile) {
+			for (auto* file : dh->compiledFileCollection.files) {
+				if (file && _stricmp(file->GetFilename().data(), a_espFilename) == 0) {
+					foundFile = file;
+					isSmall = false;
+					break;
+				}
+			}
+		}
+
+		if (!foundFile) return 0;
+
+		if (isSmall) {
+			const auto compileIndex = std::uint32_t(foundFile->GetSmallFileCompileIndex()) << 12;
+			return 0xFE000000 | compileIndex | a_localID;
+		}
+		const auto compileIndex = std::uint32_t(foundFile->GetCompileIndex()) << 24;
+		return compileIndex | a_localID;
+	}
+
 	// Orbits a camera around a world-space pivot so a fixed world point spins about itself instead
 	// of arcing across the screen. Full derivation: ARCHITECTURE.md#MathUtils.
 	// LOAD-BEARING: rotDelta is untransposed for the rotation term but transposed for the position

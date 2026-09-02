@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "VignetteOverlay.h"
 #include "Flinch.h"
+#include "MathUtils.h"
 
 namespace
 {
@@ -100,43 +101,8 @@ namespace
 
 void VignetteOverlay::Install()
 {
-	auto* dh = RE::TESDataHandler::GetSingleton();
-	if (!dh) return;
-
-	RE::TESFile* foundFile = nullptr;
-	bool isSmall = false;
-
-	// Iterate through smallFiles first (for ESL-flagged ESPs)
-	for (auto* file : dh->compiledFileCollection.smallFiles) {
-		if (file && _stricmp(file->GetFilename().data(), "GunsAreHeavy.esp") == 0) {
-			foundFile = file;
-			isSmall = true;
-			break;
-		}
-	}
-
-	// Fallback to standard files if not found in smallFiles
-	if (!foundFile) {
-		for (auto* file : dh->compiledFileCollection.files) {
-			if (file && _stricmp(file->GetFilename().data(), "GunsAreHeavy.esp") == 0) {
-				foundFile = file;
-				isSmall = false;
-				break;
-			}
-		}
-	}
-
-	if (foundFile) {
-		std::uint32_t fullID = 0;
-		if (isSmall) {
-			const auto compileIndex = std::uint32_t(foundFile->GetSmallFileCompileIndex()) << 12;
-			fullID = 0xFE000000 | compileIndex | 0x002; // GAH_VignetteRfct
-		} else {
-			const auto compileIndex = std::uint32_t(foundFile->GetCompileIndex()) << 24;
-			fullID = compileIndex | 0x002;
-		}
-		s_vignetteRfct = static_cast<RE::BGSReferenceEffect*>(RE::TESForm::GetFormByID(fullID));
-	}
+	const std::uint32_t fullID = MathUtils::ResolveModFormID("GunsAreHeavy.esp", 0x002); // GAH_VignetteRfct
+	s_vignetteRfct = fullID ? static_cast<RE::BGSReferenceEffect*>(RE::TESForm::GetFormByID(fullID)) : nullptr;
 
 	if (!s_vignetteRfct) {
 		F4SE::log::warn("VignetteOverlay::Install - GAH_VignetteRfct (GunsAreHeavy.esp:0x002) not found!");

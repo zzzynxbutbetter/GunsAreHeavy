@@ -22,8 +22,7 @@ namespace
     static float s_lowerVelocity   = 0.0f;
     static bool  s_fastRaiseActive = false;
 
-    static bool  s_lowerFidgetFired = false;
-    static bool  s_raiseFidgetFired = false;
+    static FidgetSound::FidgetState s_fidgetState{};
 
     static float s_transitionTimer  = 0.0f;
 
@@ -108,17 +107,17 @@ namespace
             combatPressureFrac    = kRaise_CombatPressureBonusFrac;
         }
 
-        float weightMult = (1.0f - weightPenaltyFrac * weaponCurve) * (1.0f - armArmorWeightPenaltyFrac * armLerp);
-        float statMult = 1.0f + (strBonusFrac * strLerp);
-        float fatigueMult = 1.0f - fatiguePenaltyFrac * (1.0f - fKSpring);
-        float armCondMult = 1.0f - armConditionPenaltyFrac * (1.0f - armCond);
+        float weightMult = MathUtils::PenaltyMult(weightPenaltyFrac, weaponCurve) * MathUtils::PenaltyMult(armArmorWeightPenaltyFrac, armLerp);
+        float statMult = MathUtils::BonusMult(strBonusFrac, strLerp);
+        float fatigueMult = MathUtils::PenaltyMult(fatiguePenaltyFrac, 1.0f - fKSpring);
+        float armCondMult = MathUtils::PenaltyMult(armConditionPenaltyFrac, 1.0f - armCond);
         float moveMult = MathUtils::LinearPenaltyKMult(speedFactor, movePenaltyFrac);
-        float crouchMult = 1.0f + crouchBonusFrac * MovementScaling::GetCrouchBlend();
-        float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f + powerArmorBonusFrac) : 1.0f;
+        float crouchMult = MathUtils::BonusMult(crouchBonusFrac, MovementScaling::GetCrouchBlend());
+        float powerArmorMult = MathUtils::ConditionalBonusMult(SpecialScaling::IsInPowerArmor(), powerArmorBonusFrac);
         // Penalty (softer) while lowering, bonus (stiffer) while raising/fast-raising.
         float combatPressureMult = isLowering
             ? MathUtils::LinearPenaltyKMult(Flinch::GetCombatPressure(), combatPressureFrac)
-            : 1.0f + combatPressureFrac * Flinch::GetCombatPressure();
+            : MathUtils::BonusMult(combatPressureFrac, Flinch::GetCombatPressure());
 
         outK = baseK * weightMult * statMult * fatigueMult * armCondMult * moveMult
              * crouchMult * powerArmorMult * combatPressureMult;
@@ -225,24 +224,8 @@ namespace RelaxedLower
         float target = s_active ? 1.0f : 0.0f;
         const bool isLowering = target > 0.5f;
 
-        if (isLowering) {
-            s_raiseFidgetFired = false;
-            if (!s_lowerFidgetFired && s_lowerFactor >= kLowerFidgetThreshold)
-            {
-                FidgetSound::PlayLowerSound();
-                FidgetSound::TriggerFidget();
-                s_lowerFidgetFired = true;
-            }
-        }
-        else {
-            s_lowerFidgetFired = false;
-            if (!s_raiseFidgetFired && s_lowerFactor <= kRaiseFidgetThreshold)
-            {
-                FidgetSound::PlayRaiseSound();
-                FidgetSound::TriggerFidget();
-                s_raiseFidgetFired = true;
-            }
-        }
+        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, s_lowerFactor,
+            kLowerFidgetThreshold, kRaiseFidgetThreshold);
 
         if (s_lowerFactor <= 0.01f)
         {
@@ -351,8 +334,7 @@ namespace RelaxedLower
         s_lowerFactor      = 0.0f;
         s_lowerVelocity    = 0.0f;
         s_fastRaiseActive  = false;
-        s_lowerFidgetFired = false;
-        s_raiseFidgetFired = false;
+        s_fidgetState      = {};
         s_transitionTimer  = 0.0f;
 
         s_lowering         = false;
@@ -410,15 +392,9 @@ namespace RelaxedLower
                 s_lastRelRotEuler = { 0.f, 0.f, 0.f };
             }
             else {
-                RE::NiMatrix3 relRot = MathUtils::MatMul(MathUtils::MatTranspose(s_startRelRotMatrix), relRotMatrix);
-                RE::NiPoint3 relRotEuler;
-                MathUtils::GetEulerAngles(relRot, relRotEuler.x, relRotEuler.y, relRotEuler.z);
-
-                // Cumulative translation deviation, screen space (axes reordered for the game-space math below).
-                RE::NiPoint3 initialRelPosGame = { s_startRelPos.y, s_startRelPos.z, s_startRelPos.x };
-                RE::NiPoint3 relPosScreenGame2 = { relPosScreen.y, relPosScreen.z, relPosScreen.x };
-                RE::NiPoint3 transDevGame = relPosScreenGame2 - MathUtils::VecMatMul(initialRelPosGame, relRot);
-                RE::NiPoint3 transDev = { transDevGame.z, transDevGame.x, transDevGame.y };
+                const auto reproj = MathUtils::ReprojectRelativePose(s_startRelPos, s_startRelRotMatrix, relPosScreen, relRotMatrix);
+                const RE::NiPoint3& relRotEuler = reproj.relRotEuler;
+                const RE::NiPoint3& transDev = reproj.transDev;
 
                 const RE::NiPoint3 transDelta = transDev - s_lastTransDev;
                 const RE::NiPoint3 rotDelta = MathUtils::GetAngleDelta(relRotEuler, s_lastRelRotEuler);

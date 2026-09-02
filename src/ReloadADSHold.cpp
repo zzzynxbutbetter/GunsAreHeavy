@@ -328,14 +328,10 @@ namespace ReloadADSHold
 		RE::NiPoint3 exitResidualTrans{ 0.f, 0.f, 0.f };
 		RE::NiPoint3 exitResidualRot{ 0.f, 0.f, 0.f };
 		if (s_exiting) {
-			RE::NiMatrix3 relRot = MathUtils::MatMul(MathUtils::MatTranspose(s_exitStartRelRotMatrix), relRotMatrix);
-			RE::NiPoint3  relRotEuler;
-			MathUtils::GetEulerAngles(relRot, relRotEuler.x, relRotEuler.y, relRotEuler.z);
-
-			RE::NiPoint3 initialRelPosGame = { s_exitStartRelPos.y, s_exitStartRelPos.z, s_exitStartRelPos.x };
-			RE::NiPoint3 relPosScreenGame2 = { relPosScreen.y, relPosScreen.z, relPosScreen.x };
-			RE::NiPoint3 transDevGame = relPosScreenGame2 - MathUtils::VecMatMul(initialRelPosGame, relRot);
-			RE::NiPoint3 transDev = { transDevGame.z, transDevGame.x, transDevGame.y };
+			const auto reproj = MathUtils::ReprojectRelativePose(s_exitStartRelPos, s_exitStartRelRotMatrix, relPosScreen, relRotMatrix);
+			const RE::NiMatrix3& relRot = reproj.relRot;
+			const RE::NiPoint3&  relRotEuler = reproj.relRotEuler;
+			RE::NiPoint3 transDev = reproj.transDev;
 
 			const RE::NiPoint3 exitCamComp = ProjectCamDispToScreen(a_camPosWorld, s_exitStartCamPos, s_exitCamRenderRot);
 			transDev.x += exitCamComp.x;
@@ -414,14 +410,9 @@ namespace ReloadADSHold
 
 		// ---- Active hold ----
 		if (s_active) {
-			RE::NiMatrix3 relRot = MathUtils::MatMul(MathUtils::MatTranspose(s_refRelRotMatrix), relRotMatrix);
-			RE::NiPoint3  relRotEuler;
-			MathUtils::GetEulerAngles(relRot, relRotEuler.x, relRotEuler.y, relRotEuler.z);
-
-			RE::NiPoint3 initialRelPosGame = { s_refRelPos.y, s_refRelPos.z, s_refRelPos.x };
-			RE::NiPoint3 relPosScreenGame2 = { relPosScreen.y, relPosScreen.z, relPosScreen.x };
-			RE::NiPoint3 transDevGame = relPosScreenGame2 - MathUtils::VecMatMul(initialRelPosGame, relRot);
-			RE::NiPoint3 transDev = { transDevGame.z, transDevGame.x, transDevGame.y };
+			const auto reproj = MathUtils::ReprojectRelativePose(s_refRelPos, s_refRelRotMatrix, relPosScreen, relRotMatrix);
+			const RE::NiPoint3& relRotEuler = reproj.relRotEuler;
+			RE::NiPoint3 transDev = reproj.transDev;
 
 			// Camera-anchor-swap compensation — see ARCHITECTURE.md#ReloadADSHold. Tracks live until
 			// the anchor swap settles, then holds constant (s_frozenCamComp).

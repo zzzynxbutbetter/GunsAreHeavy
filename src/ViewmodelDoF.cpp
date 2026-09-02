@@ -4,6 +4,7 @@
 #include "CameraHooks.h"
 #include "Flinch.h"
 #include "SharedTuning.h"
+#include "MathUtils.h"
 
 namespace
 {
@@ -27,51 +28,13 @@ namespace ViewmodelDoF
 {
 	void Initialize()
 	{
-		auto* dh = RE::TESDataHandler::GetSingleton();
-		if (!dh) return;
+		const std::uint32_t fullID_hip        = MathUtils::ResolveModFormID("GunsAreHeavy.esp", 0x004); // ViewmodelDoFImod
+		const std::uint32_t fullID_ads         = MathUtils::ResolveModFormID("GunsAreHeavy.esp", 0x005); // ViewmodelADSDofImod
+		const std::uint32_t fullID_persistent  = MathUtils::ResolveModFormID("GunsAreHeavy.esp", 0x006); // ViewmodelPersistentADSDofImod
 
-		RE::TESFile* foundFile = nullptr;
-		bool isSmall = false;
-
-		// Iterate through smallFiles first (for ESL-flagged ESPs)
-		for (auto* file : dh->compiledFileCollection.smallFiles) {
-			if (file && _stricmp(file->GetFilename().data(), "GunsAreHeavy.esp") == 0) {
-				foundFile = file;
-				isSmall = true;
-				break;
-			}
-		}
-
-		// Fallback to standard files if not found in smallFiles
-		if (!foundFile) {
-			for (auto* file : dh->compiledFileCollection.files) {
-				if (file && _stricmp(file->GetFilename().data(), "GunsAreHeavy.esp") == 0) {
-					foundFile = file;
-					isSmall = false;
-					break;
-				}
-			}
-		}
-
-		if (foundFile) {
-			std::uint32_t fullID_hip = 0;
-			std::uint32_t fullID_ads  = 0;
-		std::uint32_t fullID_persistent = 0;
-			if (isSmall) {
-				const auto compileIndex = std::uint32_t(foundFile->GetSmallFileCompileIndex()) << 12;
-				fullID_hip        = 0xFE000000 | compileIndex | 0x004; // ViewmodelDoFImod
-				fullID_ads        = 0xFE000000 | compileIndex | 0x005; // ViewmodelADSDofImod
-				fullID_persistent = 0xFE000000 | compileIndex | 0x006; // ViewmodelPersistentADSDofImod
-			} else {
-				const auto compileIndex = std::uint32_t(foundFile->GetCompileIndex()) << 24;
-				fullID_hip        = compileIndex | 0x004;
-				fullID_ads        = compileIndex | 0x005;
-				fullID_persistent = compileIndex | 0x006;
-			}
-			s_viewmodelDoFImod              = static_cast<RE::TESImageSpaceModifier*>(RE::TESForm::GetFormByID(fullID_hip));
-			s_viewmodelADSDofImod           = static_cast<RE::TESImageSpaceModifier*>(RE::TESForm::GetFormByID(fullID_ads));
-			s_viewmodelPersistentADSDofImod = static_cast<RE::TESImageSpaceModifier*>(RE::TESForm::GetFormByID(fullID_persistent));
-		}
+		s_viewmodelDoFImod              = fullID_hip       ? static_cast<RE::TESImageSpaceModifier*>(RE::TESForm::GetFormByID(fullID_hip))       : nullptr;
+		s_viewmodelADSDofImod           = fullID_ads        ? static_cast<RE::TESImageSpaceModifier*>(RE::TESForm::GetFormByID(fullID_ads))        : nullptr;
+		s_viewmodelPersistentADSDofImod = fullID_persistent ? static_cast<RE::TESImageSpaceModifier*>(RE::TESForm::GetFormByID(fullID_persistent)) : nullptr;
 
 		auto logFormResult = [](RE::TESImageSpaceModifier* a_form, const char* a_edid, std::uint32_t a_localID) {
 			if (!a_form) {

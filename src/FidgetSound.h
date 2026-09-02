@@ -19,4 +19,18 @@ namespace FidgetSound
 
     // Sends the "fidgetStart" animation event to the player.
     void TriggerFidget();
+
+    // Latches for UpdateLowerRaiseFidget below, owned by the calling feature (reset alongside its
+    // own state — see Reset() in SpeedLower/CrouchLower/RelaxedLower).
+    struct FidgetState
+    {
+        bool lowerFired = false;
+        bool raiseFired = false;
+    };
+
+    // Fires PlayLowerSound()/PlayRaiseSound() + TriggerFidget() exactly once per crossing of
+    // a_lowerThreshold/a_raiseThreshold — the shared lower/raise settle-sound shape SpeedLower,
+    // CrouchLower, and RelaxedLower each drive their own lower/raise spring factor through.
+    void UpdateLowerRaiseFidget(FidgetState& a_state, bool a_isLowering, float a_factor,
+        float a_lowerThreshold, float a_raiseThreshold);
 }
