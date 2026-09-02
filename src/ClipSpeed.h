@@ -74,10 +74,6 @@ namespace ClipSpeed
 	bool IsDrawActive();    // true while the draw Havok clip is confirmed active
 	bool IsSheatheActive(); // same, for the sheathe clip
 
-	// --- Diagnostics (armed after first manual sheathe) ---
-	void Arm();
-	void DumpPlayerGraphState(const char* a_tag);
-
 #ifdef GUNSAREHEAVY_OVERLAY
 	struct DebugData
 	{

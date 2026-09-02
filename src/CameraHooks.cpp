@@ -1265,7 +1265,7 @@ namespace
 				s_muzzleCamRelRenderPos = { FLT_MAX, FLT_MAX, FLT_MAX };
 			}
 
-			SprintSpeedModulation::Update(dt, SprintTransition::IsTracking());
+			SprintSpeedModulation::Update(dt);
 		}
 	}
 

@@ -2,36 +2,36 @@
 
 namespace LeanPositioning
 {
-    // Master enable switch for this feature. When false, Tick() short-circuits and
-    // GetNodeContribution() returns zero/identity. Maps 1:1 to a future MCM toggle.
-    inline bool kEnabled = true;
+	// Master enable switch for this feature. When false, Tick() short-circuits and
+	// GetNodeContribution() returns zero/identity. Maps 1:1 to a future MCM toggle.
+	inline bool kEnabled = true;
 
-    // ---- Tuning constants ----
-    // Right-lean maxima (applied at full right lean, positive roll).
-    inline constexpr float kRightMaxRollDeg  = -5.7f;
-    inline constexpr float kRightMaxPitchDeg = 0.0f;
-    inline constexpr float kRightMaxYawDeg   = 0.0f;
-    inline constexpr float kRightTransX   = -4.0f;
-    inline constexpr float kRightTransY   = 0.0f;
-    inline constexpr float kRightTransZ   = 0.0f;
-    // Left-lean maxima (applied at full left lean, negative roll).
-    inline constexpr float kLeftMaxRollDeg  = 5.7f;
-    inline constexpr float kLeftMaxPitchDeg = 0.0f;
-    inline constexpr float kLeftMaxYawDeg   = 0.0f;
-    inline constexpr float kLeftTransX   = 4.0f;
-    inline constexpr float kLeftTransY   = 0.0f;
-    inline constexpr float kLeftTransZ   = 0.0f;
+	// ---- Tuning constants ----
+	// Right-lean maxima (applied at full right lean, positive roll).
+	inline constexpr float kRightMaxRollDeg  = -5.7f;
+	inline constexpr float kRightMaxPitchDeg = 0.0f;
+	inline constexpr float kRightMaxYawDeg   = 0.0f;
+	inline constexpr float kRightTransX   = -4.0f;
+	inline constexpr float kRightTransY   = 0.0f;
+	inline constexpr float kRightTransZ   = 0.0f;
+	// Left-lean maxima (applied at full left lean, negative roll).
+	inline constexpr float kLeftMaxRollDeg  = 5.7f;
+	inline constexpr float kLeftMaxPitchDeg = 0.0f;
+	inline constexpr float kLeftMaxYawDeg   = 0.0f;
+	inline constexpr float kLeftTransX   = 4.0f;
+	inline constexpr float kLeftTransY   = 0.0f;
+	inline constexpr float kLeftTransZ   = 0.0f;
 
-    inline constexpr float kDefaultLeanMaxDeg = 15.0f; // fallback when no external MCM lean value is found
+	inline constexpr float kDefaultLeanMaxDeg = 15.0f; // fallback when no external MCM lean value is found
 
-    // ADS fade spring: fades this feature's contribution out on ADS entry / back in on exit.
-    inline constexpr float kAdsFadeSpringK      = 30.0f;
-    inline constexpr float kAdsFadeDampingRatio = 1.0f;
+	// ADS fade spring: fades this feature's contribution out on ADS entry / back in on exit.
+	inline constexpr float kAdsFadeSpringK      = 30.0f;
+	inline constexpr float kAdsFadeDampingRatio = 1.0f;
 
-    void Install();
-    void Tick(float dt);
-    void Reset();
-    void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate);
+	void Install();
+	void Tick(float dt);
+	void Reset();
+	void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate);
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	struct DebugData

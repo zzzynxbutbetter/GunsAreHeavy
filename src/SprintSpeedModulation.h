@@ -23,7 +23,7 @@ namespace SprintSpeedModulation
 	inline constexpr float kDecayWindow     = 1.25f; // seconds to decay 1.0 -> 0.0 after sprint ends
 
 	void Install();
-	void Update(float dt, bool isSprinting);
+	void Update(float dt);
 	void Reset();
 
 #ifdef GUNSAREHEAVY_OVERLAY

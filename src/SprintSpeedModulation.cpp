@@ -54,7 +54,7 @@ namespace
 
 namespace SprintSpeedModulation
 {
-	void Update(float dt, bool)
+	void Update(float dt)
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		auto* avs    = RE::ActorValue::GetSingleton();

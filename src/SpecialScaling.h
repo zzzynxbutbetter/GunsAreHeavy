@@ -16,19 +16,15 @@ namespace SpecialScaling
 
 	// --- Strength Scaling ---
 	float GetInertiaImpulseMult();   // Reduction to event impulse kick magnitude (per-shot recoil, explosions, adrenaline jitter)
-	// GetSwayMagnitudeMult moved to FatigueOscillator::GetStrengthSwayMult.
 
 	// --- Endurance Scaling ---
-	// GetFatigueDrainMult moved to FatigueSystem::GetDrainScale.
 	float GetFatigueCurveModifier(); // Adjustment to the fatigue onset curve (dual-consumer: FatigueSystem + FatigueOscillator)
 
 	// --- Agility Scaling ---
-	// GetAgilityKMult removed (dead). Lowering mult is multi-feature so it stays here:
 	float GetLoweringMagnitudeMult(); // Reduction to speed-based lowering magnitude
 
 	// --- Perception Scaling ---
 	float GetPerceptionLerp();
-	// GetFlinchImpulseMult / GetFlinchVignetteMult moved to Flinch.
 
 	// --- Global Helpers ---
 	bool IsInPowerArmor();

@@ -22,9 +22,6 @@ namespace
 {
 	using namespace ClipSpeed;  // tuning constants + TuningParams now live in ClipSpeed.h
 
-	// ---- diagnostics state --------------------------------------------------
-	std::atomic<bool> s_armed{ false };
-
 	// ---- driver state -------------------------------------------------------
 	bool  s_drawActive{ false };
 	bool  s_foundOnce{ false };
@@ -689,41 +686,6 @@ namespace ClipSpeed
 					}
 				}
 			}
-		}
-	}
-
-	// ---- diagnostics --------------------------------------------------------
-
-	void Arm()
-	{
-		s_armed = true;
-	}
-
-	void DumpPlayerGraphState(const char* a_tag)
-	{
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (!player) {
-			return;
-		}
-
-		RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
-		auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
-		if (!holder->GetAnimationGraphManagerImpl(manager) || !manager) {
-			return;
-		}
-
-		auto* mgr = manager.get();
-
-		for (std::uint32_t g = 0; g < mgr->graphCount && g < 8; ++g) {
-			auto* bshkb = mgr->GetGraph(g);
-			if (!bshkb) {
-				continue;
-			}
-			auto* behavior = bshkb->GetBehaviorGraph();
-			if (!behavior || !behavior->activeNodes) {
-				continue;
-			}
-			ForEachActiveClip(behavior, [&](RE::hkbClipGenerator*, std::int32_t) {});
 		}
 	}
 
