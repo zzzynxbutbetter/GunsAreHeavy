@@ -463,6 +463,18 @@ that PER 9 already grants the full suppression-depth/duration relief rather than
 true stat cap (PER 10) to be reached — a deliberate design choice to make the last SPECIAL
 point non-mandatory for this particular benefit.
 
+### `ComputeAdrenAmp`/`ComputeShiverScale`
+
+Both `adrenAmp` and `shiverAmp` are computed once (`ComputeAdrenAmp` here, `WetShiver::
+ComputeShiverScale` there) and called from both `Tick()` (where the contribution is actually
+applied) and `GetDebugData()` (which used to re-derive the identical formula independently,
+purely for display) — centralizing each avoids the two drifting apart on a future tuning-shape
+change. `GetDebugData()` still calls `ComputeAdrenAmp` unconditionally (showing the hypothetical
+state even while disabled/no rank), while `Tick()` only uses the result when
+`kEnabled && s_espFound && s_adrenalineAV` all hold. `WetShiver::ComputeShiverScale` stays owned
+by `WetShiver` (next to the `kShiver*` constants it reads) even though `AdrenalineJitter::Tick()`
+is its only non-debug caller.
+
 ## AttachmentScaling (`src/AttachmentScaling.h`, `src/AttachmentScaling.cpp`)
 
 Reads the equipped weapon instance's already-patched `BGSAimModel` (post-OMOD `ApplyMods`)
@@ -479,6 +491,10 @@ lightly-modded weapons (e.g. 1 → 6 shots is a 6x ratio despite being a minor b
 accum scale is a saturating function of the *additive* shot-count delta:
 `scale = 1 / (1 + kRunawayAccumScaleFrac * (instShots - baseShots))`, so each extra
 runaway-free shot buys a diminishing, bounded reduction rather than a raw multiplicative one.
+
+`GetEquippedWeaponData()` centralizes the equipped-items walk + instance-data-with-base-fallback
+read `ProcRecoil::Fire()`/`GetDebugData()` each used to reimplement independently to read the
+`isAutomatic` flag — the pattern CLAUDE.md already documents as recurring project-wide.
 
 ## CQBAiming (`src/CQBAiming.h`, `src/CQBAiming.cpp`)
 
@@ -689,6 +705,27 @@ a plain in-place rotation with no visible pivot displacement.
 WORLD vector into LOCAL/screen space: `relScreenGame = VecMatMul(fireRelWorld,
 MatTranspose(fireCamRender)) == MatVecMul(fireCamRender, fireRelWorld)`) — maps WORLD -> LOCAL
 when used directly via `MatVecMul(camRot, v)`.
+
+### `PenaltyMult`/`BonusMult`/`ConditionalBonusMult`
+
+`SpeedLower`, `CrouchLower`, and `RelaxedLower` each compose their own contextual spring-K
+breakdown (`ComputeEffectiveSpringK`/`GetStiffnessAndDamping`) from a different subset of terms,
+with their own `baseK` and frac constants — only the three multiplicative shapes those terms are
+built from are shared here (pairs with `LinearPenaltyKMult` above for the floored/linear variant a
+few terms use instead).
+
+### `ReprojectRelativePose`
+
+The pose-reprojection step `RelaxedLower::Update` and both `ReloadADSHold::Update` branches each
+run against their own reference (start) pose — same transpose-multiply-not-Euler-subtraction
+reasoning as `InstabilityLayer`'s own rotation deltas (see ARCHITECTURE.md#InstabilityLayer "Why
+matrix transpose-multiply").
+
+### `ResolveModFormID`
+
+`ViewmodelDoF::Initialize` and `VignetteOverlay::Install` both need this plugin's own light/full
+FormID for a locally-authored form and were independently re-implementing the identical
+smallFiles/files scan + compile-index shift; centralized here since it isn't feature-specific.
 
 ## FovSmoothing (`src/FovSmoothing.h`, `src/FovSmoothing.cpp`)
 
@@ -1002,7 +1039,7 @@ waiting for an event. This exists because of two confirmed false-negative/false-
 - **Draw self-start.** Some equip paths (confirmed in-game for the pipboy-exit "quick draw") never
   fire `BeginWeaponDraw` at all — only `weaponDraw` (the completion event) fires, sometimes while
   the Equip clip is barely 15% through playing. Since `OnBeginDraw()` was only ever called from the
-  `BeginWeaponDraw` handler, `s_drawActive`/`IsDrawActive()` stayed permanently false for that whole
+  `BeginWeaponDraw` handler, `IsDrawActive()` stayed permanently false for that whole
   sequence even though a real Equip clip was actively playing — meaning every OTHER system gating
   on `IsDrawActive()` (e.g. CameraHooks' weapon neutral-pose capture) had no way to know the draw
   was still in motion. Fix: probe for a live Equip clip directly and pick it up immediately,
@@ -1034,6 +1071,23 @@ multiplied) that ramps linearly from no extra penalty at 1x zoom to the full ext
 while iron-sight/no-scope reloads are unaffected. No weight/arm/movement/fatigue/arm-condition/
 strength/crouch/combat-pressure scaling applies to reload at all; `localTime` there only drives
 termination/overlay display, not the ramp itself.
+
+### `TickTrackedClip` — shared driver, per-instance quirks
+
+Draw/sheathe/chamber/reload all drive the same find -> duration-probe -> ramp/apply -> terminate
+shape through one generic `TickTrackedClip`, parameterized per call site:
+
+- `a_incrementTimerAlways`/`a_findGraceSec`: chamber/reload self-start off `FindXClip` rather than
+  a guaranteed animation event, so they tick their find-grace timer unconditionally and use a much
+  looser 0.5s grace; draw/sheathe only accumulate the timer while still waiting on the first-ever
+  find, against the tight `kFindGrace`.
+- `a_applySpeed(p)`: returns the playbackSpeed multiplier at progress `p`; draw/sheathe/chamber
+  call `UpdateRampWindow` first and use the sigmoid ramp, reload returns a flat ADS-conditional
+  multiplier instead (see "Why reload doesn't use the sigmoid ramp" above).
+- `a_onEnd(graph)`: called on give-up-before-found, lost-past-grace, and progress-reaches-1.0.
+  Chamber/reload pass their own `End*Active` (also calls `RestoreAllOriginals` +
+  `AnimEventHook::SetReloading(false)`); draw/sheathe pass a bare `RestoreAllOriginals` since they
+  never touch that reloading flag.
 
 ## AnimEventHook (`src/AnimEventHook.cpp`)
 
@@ -2001,11 +2055,16 @@ not every reload from then on. This was a real bug: the flag was previously only
 `Reset()`, so it stuck permanently once set until the next weapon-sheathe/pipboy/camera-override
 reset.
 
-## RelaxedLower (`src/RelaxedLower.h`)
+## RelaxedLower (`src/RelaxedLower.h`, `src/RelaxedLower.cpp`)
 
-Header only — `RelaxedLower.cpp` was found sufficiently self-explanatory on a full read earlier
-this session (matches the spring+steady-state-tracking+teleport-rejection pattern already
-documented in sibling files like `SprintTransition`/`ReloadADSHold`) and was not touched.
+Matches the spring+steady-state-tracking+teleport-rejection pattern already documented in sibling
+files like `SprintTransition`/`ReloadADSHold`.
+
+### `GetStiffnessAndDamping`/`SpringKBreakdown`
+
+Mirrors `SpeedLower`/`CrouchLower`'s own `SpringKBreakdown`/`ComputeEffectiveSpringK` convention —
+one implementation, called with whichever spring (Lower/Raise/FastRaise) is active, shared by
+`Tick()` and `GetDebugData()` so the two can't drift apart.
 
 ### Hotkey VK-code convention
 

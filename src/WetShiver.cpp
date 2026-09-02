@@ -556,8 +556,6 @@ WetShiver::DebugData WetShiver::GetDebugData()
 	d.waterMag       = s_state.waterEnv * d.enduranceScale;
 	d.shiverAmp01    = GetShiverAmp01();
 
-	// Calls the same ComputeShiverScale AdrenalineJitter::Tick() applies, so this display can't
-	// drift from what's actually contributed.
 	const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
 	const float armLerp    = WeightScaling::GetArmArmorWeightLerp();
 	const ShiverScaleBreakdown shiver = ComputeShiverScale(weaponLerp, armLerp, FatigueSystem::GetArmConditionFactor(), Flinch::GetCombatPressure());

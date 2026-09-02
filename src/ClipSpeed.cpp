@@ -20,8 +20,7 @@
 
 namespace ClipSpeed
 {
-	// Forward-declared: defined below, but TickTrackedClip (in the anonymous namespace above it)
-	// needs to call it directly for the "clip lost after being found" case.
+	// Forward-declared for TickTrackedClip below; defined further down.
 	void RestoreAllOriginals(RE::hkbBehaviorGraph* a_graph);
 }
 
@@ -30,9 +29,7 @@ namespace
 	using namespace ClipSpeed;  // tuning constants + TuningParams now live in ClipSpeed.h
 
 	// ---- driver state -------------------------------------------------------
-	// The find -> duration-probe -> ramp/apply -> terminate state machine below (TickTrackedClip)
-	// is identical in shape across draw/sheathe/chamber/reload; only which clip it looks for, its
-	// find-grace threshold, and its speed/termination behavior differ per instance.
+	// One instance per draw/sheathe/chamber/reload, driven by TickTrackedClip below.
 	struct TrackedClip
 	{
 		bool  active{ false };
@@ -282,17 +279,8 @@ namespace
 		return (std::max)(0.0f, 1.0f - totalPenalty);
 	}
 
-	// Drives one tracked clip's find -> duration-probe -> ramp/apply -> terminate state machine
-	// for a single Tick. a_incrementTimerAlways/a_findGraceSec capture chamber/reload's looser,
-	// unconditionally-ticking probe grace (self-started off FindXClip, not an animation event —
-	// see ARCHITECTURE.md#ClipSpeed) vs. draw/sheathe's tight kFindGrace that only accumulates
-	// while still waiting on the first-ever find. a_applySpeed(p) returns the playbackSpeed
-	// multiplier once the clip is confirmed driving at progress p (and may itself call
-	// UpdateRampWindow first). a_onEnd(graph) is called instead of a bare "active = false" when
-	// giving up before ever finding the clip, when the clip is lost past kLostGrace after being
-	// found, and when progress reaches 1.0 — pass each caller's own End*Active (which also calls
-	// RestoreAllOriginals + AnimEventHook::SetReloading(false)) for chamber/reload, or a bare
-	// RestoreAllOriginals for draw/sheathe (which don't use that reloading flag).
+	// Drives one tracked clip's find -> duration-probe -> ramp/apply -> terminate state machine for
+	// a single Tick. See ARCHITECTURE.md#ClipSpeed for what each parameter captures per instance.
 	template <class FindFn, class ApplySpeedFn, class OnEndFn>
 	void TickTrackedClip(TrackedClip& a_c, RE::hkbBehaviorGraph* a_graph, float a_dt,
 		bool a_incrementTimerAlways, float a_findGraceSec,

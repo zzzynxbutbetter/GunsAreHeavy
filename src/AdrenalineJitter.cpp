@@ -62,9 +62,7 @@ namespace
 		return static_cast<int>(player->GetActorValue(*s_adrenalineAV));
 	}
 
-	// Single implementation shared by Tick() and GetDebugData() — the latter computes this
-	// unconditionally (to show the hypothetical state even while disabled/no rank), while Tick()
-	// only uses the result when kEnabled/s_espFound/s_adrenalineAV all hold.
+	// Shared by Tick() and GetDebugData() — see ARCHITECTURE.md#AdrenalineJitter.
 	struct AdrenAmpBreakdown
 	{
 		int   rank = 0;

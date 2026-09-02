@@ -76,8 +76,7 @@ namespace
         return std::pow(linearFactor, kPowerCurveExponent);
     }
 
-    // Single implementation shared by Tick() and GetDebugData() — the latter also wants the
-    // found/distance/friendly/neutral breakdown, not just the final factor.
+    // Shared by Tick() and GetDebugData().
     struct NPCLowerInfo
     {
         float factor = 0.f;

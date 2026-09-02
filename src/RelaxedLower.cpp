@@ -45,9 +45,7 @@ namespace
     static RE::NiPoint3  s_rotVelocity{ 0.f, 0.f, 0.f };
 
     // ---- Helpers ----
-    // Single implementation shared by Tick() and GetDebugData(), called with whichever spring
-    // (Lower/Raise/FastRaise) is active that frame — mirrors SpeedLower/CrouchLower's own
-    // SpringKBreakdown/ComputeEffectiveSpringK convention.
+    // Shared by Tick() and GetDebugData() — see ARCHITECTURE.md#RelaxedLower.
     struct SpringKBreakdown
     {
         float effectiveK = 0.f, effectiveC = 0.f;

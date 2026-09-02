@@ -47,10 +47,8 @@ namespace WetShiver
 
 	inline constexpr float kMaxShiverAmp = 1.0f; // full-saturation amplitude; maps linearly, no curve
 
-	// The full contextual scaling AdrenalineJitter.cpp applies to GetShiverAmp01()*kMaxShiverAmp to
-	// produce the actual shiver contribution — kept here (the constants' owner) so
-	// AdrenalineJitter::Tick() and this file's own GetDebugData() display can't drift apart; each
-	// system's own header constants stay independently tunable, only this formula shape is shared.
+	// Full contextual scaling of GetShiverAmp01()*kMaxShiverAmp, shared by AdrenalineJitter::Tick()
+	// and this file's GetDebugData() — see ARCHITECTURE.md#AdrenalineJitter.
 	struct ShiverScaleBreakdown
 	{
 		float weightFactor = 1.f;
