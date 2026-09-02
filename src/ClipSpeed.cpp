@@ -18,34 +18,34 @@
 #include <string>
 #include <unordered_map>
 
+namespace ClipSpeed
+{
+	// Forward-declared: defined below, but TickTrackedClip (in the anonymous namespace above it)
+	// needs to call it directly for the "clip lost after being found" case.
+	void RestoreAllOriginals(RE::hkbBehaviorGraph* a_graph);
+}
+
 namespace
 {
 	using namespace ClipSpeed;  // tuning constants + TuningParams now live in ClipSpeed.h
 
 	// ---- driver state -------------------------------------------------------
-	bool  s_drawActive{ false };
-	bool  s_foundOnce{ false };
-	float s_drawTimer{ 0.0f };
-	float s_drawLostTimer{ 0.0f };
-	float s_duration{ -1.0f };
+	// The find -> duration-probe -> ramp/apply -> terminate state machine below (TickTrackedClip)
+	// is identical in shape across draw/sheathe/chamber/reload; only which clip it looks for, its
+	// find-grace threshold, and its speed/termination behavior differ per instance.
+	struct TrackedClip
+	{
+		bool  active{ false };
+		bool  foundOnce{ false };
+		float timer{ 0.0f };
+		float lostTimer{ 0.0f };
+		float duration{ -1.0f };
+	};
 
-	bool  s_sheatheActive{ false };
-	bool  s_sheatheFoundOnce{ false };
-	float s_sheatheTimer{ 0.0f };
-	float s_sheatheLostTimer{ 0.0f };
-	float s_sheatheDuration{ -1.0f };
-
-	bool  s_chamberActive{ false };
-	bool  s_chamberFoundOnce{ false };
-	float s_chamberTimer{ 0.0f };
-	float s_chamberLostTimer{ 0.0f };
-	float s_chamberDuration{ -1.0f };
-
-	bool  s_reloadActive{ false };
-	bool  s_reloadFoundOnce{ false };
-	float s_reloadTimer{ 0.0f };
-	float s_reloadLostTimer{ 0.0f };
-	float s_reloadDuration{ -1.0f };
+	TrackedClip s_draw{};
+	TrackedClip s_sheathe{};
+	TrackedClip s_chamber{};
+	TrackedClip s_reload{};
 
 	std::unordered_map<RE::hkbClipGenerator*, float> s_originalSpeeds;
 
@@ -281,6 +281,88 @@ namespace
 		const float totalPenalty = kADSReloadSpeedPenalty + kADSReloadZoomSpeedPenalty * zoomBlend;
 		return (std::max)(0.0f, 1.0f - totalPenalty);
 	}
+
+	// Drives one tracked clip's find -> duration-probe -> ramp/apply -> terminate state machine
+	// for a single Tick. a_incrementTimerAlways/a_findGraceSec capture chamber/reload's looser,
+	// unconditionally-ticking probe grace (self-started off FindXClip, not an animation event —
+	// see ARCHITECTURE.md#ClipSpeed) vs. draw/sheathe's tight kFindGrace that only accumulates
+	// while still waiting on the first-ever find. a_applySpeed(p) returns the playbackSpeed
+	// multiplier once the clip is confirmed driving at progress p (and may itself call
+	// UpdateRampWindow first). a_onEnd(graph) is called instead of a bare "active = false" when
+	// giving up before ever finding the clip, when the clip is lost past kLostGrace after being
+	// found, and when progress reaches 1.0 — pass each caller's own End*Active (which also calls
+	// RestoreAllOriginals + AnimEventHook::SetReloading(false)) for chamber/reload, or a bare
+	// RestoreAllOriginals for draw/sheathe (which don't use that reloading flag).
+	template <class FindFn, class ApplySpeedFn, class OnEndFn>
+	void TickTrackedClip(TrackedClip& a_c, RE::hkbBehaviorGraph* a_graph, float a_dt,
+		bool a_incrementTimerAlways, float a_findGraceSec,
+		FindFn&& a_findClip, ApplySpeedFn&& a_applySpeed, OnEndFn&& a_onEnd)
+	{
+		if (a_incrementTimerAlways) {
+			a_c.timer += a_dt;
+		}
+
+		auto* clip = a_findClip(a_graph);
+
+		if (!clip && !a_c.foundOnce) {
+			if (!a_incrementTimerAlways) {
+				a_c.timer += a_dt;
+			}
+			if (a_c.timer > a_findGraceSec) {
+				a_onEnd(a_graph);
+				a_c.active = false;
+			}
+			return;
+		}
+
+		if (clip && a_c.duration <= 0.0f) {
+			const float d = ReadClipDuration(clip);
+			if (d > 0.01f) {
+				a_c.duration = d;
+				a_c.foundOnce = true;
+			} else {
+				a_onEnd(a_graph);
+				a_c.active = false;
+				return;
+			}
+		}
+
+		if (!a_c.active) {
+			return;
+		}
+
+		if (!clip && a_c.foundOnce) {
+			if (a_graph) {
+				RestoreAllOriginals(a_graph);
+			}
+			a_c.lostTimer += a_dt;
+			if (a_c.lostTimer > kLostGrace) {
+				a_onEnd(a_graph);
+				a_c.active = false;
+			}
+			return;
+		}
+
+		a_c.lostTimer = 0.0f;
+		const float p = std::clamp(clip->GetLocalTimeRaw_0x140() / a_c.duration, 0.0f, 1.0f);
+		const float speed = a_applySpeed(p);
+
+		ForEachActiveClip(a_graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
+			if (!ShouldExcludeClip(a_node->animationName.data())) {
+				if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
+					s_originalSpeeds[a_node] = a_node->playbackSpeed;
+					s_originalBindings[a_node] = a_node->variableBindingSet._ptr;
+					a_node->variableBindingSet._ptr = nullptr;
+				}
+				a_node->playbackSpeed = s_originalSpeeds[a_node] * speed;
+			}
+		});
+
+		if (p >= 1.0f) {
+			a_onEnd(a_graph);
+			a_c.active = false;
+		}
+	}
 }
 
 namespace ClipSpeed
@@ -306,7 +388,7 @@ namespace ClipSpeed
 		if (a_graph) {
 			RestoreAllOriginals(a_graph);
 		}
-		s_chamberActive = false;
+		s_chamber.active = false;
 		AnimEventHook::SetReloading(false);
 	}
 
@@ -315,7 +397,7 @@ namespace ClipSpeed
 		if (a_graph) {
 			RestoreAllOriginals(a_graph);
 		}
-		s_reloadActive = false;
+		s_reload.active = false;
 		AnimEventHook::SetReloading(false);
 	}
 
@@ -327,25 +409,22 @@ namespace ClipSpeed
 
 		OnSheatheInterrupt();
 		OnChamberInterrupt();
-		
+
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
 		UpdateRampWindow(kDrawTuning);
 
-		s_duration = -1.0f;
-		s_drawTimer = 0.0f;
-		s_drawLostTimer = 0.0f;
-		s_foundOnce = false;
-		s_drawActive = true;
+		s_draw = TrackedClip{};
+		s_draw.active = true;
 	}
 
 	void OnDrawInterrupt()
 	{
-		if (!s_drawActive) {
+		if (!s_draw.active) {
 			return;
 		}
 		RestoreAllOriginals(GetPlayerActiveBehaviorGraph());
-		s_drawActive = false;
+		s_draw.active = false;
 	}
 
 	void OnBeginSheathe()
@@ -356,25 +435,22 @@ namespace ClipSpeed
 
 		OnDrawInterrupt();
 		OnChamberInterrupt();
-		
+
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
 		UpdateRampWindow(kDrawTuning);
 
-		s_sheatheDuration = -1.0f;
-		s_sheatheTimer = 0.0f;
-		s_sheatheLostTimer = 0.0f;
-		s_sheatheFoundOnce = false;
-		s_sheatheActive = true;
+		s_sheathe = TrackedClip{};
+		s_sheathe.active = true;
 	}
 
 	void OnSheatheInterrupt()
 	{
-		if (!s_sheatheActive) {
+		if (!s_sheathe.active) {
 			return;
 		}
 		RestoreAllOriginals(GetPlayerActiveBehaviorGraph());
-		s_sheatheActive = false;
+		s_sheathe.active = false;
 	}
 
 	void OnBeginChamber()
@@ -390,24 +466,21 @@ namespace ClipSpeed
 		AttachmentScaling::ForceRefresh();
 		UpdateRampWindow(kChamberTuning);
 
-		s_chamberDuration = -1.0f;
-		s_chamberTimer = 0.0f;
-		s_chamberLostTimer = 0.0f;
-		s_chamberFoundOnce = false;
-		s_chamberActive = true;
+		s_chamber = TrackedClip{};
+		s_chamber.active = true;
 	}
 
 	void OnChamberInterrupt()
 	{
-		if (!s_chamberActive) {
+		if (!s_chamber.active) {
 			return;
 		}
 		EndChamberActive(GetPlayerActiveBehaviorGraph());
 	}
 
-	bool IsChamberActive() { return s_chamberActive; }
-	bool IsDrawActive() { return s_drawActive; }
-	bool IsSheatheActive() { return s_sheatheActive; }
+	bool IsChamberActive() { return s_chamber.active; }
+	bool IsDrawActive() { return s_draw.active; }
+	bool IsSheatheActive() { return s_sheathe.active; }
 
 	void OnBeginReload()
 	{
@@ -420,22 +493,19 @@ namespace ClipSpeed
 		// Deliberately does not touch chamber tracking (unrelated, may run independently) or call
 		// UpdateRampWindow (reload uses a flat penalty, not the sigmoid ramp).
 
-		s_reloadDuration = -1.0f;
-		s_reloadTimer = 0.0f;
-		s_reloadLostTimer = 0.0f;
-		s_reloadFoundOnce = false;
-		s_reloadActive = true;
+		s_reload = TrackedClip{};
+		s_reload.active = true;
 	}
 
 	void OnReloadInterrupt()
 	{
-		if (!s_reloadActive) {
+		if (!s_reload.active) {
 			return;
 		}
 		EndReloadActive(GetPlayerActiveBehaviorGraph());
 	}
 
-	bool IsReloadActive() { return s_reloadActive; }
+	bool IsReloadActive() { return s_reload.active; }
 
 	void Tick(float a_dt)
 	{
@@ -447,7 +517,7 @@ namespace ClipSpeed
 		// trusting an animation event; see ARCHITECTURE.md#ClipSpeed for why. Only runs while fully
 		// idle (all four trackers off), so it can't re-trigger mid-draw/mid-chamber.
 		auto* graph = GetPlayerActiveBehaviorGraph();
-		if (!s_drawActive && !s_sheatheActive && !s_chamberActive && !s_reloadActive) {
+		if (!s_draw.active && !s_sheathe.active && !s_chamber.active && !s_reload.active) {
 			if (!graph) {
 				return;
 			}
@@ -461,231 +531,58 @@ namespace ClipSpeed
 		}
 
 		if (!graph) {
-			s_drawActive = false;
-			s_sheatheActive = false;
-			if (s_chamberActive) {
+			s_draw.active = false;
+			s_sheathe.active = false;
+			if (s_chamber.active) {
 				EndChamberActive(nullptr);
 			}
-			if (s_reloadActive) {
+			if (s_reload.active) {
 				EndReloadActive(nullptr);
 			}
 			return;
 		}
 
-		if (s_drawActive) {
-			auto* clip = FindEquipClip(graph);
-
-			if (!clip && !s_foundOnce) {
-				s_drawTimer += a_dt;
-				if (s_drawTimer > kFindGrace) {
-					s_drawActive = false;
-				}
-			} else {
-				if (clip && s_duration <= 0.0f) {
-					const float d = ReadClipDuration(clip);
-					if (d > 0.01f) {
-						s_duration = d;
-						s_foundOnce = true;
-					} else {
-						s_drawActive = false;
-					}
-				}
-
-				if (s_drawActive) {
-					if (!clip && s_foundOnce) {
-						RestoreAllOriginals(graph);
-						s_drawLostTimer += a_dt;
-						if (s_drawLostTimer > kLostGrace) {
-							s_drawActive = false;
-						}
-					} else {
-						s_drawLostTimer = 0.0f;
-						UpdateRampWindow(kDrawTuning);
-
-						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_duration, 0.0f, 1.0f);
-						const float speed = ComputeSpeed(p, kDrawTuning);
-
-						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
-							if (!ShouldExcludeClip(a_node->animationName.data())) {
-								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
-									s_originalSpeeds[a_node] = a_node->playbackSpeed;
-									s_originalBindings[a_node] = a_node->variableBindingSet._ptr;
-									a_node->variableBindingSet._ptr = nullptr;
-								}
-								a_node->playbackSpeed = s_originalSpeeds[a_node] * speed;
-							}
-						});
-
-						if (p >= 1.0f) {
-							RestoreAllOriginals(graph);
-							s_drawActive = false;
-						}
-					}
-				}
-			}
+		if (s_draw.active) {
+			TickTrackedClip(s_draw, graph, a_dt,
+				/*incrementTimerAlways=*/false, kFindGrace,
+				FindEquipClip,
+				[&](float p) {
+					UpdateRampWindow(kDrawTuning);
+					return ComputeSpeed(p, kDrawTuning);
+				},
+				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); });
 		}
 
-		if (s_sheatheActive) {
-			auto* clip = FindSheatheClip(graph);
-
-			if (!clip && !s_sheatheFoundOnce) {
-				s_sheatheTimer += a_dt;
-				if (s_sheatheTimer > kFindGrace) {
-					s_sheatheActive = false;
-				}
-			} else {
-				if (clip && s_sheatheDuration <= 0.0f) {
-					const float d = ReadClipDuration(clip);
-					if (d > 0.01f) {
-						s_sheatheDuration = d;
-						s_sheatheFoundOnce = true;
-					} else {
-						s_sheatheActive = false;
-					}
-				}
-
-				if (s_sheatheActive) {
-					if (!clip && s_sheatheFoundOnce) {
-						RestoreAllOriginals(graph);
-						s_sheatheLostTimer += a_dt;
-						if (s_sheatheLostTimer > kLostGrace) {
-							s_sheatheActive = false;
-						}
-					} else {
-						s_sheatheLostTimer = 0.0f;
-						UpdateRampWindow(kDrawTuning);
-
-						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_sheatheDuration, 0.0f, 1.0f);
-						const float speed = ComputeSpeed(p, kDrawTuning);
-
-						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
-							if (!ShouldExcludeClip(a_node->animationName.data())) {
-								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
-									s_originalSpeeds[a_node] = a_node->playbackSpeed;
-									s_originalBindings[a_node] = a_node->variableBindingSet._ptr;
-									a_node->variableBindingSet._ptr = nullptr;
-								}
-								a_node->playbackSpeed = s_originalSpeeds[a_node] * speed;
-							}
-						});
-
-						if (p >= 1.0f) {
-							RestoreAllOriginals(graph);
-							s_sheatheActive = false;
-						}
-					}
-				}
-			}
+		if (s_sheathe.active) {
+			// Sheathe deliberately shares the draw tuning/ramp — same physical motion, opposite direction.
+			TickTrackedClip(s_sheathe, graph, a_dt,
+				/*incrementTimerAlways=*/false, kFindGrace,
+				FindSheatheClip,
+				[&](float p) {
+					UpdateRampWindow(kDrawTuning);
+					return ComputeSpeed(p, kDrawTuning);
+				},
+				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); });
 		}
 
-		if (s_chamberActive) {
-			s_chamberTimer += a_dt;
-			auto* clip = FindChamberClip(graph);
-
-			if (!clip && !s_chamberFoundOnce) {
-				if (s_chamberTimer > 0.50f) {
-					EndChamberActive(graph);
-				}
-			} else {
-				if (clip && s_chamberDuration <= 0.0f) {
-					const float d = ReadClipDuration(clip);
-					if (d > 0.01f) {
-						s_chamberDuration = d;
-						s_chamberFoundOnce = true;
-					} else {
-						EndChamberActive(graph);
-					}
-				}
-
-				if (s_chamberActive) {
-					if (!clip && s_chamberFoundOnce) {
-						if (graph) {
-							RestoreAllOriginals(graph);
-						}
-						s_chamberLostTimer += a_dt;
-						if (s_chamberLostTimer > kLostGrace) {
-							s_chamberActive = false;
-							AnimEventHook::SetReloading(false);
-						}
-					} else {
-						s_chamberLostTimer = 0.0f;
-						UpdateRampWindow(kChamberTuning);
-
-						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_chamberDuration, 0.0f, 1.0f);
-						const float speed = ComputeSpeed(p, kChamberTuning);
-
-						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
-							if (!ShouldExcludeClip(a_node->animationName.data())) {
-								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
-									s_originalSpeeds[a_node] = a_node->playbackSpeed;
-									s_originalBindings[a_node] = a_node->variableBindingSet._ptr;
-									a_node->variableBindingSet._ptr = nullptr;
-								}
-								a_node->playbackSpeed = s_originalSpeeds[a_node] * speed;
-							}
-						});
-
-						if (p >= 1.0f) {
-							EndChamberActive(graph);
-						}
-					}
-				}
-			}
+		if (s_chamber.active) {
+			TickTrackedClip(s_chamber, graph, a_dt,
+				/*incrementTimerAlways=*/true, 0.50f,
+				FindChamberClip,
+				[&](float p) {
+					UpdateRampWindow(kChamberTuning);
+					return ComputeSpeed(p, kChamberTuning);
+				},
+				[](RE::hkbBehaviorGraph* a_g) { EndChamberActive(a_g); });
 		}
 
-		if (s_reloadActive) {
-			s_reloadTimer += a_dt;
-			auto* clip = FindReloadClip(graph);
-
-			if (!clip && !s_reloadFoundOnce) {
-				if (s_reloadTimer > 0.50f) {
-					EndReloadActive(graph);
-				}
-			} else {
-				if (clip && s_reloadDuration <= 0.0f) {
-					const float d = ReadClipDuration(clip);
-					if (d > 0.01f) {
-						s_reloadDuration = d;
-						s_reloadFoundOnce = true;
-					} else {
-						EndReloadActive(graph);
-					}
-				}
-
-				if (s_reloadActive) {
-					if (!clip && s_reloadFoundOnce) {
-						if (graph) {
-							RestoreAllOriginals(graph);
-						}
-						s_reloadLostTimer += a_dt;
-						if (s_reloadLostTimer > kLostGrace) {
-							s_reloadActive = false;
-							AnimEventHook::SetReloading(false);
-						}
-					} else {
-						s_reloadLostTimer = 0.0f;
-
-						// localTime only drives termination/overlay display — reload does not ramp.
-						float p = std::clamp(clip->GetLocalTimeRaw_0x140() / s_reloadDuration, 0.0f, 1.0f);
-						const float speed = ReloadADSHold::IsActive() ? ComputeADSReloadSpeedMult() : 1.0f;
-
-						ForEachActiveClip(graph, [&](RE::hkbClipGenerator* a_node, std::int32_t) {
-							if (!ShouldExcludeClip(a_node->animationName.data())) {
-								if (s_originalSpeeds.find(a_node) == s_originalSpeeds.end()) {
-									s_originalSpeeds[a_node] = a_node->playbackSpeed;
-									s_originalBindings[a_node] = a_node->variableBindingSet._ptr;
-									a_node->variableBindingSet._ptr = nullptr;
-								}
-								a_node->playbackSpeed = s_originalSpeeds[a_node] * speed;
-							}
-						});
-
-						if (p >= 1.0f) {
-							EndReloadActive(graph);
-						}
-					}
-				}
-			}
+		if (s_reload.active) {
+			TickTrackedClip(s_reload, graph, a_dt,
+				/*incrementTimerAlways=*/true, 0.50f,
+				FindReloadClip,
+				// localTime only drives termination/overlay display — reload does not ramp.
+				[](float) { return ReloadADSHold::IsActive() ? ComputeADSReloadSpeedMult() : 1.0f; },
+				[](RE::hkbBehaviorGraph* a_g) { EndReloadActive(a_g); });
 		}
 	}
 
@@ -694,12 +591,12 @@ namespace ClipSpeed
 	{
 		float drawP = 0.f;
 		float drawMult = 1.f;
-		if (s_drawActive && s_duration > 0.01f) {
+		if (s_draw.active && s_draw.duration > 0.01f) {
 			auto* graph = GetPlayerActiveBehaviorGraph();
 			if (graph) {
 				auto* clip = FindEquipClip(graph);
 				if (clip) {
-					drawP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_duration, 0.f, 1.f);
+					drawP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_draw.duration, 0.f, 1.f);
 					drawMult = ComputeSpeed(drawP, kDrawTuning);
 				}
 			}
@@ -707,12 +604,12 @@ namespace ClipSpeed
 
 		float sheatheP = 0.f;
 		float sheatheMult = 1.f;
-		if (s_sheatheActive && s_sheatheDuration > 0.01f) {
+		if (s_sheathe.active && s_sheathe.duration > 0.01f) {
 			auto* graph = GetPlayerActiveBehaviorGraph();
 			if (graph) {
 				auto* clip = FindSheatheClip(graph);
 				if (clip) {
-					sheatheP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_sheatheDuration, 0.f, 1.f);
+					sheatheP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_sheathe.duration, 0.f, 1.f);
 					sheatheMult = ComputeSpeed(sheatheP, kDrawTuning);
 				}
 			}
@@ -720,28 +617,28 @@ namespace ClipSpeed
 
 		float chamberP = 0.f;
 		float chamberMult = 1.f;
-		if (s_chamberActive && s_chamberDuration > 0.01f) {
+		if (s_chamber.active && s_chamber.duration > 0.01f) {
 			auto* graph = GetPlayerActiveBehaviorGraph();
 			if (graph) {
 				auto* clip = FindChamberClip(graph);
 				if (clip) {
-					chamberP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_chamberDuration, 0.f, 1.f);
+					chamberP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_chamber.duration, 0.f, 1.f);
 					chamberMult = ComputeSpeed(chamberP, kChamberTuning);
 				}
 			}
 		}
 
 		float reloadP = 0.f;
-		if (s_reloadActive && s_reloadDuration > 0.01f) {
+		if (s_reload.active && s_reload.duration > 0.01f) {
 			auto* graph = GetPlayerActiveBehaviorGraph();
 			if (graph) {
 				auto* clip = FindReloadClip(graph);
 				if (clip) {
-					reloadP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_reloadDuration, 0.f, 1.f);
+					reloadP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_reload.duration, 0.f, 1.f);
 				}
 			}
 		}
-		const float reloadMult = (s_reloadActive && ReloadADSHold::IsActive()) ? ComputeADSReloadSpeedMult() : 1.f;
+		const float reloadMult = (s_reload.active && ReloadADSHold::IsActive()) ? ComputeADSReloadSpeedMult() : 1.f;
 
 		const float weaponLerp = std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f);
 		const float armLerp    = std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f);
@@ -753,32 +650,32 @@ namespace ClipSpeed
 		const float combatPressure = Flinch::GetCombatPressure();
 		const bool  inPowerArmor = SpecialScaling::IsInPowerArmor();
 
-		const bool adsReloadActive = ReloadADSHold::IsActive() && s_reloadActive;
+		const bool adsReloadActive = ReloadADSHold::IsActive() && s_reload.active;
 		const float adsReloadSpeedMult = adsReloadActive ? ComputeADSReloadSpeedMult() : 1.0f;
 
 		return DebugData{
-			.drawActive = s_drawActive,
-			.drawFound = s_foundOnce,
-			.drawTimer = s_drawTimer,
-			.drawDuration = s_duration,
+			.drawActive = s_draw.active,
+			.drawFound = s_draw.foundOnce,
+			.drawTimer = s_draw.timer,
+			.drawDuration = s_draw.duration,
 			.drawProgress = drawP,
 			.drawSpeedMult = drawMult,
-			.sheatheActive = s_sheatheActive,
-			.sheatheFound = s_sheatheFoundOnce,
-			.sheatheTimer = s_sheatheTimer,
-			.sheatheDuration = s_sheatheDuration,
+			.sheatheActive = s_sheathe.active,
+			.sheatheFound = s_sheathe.foundOnce,
+			.sheatheTimer = s_sheathe.timer,
+			.sheatheDuration = s_sheathe.duration,
 			.sheatheProgress = sheatheP,
 			.sheatheSpeedMult = sheatheMult,
-			.chamberActive = s_chamberActive,
-			.chamberFound = s_chamberFoundOnce,
-			.chamberTimer = s_chamberTimer,
-			.chamberDuration = s_chamberDuration,
+			.chamberActive = s_chamber.active,
+			.chamberFound = s_chamber.foundOnce,
+			.chamberTimer = s_chamber.timer,
+			.chamberDuration = s_chamber.duration,
 			.chamberProgress = chamberP,
 			.chamberSpeedMult = chamberMult,
-			.reloadActive = s_reloadActive,
-			.reloadFound = s_reloadFoundOnce,
-			.reloadTimer = s_reloadTimer,
-			.reloadDuration = s_reloadDuration,
+			.reloadActive = s_reload.active,
+			.reloadFound = s_reload.foundOnce,
+			.reloadTimer = s_reload.timer,
+			.reloadDuration = s_reload.duration,
 			.reloadProgress = reloadP,
 			.reloadSpeedMult = reloadMult,
 			.rampWindowK = s_rampWindow,
