@@ -69,6 +69,7 @@ src/
   FovSmoothing.cpp/.h          — FOV spring smoothing
   InertiaUpdate.cpp/.h         — per-frame spring-damper core; PlayerInputHandler
   InputBlockHooks.cpp/.h       — input-blocking hooks
+  InstabilityLayer.cpp/.h      — reactive Lissajous wobble gated on other systems' motion; see ARCHITECTURE.md#InstabilityLayer
   JumpImpulse.cpp/.h           — jump takeoff impulse
   LeanPositioning.cpp/.h       — lean pose positioning for Uneducated Shooter
   LimbPainOverride.cpp/.h      — masks arm/leg condition scaling while on painkillers (MAIM Redux compat)
@@ -83,7 +84,7 @@ src/
   ProximityBrace.cpp/.h        — wall/corner/ledge brace detection
   ProximityLower.cpp/.h        — raycast + NPC-proximity contextual lowering
   RaiseSuppression.cpp/.h      — suppresses some additive offset based systems for a short window after firing
-  RaycastUtils.h               — raycast helpers
+  RaycastUtils.cpp/.h          — raycast helpers
   RelaxedLower.cpp/.h          — idle/relaxed lowering; toggled via input; drives GunDown/GunUp
   ReloadADSHold.cpp/.h         — reload-while-ADS hold handling
   SharedTuning.h               — cross-feature tuning intrinsics owned by no single feature
