@@ -74,13 +74,13 @@ namespace ViewmodelDoF
 	{
 		if (!kEnabled) return;
 
-		if constexpr (kFocusOnADSEntry) {
+		if (kFocusOnADSEntry) {
 			float s_focus = std::clamp(kADSFocusStrength, 0.0f, 0.5f) * s_dofBlendIn;
 			if (s_viewmodelADSDofImod && s_focus > 0.0f)
 				s_applyIMOD(s_viewmodelADSDofImod, s_focus, nullptr);
 		}
 
-		if constexpr (!kPersistentADSDoF) return;
+		if (!kPersistentADSDoF) return;
 		s_adsActive    = true;
 		s_adsElapsed   = 0.0f;
 		s_reapplyAccum = 0.0f;
@@ -97,7 +97,7 @@ namespace ViewmodelDoF
 	void Tick(float dt)
 	{
 		if (!kEnabled) return;
-		if constexpr (!kPersistentADSDoF) return;
+		if (!kPersistentADSDoF) return;
 
 		s_dofBlendIn = (Flinch::GetVignetteLevel() > 0.0f) ? 0.0f : 1.0f;
 

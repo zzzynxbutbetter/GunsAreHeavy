@@ -10,8 +10,8 @@ namespace ViewmodelDoF
 	inline constexpr float kADSFireStrength     = 0.4f; // additional fire-triggered ADS DoF
 	inline constexpr float kADSFocusStrength    = 0.4f; // one-shot "focusing" DoF on ADS entry
 	inline constexpr float kADSMaxStrength      = 0.5f; // persistent ADS DoF cap
-	inline constexpr bool  kPersistentADSDoF = true;    // hold ADS DoF via periodic re-apply while ADS
-	inline constexpr bool  kFocusOnADSEntry  = true;    // fire a brief focusing DoF on ADS entry
+	inline bool  kPersistentADSDoF = true;    // hold ADS DoF via periodic re-apply while ADS
+	inline bool  kFocusOnADSEntry  = true;    // fire a brief focusing DoF on ADS entry
 	inline constexpr float kRampDuration     = 0.25f;   // strength ramp duration on ADS entry
 	inline constexpr float kReapplyInterval  = 0.8f;    // steady-state re-apply interval (< IMOD hold phase)
 

@@ -3231,19 +3231,8 @@ namespace
                     ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "Hipfire (Relaxed)");
                 }
 
-                ImGui::Text("  Persistent ADS DoF: "); ImGui::SameLine();
-                if (vd.persistentADSDoF) {
-                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "ON (Periodic Re-apply active)");
-                } else {
-                    ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "OFF (Fire-Triggered only)");
-                }
-
-                ImGui::Text("  One-Shot ADS Focus: "); ImGui::SameLine();
-                if (vd.focusOnADSEntry) {
-                    ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "ON (Refocus entry impulse active)");
-                } else {
-                    ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "OFF");
-                }
+                ImGui::Checkbox("Persistent ADS DoF (periodic re-apply while ADS)", &ViewmodelDoF::kPersistentADSDoF);
+                ImGui::Checkbox("One-Shot ADS Focus (refocus impulse on ADS entry)", &ViewmodelDoF::kFocusOnADSEntry);
 
                 ImGui::Spacing();
                 ImGui::Separator();
