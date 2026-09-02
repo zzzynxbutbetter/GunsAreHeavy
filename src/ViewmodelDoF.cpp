@@ -57,14 +57,14 @@ namespace ViewmodelDoF
 		if (playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson) {
 			bool isADS = RaiseSuppression::IsADSActive();
 			if (isADS) {
-				float s_ads = std::clamp(kADSFireStrength, 0.0f, 0.5f) * s_dofBlendIn;
-				if (s_viewmodelADSDofImod && s_ads > 0.0f) {
-					s_applyIMOD(s_viewmodelADSDofImod, s_ads, nullptr);
+				float adsStrength = std::clamp(kADSFireStrength, 0.0f, 0.5f) * s_dofBlendIn;
+				if (s_viewmodelADSDofImod && adsStrength > 0.0f) {
+					s_applyIMOD(s_viewmodelADSDofImod, adsStrength, nullptr);
 				}
 			} else {
-				float s_hip = std::clamp(kHipfireBlurStrength, 0.0f, 0.5f) * s_dofBlendIn;
-				if (s_viewmodelDoFImod && s_hip > 0.0f) {
-					s_applyIMOD(s_viewmodelDoFImod, s_hip, nullptr);
+				float hipStrength = std::clamp(kHipfireBlurStrength, 0.0f, 0.5f) * s_dofBlendIn;
+				if (s_viewmodelDoFImod && hipStrength > 0.0f) {
+					s_applyIMOD(s_viewmodelDoFImod, hipStrength, nullptr);
 				}
 			}
 		}
@@ -75,9 +75,9 @@ namespace ViewmodelDoF
 		if (!kEnabled) return;
 
 		if (kFocusOnADSEntry) {
-			float s_focus = std::clamp(kADSFocusStrength, 0.0f, 0.5f) * s_dofBlendIn;
-			if (s_viewmodelADSDofImod && s_focus > 0.0f)
-				s_applyIMOD(s_viewmodelADSDofImod, s_focus, nullptr);
+			float focusStrength = std::clamp(kADSFocusStrength, 0.0f, 0.5f) * s_dofBlendIn;
+			if (s_viewmodelADSDofImod && focusStrength > 0.0f)
+				s_applyIMOD(s_viewmodelADSDofImod, focusStrength, nullptr);
 		}
 
 		if (!kPersistentADSDoF) return;

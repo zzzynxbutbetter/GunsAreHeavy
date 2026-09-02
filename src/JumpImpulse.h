@@ -14,13 +14,13 @@ namespace JumpImpulse
 	inline constexpr float kDamping        = 1.2f;    // damping ratio zeta (C = 2*zeta*sqrt(K))
 
 	// ---- Spring stiffness (K) scaling ----
-	inline constexpr float kWeightPenaltyFrac         = 0.40f; // fraction of K lost at max weapon weight
-	inline constexpr float kArmArmorWeightPenaltyFrac = 0.15f; // fraction of K lost at max arm armor weight
-	inline constexpr float kStrKBonusFrac             = 0.50f; // K bonus at STR 10
-	inline constexpr float kFatigueKPenaltyFrac       = 0.60f; // max penalty at 0 AP
-	inline constexpr float kArmConditionPenaltyFrac   = 0.80f; // fraction of K lost at 0% arm condition
-	inline constexpr float kMoveKPenaltyFrac          = 0.25f; // fraction of K lost at reference speed
-	inline constexpr float kPowerArmorKBonusFrac      = 0.50f; // stiffness bonus in power armor
+	inline constexpr float kWeightKPenaltyFrac         = 0.40f; // fraction of K lost at max weapon weight
+	inline constexpr float kArmArmorWeightKPenaltyFrac = 0.15f; // fraction of K lost at max arm armor weight
+	inline constexpr float kStrKBonusFrac              = 0.50f; // K bonus at STR 10
+	inline constexpr float kFatigueKPenaltyFrac        = 0.60f; // max penalty at 0 AP
+	inline constexpr float kArmConditionKPenaltyFrac   = 0.80f; // fraction of K lost at 0% arm condition
+	inline constexpr float kMoveKPenaltyFrac           = 0.25f; // fraction of K lost at reference speed
+	inline constexpr float kPowerArmorKBonusFrac       = 0.50f; // stiffness bonus in power armor
 	inline constexpr float kCombatPressureKPenaltyFrac = 0.60f; // fraction of K lost at 100% combat pressure
 
 	// ---- Impulse magnitude scaling ----

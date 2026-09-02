@@ -313,7 +313,6 @@ namespace
 					livePoint = beamEnd;
 					firePoint = livePoint;
 					trigger = true;
-					goto check_distance;
 				}
 			} else {
 				// No impact — reconstruct direction from launch angles
@@ -331,9 +330,11 @@ namespace
 				beamEnd = beamOrigin + dir * (1.0f / len) * kBeamTraceDistance;
 			}
 
-			livePoint = GetClosestPointOnSegment(eyePos, beamOrigin, beamEnd);
-			firePoint = livePoint;
-			trigger = true;
+			if (!wallBlocked) {
+				livePoint = GetClosestPointOnSegment(eyePos, beamOrigin, beamEnd);
+				firePoint = livePoint;
+				trigger = true;
+			}
 		} else {
 			if (!state.hasValidLastPos) {
 				state.lastPos = a_proj->data.location;
@@ -350,7 +351,6 @@ namespace
 			trigger = true;
 		}
 
-		check_distance:
 		{
 			bool isGrenade = a_proj->IsGrenadeProjectile();
 			float maxDist  = isGrenade ? kFlinchMaxDistance_Grenade : kFlinchMaxDistance;

@@ -105,10 +105,10 @@ namespace JumpImpulse
 		}
 		s_prevJumping = isJumping;
 
-		const float weightKMult        = (1.0f - kWeightPenaltyFrac * weaponLerp) * (1.0f - kArmArmorWeightPenaltyFrac * armLerp);
+		const float weightKMult        = (1.0f - kWeightKPenaltyFrac * weaponLerp) * (1.0f - kArmArmorWeightKPenaltyFrac * armLerp);
 		const float strKMult           = 1.0f + kStrKBonusFrac * strLerp;
 		const float fatigueKMult       = 1.0f - kFatigueKPenaltyFrac * (1.0f - fKSpring);
-		const float armCondKMult       = 1.0f - kArmConditionPenaltyFrac * (1.0f - armCond);
+		const float armCondKMult       = 1.0f - kArmConditionKPenaltyFrac * (1.0f - armCond);
 		const float moveKMult          = MathUtils::LinearPenaltyKMult(speedFactor, kMoveKPenaltyFrac);
 		const float powerArmorKMult    = inPowerArmor ? (1.0f + kPowerArmorKBonusFrac) : 1.0f;
 		const float combatPressureKMult = MathUtils::LinearPenaltyKMult(combatPressure, kCombatPressureKPenaltyFrac);
