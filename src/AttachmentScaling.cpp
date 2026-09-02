@@ -105,6 +105,22 @@ void AttachmentScaling::ForceRefresh()
     RefreshCache();
 }
 
+RE::TESObjectWEAP::InstanceData* AttachmentScaling::GetEquippedWeaponData()
+{
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    if (!player || !player->currentProcess || !player->currentProcess->middleHigh) {
+        return nullptr;
+    }
+    for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
+        if (equip.item.object && equip.item.object->IsWeapon()) {
+            auto* weapon = static_cast<RE::TESObjectWEAP*>(equip.item.object);
+            auto* weapData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
+            return weapData ? weapData : &weapon->weaponData;
+        }
+    }
+    return nullptr;
+}
+
 float AttachmentScaling::GetRecoilImpulseScale() { return s_recoilImpulseScale; }
 float AttachmentScaling::GetRecoilAccumScale() { return s_recoilAccumScale; }
 

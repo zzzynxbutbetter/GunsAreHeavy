@@ -100,23 +100,8 @@ namespace ProcRecoil
 		                          * combatPressureMult * powerArmorMult * braceMult * AttachmentScaling::GetRecoilImpulseScale();
 
 		bool isAutomatic = false;
-		auto* player = RE::PlayerCharacter::GetSingleton();
-
-		if (player && player->currentProcess && player->currentProcess->middleHigh) {
-			for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
-				if (equip.item.object && equip.item.object->IsWeapon()) {
-					auto* weapon = static_cast<RE::TESObjectWEAP*>(equip.item.object);
-					auto* weapData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
-					if (!weapData) {
-						weapData = &weapon->weaponData; // Fallback for base forms with no instance data
-					}
-
-					if (weapData) {
-						isAutomatic = (weapData->flags & 0x00008000) != 0; // kAutomatic
-					}
-					break;
-				}
-			}
+		if (auto* weapData = AttachmentScaling::GetEquippedWeaponData()) {
+			isAutomatic = (weapData->flags & 0x00008000) != 0; // kAutomatic
 		}
 
 		// Auto weapons accumulate over the burst; semi-auto uses flat kSemiAutoRecoilScale. Narrower
@@ -214,21 +199,8 @@ namespace ProcRecoil
 	DebugData GetDebugData()
 	{
 		bool isAutomatic = false;
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (player && player->currentProcess && player->currentProcess->middleHigh) {
-			for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
-				if (equip.item.object && equip.item.object->IsWeapon()) {
-					auto* weapon = static_cast<RE::TESObjectWEAP*>(equip.item.object);
-					auto* weapData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
-					if (!weapData) {
-						weapData = &weapon->weaponData;
-					}
-					if (weapData) {
-						isAutomatic = (weapData->flags & 0x00008000) != 0;
-					}
-					break;
-				}
-			}
+		if (auto* weapData = AttachmentScaling::GetEquippedWeaponData()) {
+			isAutomatic = (weapData->flags & 0x00008000) != 0; // kAutomatic
 		}
 
 		DebugData dd{

@@ -23,6 +23,12 @@ namespace AttachmentScaling
     void Install();
     void Tick();
 
+    // Effective weapon instance data (OMOD-modified if present, else the base form's own) for the
+    // currently equipped weapon — the instance-data-with-base-fallback shape recurs wherever OMOD
+    // stats are read (see this project's top-level CLAUDE.md). Returns nullptr if no weapon is
+    // equipped.
+    RE::TESObjectWEAP::InstanceData* GetEquippedWeaponData();
+
     // Force an immediate cache refresh (the periodic Tick only refreshes every
     // ~60 frames, which is stale at the instant a weapon is drawn/swapped).
     void ForceRefresh();
