@@ -39,7 +39,7 @@
 #include "AttachmentScaling.h"
 #include "MovementScaling.h"
 #include "SpecialScaling.h"
-#include "ViewmodelDoF.h"
+#include "ViewmodelDoFShader.h"
 #include "FovSmoothing.h"
 #include "TransitionTuning.h"
 #include "MathUtils.h"
@@ -640,7 +640,7 @@ namespace
             "Sprint Modulation",
             "Sprint Transition",
             "Strafe Roll",
-            "Viewmodel DoF",
+            "Viewmodel DoF Shader",
             "Water Raise",
             "Weapon Drift",
             "Weight Scaling",
@@ -3193,87 +3193,82 @@ namespace
                 }
             }
 
-            // ── Viewmodel DoF ────────────────────────────────────────────────
+            // ── Viewmodel DoF Shader ──
             if (s_selectedSystemIndex == 27) {
-                ImGui::Checkbox("Viewmodel DoF Enabled", &ViewmodelDoF::kEnabled);
+                ImGui::Checkbox("Viewmodel DoF Shader Enabled", &ViewmodelDoFShader::kEnabled);
                 ImGui::Separator();
 
-                const auto vd = ViewmodelDoF::GetDebugData();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Tuning:");
+                ImGui::SliderFloat("Global Blur Strength", &ViewmodelDoFShader::kGlobalBlurStrength, 0.0f, 1.0f);
+                ImGui::SliderFloat("Blur Radius (UV)", &ViewmodelDoFShader::kBlurRadiusUV, 0.001f, 0.010f, "%.4f");
+                ImGui::SliderFloat("Fade Window Center (fraction)", &ViewmodelDoFShader::kFadeWindowCenterFraction, 0.0f, 1.0f);
+                ImGui::SliderFloat("Fade Window Width (fraction)", &ViewmodelDoFShader::kFadeWindowWidthFraction, 0.01f, 1.0f);
+                ImGui::SliderFloat("Reticle Mask Padding (px)", &ViewmodelDoFShader::kReticleMaskPaddingPx, 0.0f, 12.0f, "%.1f");
+                const char* debugModes[] = { "Off", "Mask (solid magenta)", "Fade gradient (red=full blur, blue=sharp/in-focus)", "UI diff mask (white=HUD touched)", "Reticle diff mask (white=reticle touched)" };
+                ImGui::Combo("Debug Visualize", &ViewmodelDoFShader::kDebugVisualizeMode, debugModes, IM_ARRAYSIZE(debugModes));
 
-                // ── Section 1: Resolved Engine Forms ──
-                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Image Space Modifier Resolution:");
-                
-                auto ShowImodStatus = [](const char* name, bool resolved, float configStrength) {
-                    ImGui::Text("  %s:", name); ImGui::SameLine();
-                    if (resolved) {
-                        ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "RESOLVED");
-                    } else {
-                        ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "MISSING (Check GunsAreHeavy.esp)");
-                    }
-                    ImGui::Text("    Config Strength Capacity: %.3f", configStrength);
-                    ImGui::Spacing();
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Behavioral Parity:");
+                ImGui::Checkbox("Persistent DoF Enabled", &ViewmodelDoFShader::kPersistentDoFEnabled);
+                ImGui::SliderFloat("Combat Pressure Blur Growth", &ViewmodelDoFShader::kCombatPressureBlurGrowth, 0.0f, 2.0f);
+                ImGui::SliderFloat("Fire Impulse Strength", &ViewmodelDoFShader::kFireImpulseStrength, 0.0f, 2.0f);
+                ImGui::SliderFloat("Impulse Decay Duration (s)", &ViewmodelDoFShader::kImpulseDecayDuration, 0.02f, 3.0f);
+                ImGui::SliderFloat("ADS Focus Impulse", &ViewmodelDoFShader::kADSFocusImpulse, 0.0f, 2.0f);
+                ImGui::Checkbox("Focus Pulse On ADS Entry", &ViewmodelDoFShader::kFocusPulseOnADSEntry);
+                ImGui::Checkbox("Reticle Refocus Enabled", &ViewmodelDoFShader::kReticleRefocusEnabled);
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                const auto sd = ViewmodelDoFShader::GetDebugData();
+
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Pipeline State:");
+                auto ShowFlag = [](const char* label, bool ok) {
+                    ImGui::Text("  %s:", label); ImGui::SameLine();
+                    if (ok) ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "OK");
+                    else    ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "NO");
                 };
-
-                ShowImodStatus("Hipfire Blur Imod (0xD35)", vd.hipfireImodResolved, vd.hipfireBlurStrength);
-                ShowImodStatus("ADS Focus/Fire Imod (0x333)", vd.adsImodResolved, vd.adsFocusStrength);
-                ShowImodStatus("Persistent ADS Imod (0x798)", vd.persistentImodResolved, vd.adsMaxStrength);
-
-                ImGui::Separator();
-                ImGui::Spacing();
-
-                // ── Section 2: Mode States ──
-                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Active Aim State & Settings:");
-                
-                ImGui::Text("  Aim Mode:           "); ImGui::SameLine();
-                if (vd.adsActive) {
-                    ImGui::TextColored(ImVec4(0.3f, 0.8f, 1.0f, 1.0f), "Aiming Down Sights (ADS)");
-                } else {
-                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "Hipfire (Relaxed)");
-                }
-
-                ImGui::Checkbox("Persistent ADS DoF (periodic re-apply while ADS)", &ViewmodelDoF::kPersistentADSDoF);
-                ImGui::Checkbox("One-Shot ADS Focus (refocus impulse on ADS entry)", &ViewmodelDoF::kFocusOnADSEntry);
-
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-
-                // ── Section 3: Telemetry & Timers ──
-                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Real-time Telemetry & Blending:");
-
-                ImGui::Text("  DoF Blend Gate:     %.3f / 1.000 (Suppressed if flinch vignette blur is active)", vd.dofBlendIn);
-                ImGui::ProgressBar(vd.dofBlendIn, ImVec2(-1.f, 12.f));
-
-                if (vd.adsActive && vd.persistentADSDoF) {
-                    if (vd.adsElapsed < vd.rampDuration) {
-                        float rampProgress = vd.adsElapsed / vd.rampDuration;
-                        ImGui::Text("  ADS Ramp-In Phase:  %.2fs / %.2fs (%.1f%%)", vd.adsElapsed, vd.rampDuration, rampProgress * 100.f);
-                        ImGui::ProgressBar(rampProgress, ImVec2(-1.f, 12.f), "Ramping Up");
-                    } else {
-                        float reapplyProgress = vd.reapplyAccum / vd.reapplyInterval;
-                        ImGui::Text("  ADS Steady Phase:   Next Imod Re-apply in %.2fs / %.2fs", vd.reapplyInterval - vd.reapplyAccum, vd.reapplyInterval);
-                        ImGui::ProgressBar(reapplyProgress, ImVec2(-1.f, 12.f), "Hold Periodic Refresh");
-                    }
-                } else {
-                    ImGui::TextDisabled("  Ramp & Re-apply progress: Inactive (Aim at targets to trigger)");
+                ShowFlag("Device attached", sd.deviceAttached);
+                ShowFlag("Depth buffer captured", sd.depthCaptured);
+                ImGui::Text("    DXGI_FORMAT: %d", sd.depthFormat);
+                ShowFlag("Shaders ready", sd.shadersReady);
+                if (sd.shadersFailed) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "  Shader compile FAILED: %s", sd.lastShaderError.c_str());
                 }
 
                 ImGui::Spacing();
-                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Per-Frame Gate Chain:");
+                ShowFlag("In first person", sd.inFirstPerson);
+                ShowFlag("ADS active", sd.adsActive);
+                ShowFlag("Viewmodel camera frustum valid", sd.frustumValid);
+                ShowFlag("HUD menu UI capture this frame", sd.hudMenuCaptured);
+                ShowFlag("Reticle node found", sd.reticleNodeFound);
+                ShowFlag("Reticle diff mask captured", sd.reticleMaskCaptured);
+                ShowFlag("MagnaScopes redirect composite draw found", sd.reticleComposeDrawFound);
+
                 ImGui::Spacing();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Computed:");
+                ImGui::Text("  Raw depth threshold: %.6f", sd.rawDepthThreshold);
 
-                // ── Section 4: Zoom & Strength Telemetry ──
-                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Zoom Magnification & Output Strengths:");
-                
-                ImGui::Text("  Optic Zoom Level:   %.1fx", vd.currentZoom);
-                float zoomNorm = (vd.currentZoom > 1.0f) ? 1.0f : 0.0f;
-                ImGui::ProgressBar(zoomNorm, ImVec2(-1.f, 12.f));
+                ImGui::Spacing();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Behavioral State:");
+                ShowFlag("Persistent DoF active", sd.persistentActive);
+                ImGui::Text("  Ramp factor: %.3f", sd.rampFactor);
+                ImGui::Text("  Fire factor: %.3f", sd.fireFactor);
+                ImGui::Text("  Focus factor: %.3f", sd.focusFactor);
+                ImGui::Text("  Combat pressure: %.3f", sd.combatPressure);
+                ImGui::Text("  Radius growth: +%.1f%%", sd.pressureGrowth * 100.0f);
+                ImGui::Text("  Effective strength: %.4f", sd.effectiveStrength);
+                ImGui::Text("  Effective radius (UV): %.5f", sd.effectiveRadius);
+                ImGui::Text("  Effective fade window center: %.3f", sd.effectiveFadeWindowCenter);
+                ImGui::Text("  Combat pull: %.3f", sd.combatPull);
+                ImGui::Text("  Reticle reveal fraction: %.3f", sd.reticleRevealFraction);
 
-                ImGui::Text("  Steady State ADS DoF Target: %.3f (scales up to %.3f)", vd.targetStrength, vd.adsMaxStrength);
-                ImGui::Text("  Weapon Recoil DoF Burst:      %.3f (applied component)", vd.adsFireStrength);
-                ImGui::Text("  Last Applied Persistent Strength: %.3f", vd.lastAppliedStrength);
-                ImGui::TextDisabled("    (snapshot from the last actual imod write — ramp: every frame, steady: every refresh above; may lag Target between refreshes)");
-
+                ImGui::Spacing();
+                ImGui::Text("  Drew this frame:"); ImGui::SameLine();
+                if (sd.drewThisFrame) ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "YES");
+                else                  ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "NO");
             }
 
             // ── Flinch ───────────────────────────────────────────────────────
@@ -4927,6 +4922,11 @@ namespace
             s_initialized = true;
             F4SE::log::info("DebugOverlay: ImGui initialized (HOME to toggle)");
         }
+
+        // Hands the device off since only one system may own the device-creation hook — composite
+        // the DoF pass before ImGui draws over it. See ViewmodelDoFShader.h.
+        ViewmodelDoFShader::AttachExternalDevice(s_device.Get(), s_context.Get(), s_swapChain.Get());
+        ViewmodelDoFShader::RenderFrame();
 
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();

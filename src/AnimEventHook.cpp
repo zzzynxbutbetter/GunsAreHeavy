@@ -9,7 +9,7 @@
 #include "LoweringBlock.h"
 #include "ProximityBrace.h"
 #include "ClipSpeed.h"
-#include "ViewmodelDoF.h"
+#include "ViewmodelDoFShader.h"
 #include "CQBAiming.h"
 #include "WeightScaling.h"
 #include "AttachmentScaling.h"
@@ -184,7 +184,7 @@ namespace
 			ClipSpeed::OnSheatheInterrupt();
 			FatigueSystem::SetADS(false);
 			RaiseSuppression::SetADS(false);
-			ViewmodelDoF::OnADSExit();
+			ViewmodelDoFShader::OnADSExit();
 			InertiaUpdate::ResetWeaponSprings(); // preserves stance follower — PUGI quick-swap makes a stance snap visible otherwise
 			ReloadADSHold::Reset();
 			CQBAiming::Reset();
@@ -235,7 +235,7 @@ namespace
 				// Skip during a hold continuation — real ADS never visually left, so re-entering
 				// would fire a spurious focus-pulse/ramp-restart.
 				if (!ReloadADSHold::IsActive() && !ReloadADSHold::IsExiting()) {
-					ViewmodelDoF::OnADSEnter();
+					ViewmodelDoFShader::OnADSEnter();
 				}
 			}
 		}
@@ -257,12 +257,13 @@ namespace
 				FatigueSystem::SetADS(false);
 				RaiseSuppression::SetADS(false);
 				ProximityBrace::SetADS(false);
-				// ViewmodelDoF::OnADSExit() not called here — see the deferred task below.
 
 				F4SE::GetTaskInterface()->AddTask([]() {
 					const bool isReloading = AnimEventHook::IsReloading();
 					const bool adsHeld = InputBlockHooks::IsADSButtonHeld();
 					const bool wasAiming = s_wasAimingAtLastExit;
+					// See ARCHITECTURE.md#AnimEventHook (Stance-transition continuation).
+					const bool stanceTransition = CameraHooks::IsStanceTransitionActive();
 					if (isReloading && (adsHeld || wasAiming) && !ReloadADSHold::IsSuppressedThisReload()) {
 						FatigueSystem::SetADS(true);
 						RaiseSuppression::SetADS(true);
@@ -274,13 +275,23 @@ namespace
 								"re-armed ADS (adsHeld={} wasAiming={})", adsHeld, wasAiming);
 						}
 #endif
+					} else if (!isReloading && stanceTransition && (adsHeld || wasAiming)) {
+						FatigueSystem::SetADS(true);
+						RaiseSuppression::SetADS(true);
+						ProximityBrace::SetADS(true);
+#ifdef GUNSAREHEAVY_OVERLAY
+						if (CameraHooks::kDiagLoggingEnabled) {
+							F4SE::log::info("[ADSFOLLOW/EVENT] deferred sightedStateExit task: stance-transition "
+								"continuation re-armed ADS (adsHeld={} wasAiming={})", adsHeld, wasAiming);
+						}
+#endif
 					} else {
-						ViewmodelDoF::OnADSExit();
+						ViewmodelDoFShader::OnADSExit();
 #ifdef GUNSAREHEAVY_OVERLAY
 						if (CameraHooks::kDiagLoggingEnabled) {
 							F4SE::log::info("[ADSFOLLOW/EVENT] deferred sightedStateExit task: genuine exit confirmed "
-								"(isReloading={} adsHeld={} wasAiming={} suppressedThisReload={})",
-								isReloading, adsHeld, wasAiming, ReloadADSHold::IsSuppressedThisReload());
+								"(isReloading={} adsHeld={} wasAiming={} stanceTransition={} suppressedThisReload={})",
+								isReloading, adsHeld, wasAiming, stanceTransition, ReloadADSHold::IsSuppressedThisReload());
 						}
 #endif
 					}
@@ -372,5 +383,5 @@ void AnimEventHook::OnReloadHoldPlayerReleased()
 	FatigueSystem::SetADS(false);
 	RaiseSuppression::SetADS(false);
 	ProximityBrace::SetADS(false);
-	ViewmodelDoF::OnADSExit();
+	ViewmodelDoFShader::OnADSExit();
 }

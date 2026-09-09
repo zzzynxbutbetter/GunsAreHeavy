@@ -96,7 +96,6 @@ src/
   SprintTransition.cpp/.h      — sprint-entry/exit follower curve
   StrafeRoll.cpp/.h            — strafe-based roll tilt
   TransitionTuning.h           — shared transition-curve tuning constants
-  ViewmodelDoF.cpp/.h          — depth-of-field IMOD on fire/ADS enter/exit
   VignetteOverlay.cpp/.h       — screen vignette rendering
   WaterRaise.cpp/.h            — weapon raise while in water
   WeaponDrift.cpp/.h           — idle weapon drift

@@ -1,4 +1,4 @@
-# GunsAreHeavy — Architecture & Design Rationale
+﻿# GunsAreHeavy — Architecture & Design Rationale
 
 This document holds the *why* behind non-obvious design decisions in `src/` — rationale,
 invariants, sign/unit conventions, and "we tried X and reverted it" history that doesn't
@@ -723,9 +723,11 @@ matrix transpose-multiply").
 
 ### `ResolveModFormID`
 
-`ViewmodelDoF::Initialize` and `VignetteOverlay::Install` both need this plugin's own light/full
-FormID for a locally-authored form and were independently re-implementing the identical
-smallFiles/files scan + compile-index shift; centralized here since it isn't feature-specific.
+`VignetteOverlay::Install` needs this plugin's own light/full FormID for a locally-authored form;
+it and one other now-removed consumer (the legacy `ViewmodelDoF::Initialize`, see
+`## ViewmodelDoFShader`'s "Behavioral parity with legacy ViewmodelDoF") were independently
+re-implementing the identical smallFiles/files scan + compile-index shift; centralized here since
+it isn't feature-specific.
 
 ## FovSmoothing (`src/FovSmoothing.h`, `src/FovSmoothing.cpp`)
 
@@ -1164,14 +1166,14 @@ same frame), the mod wants to simulate ADS continuing through the reload via `Re
 rather than letting the viewmodel visibly exit and re-enter ADS. The synchronous exit handler
 tears down the plain ADS-state booleans and captures the exit pose immediately (not deferred,
 so the pose reference is the true interruption pose, not wherever it's drifted to a frame
-later), but deliberately does *not* call `ViewmodelDoF::OnADSExit()` — unlike the plain
-booleans, `ViewmodelDoF::OnADSEnter()` has real visible side effects (a one-shot focus IMOD
-pulse, persistent-ramp timer reset), so toggling Exit-then-Enter across the one-frame gap would
-fire a spurious DoF blip and restart the persistent ramp on every reload performed while
+later), but deliberately does *not* call `ViewmodelDoFShader::OnADSExit()` — unlike the plain
+booleans, `ViewmodelDoFShader::OnADSEnter()` has real visible side effects (a one-shot focus
+blur pulse, persistent-ramp timer reset), so toggling Exit-then-Enter across the one-frame gap
+would fire a spurious DoF blip and restart the persistent ramp on every reload performed while
 ADS-held, even though ADS never actually visually exits. The deferred task one frame later
 decides, using `s_isReloading` (widened to be set unconditionally in the reload-start handler —
 see below) plus `adsHeld`/`wasAiming`, whether to re-arm the hold (reload-continuation case) or
-apply the real `ViewmodelDoF::OnADSExit()` (genuine release case).
+apply the real `ViewmodelDoFShader::OnADSExit()` (genuine release case).
 
 `s_isReloading` is set unconditionally in the reload-start handler (not gated on
 `!s_expectingChamber`) after a bug was confirmed in-game: a stale `s_expectingChamber` left over
@@ -1179,6 +1181,54 @@ from an earlier `WeaponFire` with no intervening `ReloadEnd` was incorrectly sup
 `s_isReloading` for a genuine later full reload — identical event sequences, differing only in
 a stale `expectingChamber=true` carried over from a prior shot. `IsReloading()` has no other
 consumers in this codebase, so widening when it goes true is safe.
+
+### Stance-transition continuation (crouch/stand)
+
+The exact same "spurious exit, not a real one" problem the reload-continuation logic above solves
+also happens on a plain crouch/stand toggle while ADS'd, with no reload involved at all — the
+comment at the top of the synchronous `sightedStateExit` handler (*"Vanilla also fires this on
+crouch/stand transitions during an already-active hold — ignored as a duplicate"*) only documents
+half the story: that "ignored as a duplicate" protection is scoped to `ReloadADSHold::IsActive()`
+already being true (mid-hold). For plain ADS — no reload, no hold — the outer gate does NOT skip,
+so the exit handler tears down the plain booleans and the deferred task's disambiguation runs. That
+disambiguation was keyed purely on `isReloading`, so a plain crouch/stand toggle always fell through
+to the genuine-exit branch, calling `ViewmodelDoFShader::OnADSExit()` — resetting the persistent
+DoF ramp — even though the viewmodel never visually left ADS. The next spurious
+`sightedStateEnter` then restarted the ramp from zero, producing a visible drop-then-reramp blip
+on every crouch/stand while ADS'd.
+
+Fixed by adding a second branch to the deferred task, parallel to the reload-continuation one,
+using `CameraHooks::IsStanceTransitionActive()` (an existing, precedented, fixed-duration grace
+window opened whenever `player->stance` flips — already relied on by `CQBAiming`/`InstabilityLayer`
+to filter this exact class of stance-transition engine noise for unrelated reasons) combined with
+the same `adsHeld`/`wasAiming` ground-truth signals the reload branch already reads:
+
+```cpp
+const bool stanceTransition = CameraHooks::IsStanceTransitionActive();
+...
+} else if (!isReloading && stanceTransition && (adsHeld || wasAiming)) {
+    // re-arm the plain booleans, same as the reload-continuation branch — but no
+    // ReloadADSHold::Begin(), since there's no reload to hold through.
+```
+`!isReloading` keeps this mutually exclusive with the reload-continuation branch above (a crouch
+toggle mid-reload still takes the reload path, unaffected). No `ReloadADSHold` engagement is needed
+here — unlike a reload, nothing about the viewmodel's pose or camera anchor actually changes, so
+there's no pose/anchor discontinuity to hold through, only the plain ADS booleans and the DoF
+systems' own state need protecting from the spurious churn.
+
+This accepts the same small, already-present imprecision the reload branch has: `adsHeld`/
+`wasAiming` can't perfectly distinguish "still aiming" from "just released this instant," so a
+genuine ADS release landing exactly inside the ~0.25s stance-transition window could be transiently
+misclassified as a continuation for a frame or two. Cosmetic at worst (the very next genuine exit
+event, once the window closes, tears it down normally) — no worse than the tolerance the reload
+branch already accepts for the identical ambiguity, so not worth a more elaborate disambiguation.
+
+As a second, independent layer of protection, `ViewmodelDoFShader::OnADSEnter()` was also made
+idempotent — a call while `s_adsActive` is already true is a no-op (doesn't restart the ramp or
+re-fire the focus pulse). This isn't strictly required if the branch above always perfectly
+suppresses the paired spurious Exit, but makes the Enter side robust to a duplicate/redundant
+Enter regardless of exact engine event ordering (whether a fresh `sightedStateEnter` fires before
+or after the deferred exit-task resolves), without needing to reason about that ordering at all.
 
 ### Other notable findings
 
@@ -1199,7 +1249,7 @@ consumers in this codebase, so widening when it goes true is safe.
 - **CQBAiming's Remember-mode contract.** `CQBAiming::OnADSEnter()` fires unconditionally on
   every `sightedStateEnter`, including reload-ADS-hold continuations — required by CQBAiming's
   Remember-mode contract ("reengage at sightedStateEnter"). This is the opposite of
-  `ViewmodelDoF::OnADSEnter()`, which must be skipped during a hold continuation (see above).
+  `ViewmodelDoFShader::OnADSEnter()`, which must be skipped during a hold continuation (see above).
 - **Power-armor climb-in leak.** The power-armor climb-in sequence fires `CameraOverrideStart`
   but never a matching `CameraOverrideStop`, which would leave `s_cameraOverrideActive` (and
   thus `IsIncapacitated()`/the pipboy fader) stuck `true` for as long as the player stays
@@ -1460,6 +1510,25 @@ assumes this distinction:
   that bone) — so `stanceProxy`'s smoothed crouch/lean motion genuinely reaches the real camera,
   and the viewmodel rides along naturally because vanilla renders `firstPerson3D` relative to
   wherever the real camera ends up.
+
+**Raw `NiCamera` axis convention** (confirmed by direct in-game testing, via ViewmodelDoFShader's
+now-removed geometric reticle-exclusion prototype — see its own git history for the full
+elimination process): a raw `NiCamera` object's `world.rotate` does NOT use the same local-axis
+convention as a plain skeletal bone. `CameraHooks.cpp`'s `GetRenderRotationFromNode` remap (bone
+convention: local X=right, Y=up, Z=backward) is specifically for the "Camera" BONE — applying it to
+`s_ptr_1stPersonCamera`'s own `world.rotate` instead produces a basis not aligned with the camera's
+true view direction (confirmed as the cause of a badly wrong world-to-screen projection, at first
+misdiagnosed as "this camera can't be used for firstPerson3D content at all"). The correct raw
+`NiCamera` convention, extracted directly with no remap (matching `ApplyScreenLock`'s own
+established, working use of `world.rotate`): **local X = forward, Z = right, Y = up** — right/up
+confirmed via yaw showing up as horizontal disc motion and pitch as vertical once assigned this way
+(swapped, i.e. Y=right/Z=up, produced yaw-as-vertical and pitch-as-horizontal instead). Also:
+`world.rotate`'s rows are not guaranteed unit length for a camera object the way they are for a
+bone — normalize before using them in any dot-product-based projection, or rotation will apply the
+correct direction at the wrong magnitude. A `GetViewmodelCameraTransform` helper built on this
+(self-consistent with `GetCurrentVerticalFovRad`'s FOV, which reads this same camera) existed and
+was deleted along with the feature that needed it — re-derive it from this section rather than
+re-discovering the axis convention from scratch.
 
 **Worked example** (confirmed by direct in-game testing): `InstabilityLayer.cpp` reads
 `GetWeaponNodeCamRelRenderPos`/`GetBarrelPoseDeviation` (the "Camera" bone / world-camera side)
@@ -2096,6 +2165,671 @@ own base stiffness/damping and scaling fractions:
   single large discontinuity from being read as real spring motion.
 - The pose-spring clamps (`kPoseSpring_MaxTransLen`, `kPoseSpring_MaxRotLen`) exist specifically to
   prevent the lowered/raised pose from clipping through the camera.
+
+---
+
+## ViewmodelDoFShader (`src/ViewmodelDoFShader.h`, `src/ViewmodelDoFShader.cpp`)
+
+Near-field viewmodel depth-of-field: a depth-threshold viewmodel/world mask, a real per-frame GPU
+min/max depth reduction over the visible viewmodel to find its near/far depth range, and a genuine
+hexagonal bokeh blur (Prep → CoC dilation → MRT Vertical+Diagonal → Rhombus composite), composited
+at Present time. Replaces the old `ViewmodelDoF.cpp` IMOD-based blur (`kEnabled = false` there, now
+removed). Source comments are kept short and point here — this section carries the full rationale
+and rejected-approach history for both the *rendering pipeline* (this half) and the *behavioral*
+layer built on top of it (ADS ramp, fire/focus pulses — further below).
+
+`OnADSEnter()` is idempotent (a no-op while `s_adsActive` is already true) specifically to harden
+against the crouch/stand spurious-Enter engine quirk — see `## AnimEventHook`'s "Stance-transition
+continuation" section for the full mechanism and the paired fix on the Exit side.
+
+### Depth-fade range: four rejected approaches before the per-frame min/max reduction
+
+The blur's near/far depth reference (`kFadeWindowCenterFraction`/`kFadeWindowWidthFraction` map
+onto this range) is a real GPU min/max reduction of `SceneDepth`, constrained to viewmodel-masked
+pixels and recomputed fresh every frame (`EnsureMinMaxChain`/`RenderFrame` in the .cpp,
+`ViewmodelDoFMinMaxReduce.hlsl`) — the same category of technique real engines use for HDR
+auto-exposure (min/max or histogram luminance reduction across the frame), just applied to depth
+and constrained to the mask. This is the fourth approach tried; the first three were each tried and
+rejected in turn:
+
+1. **A 2D screen-projected line between the "Weapon" and muzzle nodes.** Couldn't distinguish a
+   near sight post from a far one aligned on screen during precise ADS.
+2. **Real per-pixel depth compared against those same nodes' depths, sampled at their screen
+   projection.** Broken during ADS specifically, since those nodes routinely project outside the
+   visible viewport (the entire point of ADS is looking THROUGH the sights, not seeing the whole
+   gun on screen), so the sampler read unrelated content at the screen edge.
+3. **Hand-tuned "units" constants, and separately the found reticle node as a single focus point.**
+   Neither a systemic fix — per-weapon manual recalibration isn't reasonable to expect of an end
+   user, and not every weapon has a reticle node (even when one exists, it isn't necessarily the
+   nearest-to-camera part of the gun).
+4. **A screen-center "autofocus" single depth sample** — the standard technique real engines use
+   for gameplay DoF (e.g. Unity's built-in autofocus post-process). Rejected too: unstable as the
+   viewmodel sways (LookInertia, animations shift which part of the gun sits at the exact center
+   pixel frame to frame), and fundamentally unsound for this case anyway, since ADS exists so the
+   screen center shows the TARGET downrange, not the gun.
+
+A real per-frame min/max over the actual viewmodel mask has none of these problems: no node, no
+screen position, no manual calibration, stable under all viewmodel motion by construction (it's a
+property of the visible geometry itself, not of any single sample point).
+
+**Implementation**: `PSMain_First` (`ViewmodelDoFMinMaxReduce.hlsl`) reads full-resolution
+`SceneDepth` once and classifies each sample against the viewmodel/world threshold; a "world"
+sample is replaced with sentinel values (`+FLT_MAX` for the min side, `-FLT_MAX` for the max side)
+that can never win a `min()`/`max()` comparison against a real depth value, so a 2x2 block that's
+entirely world correctly propagates "no data here" rather than fabricating a fake range.
+`PSMain_Reduce` then combines 2x2 blocks of the previous level's already-sentinel-safe pairs for
+every subsequent halving down to 1x1 — `min(real, +inf)`/`max(real, -inf)` both resolve to the real
+value automatically, so sentinels combine correctly with no special case needed past the first
+pass. The chain uses ceiling-division halving (not a fixed power-of-two formula) so odd dimensions
+like 1920x1080 are handled exactly. `R32G32_FLOAT` (full float precision) is used throughout — the
+real depth signal here is numerically narrow, confirmed empirically that a lower-precision format
+would lose it.
+
+### Blur radius, not a sharp/blurred blend (`kGlobalBlurStrength`)
+
+An earlier version used `kGlobalBlurStrength` to lerp between the original and blurred color, which
+produced a "dry/wet" double-image look (a crisp viewmodel visibly cross-fading with a translucent
+blurred layer) that doesn't match how real optics work — a lens doesn't blend two images, its
+circle of confusion just grows continuously from zero. Scaling the blur RADIUS instead (always
+doing a full, unblended convolution at whatever radius that implies) reproduces the correct
+continuous sharp-to-blurred transition. `kGlobalBlurStrength` should stay at `1.0` for the intended
+photographic look — it exists as a tuning knob for testing, not something meant to be dialed down
+in the final experience.
+
+### Hexagonal bokeh blur: technique selection
+
+The blur itself is a genuine hexagonal bokeh filter (John White / Colin Barre-Brisebois, SIGGRAPH
+2011 — shipped in Battlefield 3 and Need For Speed: The Run; see colinbarrebrisebois.com's
+"Hexagonal Bokeh Blur Revisited" series), specifically the series' "improved 2-pass version" (Part
+2) rather than the basic 3-pass version (Part 1) an earlier revision of this pipeline implemented.
+Two earlier, different approaches were tried and rejected before landing on the hex filter at all:
+
+1. **A single-pass Poisson/golden-angle disc kernel**, sampled directly from full-resolution
+   SceneColor. Round and smooth in principle, but a fixed tap count spread over a large UV-space
+   radius under-samples the area and reads as grainy.
+2. **A progressively-downsampled level chain** — first a GPU-autogenerated mip chain (visibly
+   blocky/boxy, since a chain of plain box filters doesn't converge to round), then a Dual Kawase
+   downsample filter (fixed the boxiness, but converges toward a Gaussian-like smear by
+   construction — Kawase/box-blur pyramids are literally designed to approximate a Gaussian, not
+   bokeh — and separately read as visibly pixelated, since bilinear-interpolating between two
+   coarse, discretely-sized downsample levels can't reproduce a smooth continuous radius).
+
+The hexagonal filter fixes both: it runs at full resolution with a continuous per-pixel radius
+(`ViewmodelDoFPrep.hlsl`, `ViewmodelDoFHexBlur.hlsl` — no discrete levels to interpolate between, so
+no pixelation), and its three 120-degree-spaced directional averages form an actual hexagonal
+aperture shape (genuine bokeh) rather than a radially-symmetric Gaussian-like falloff — the same
+category of technique Unreal/Unity's own bokeh DoF implementations use, for the same
+graininess/shape reasons.
+
+**Pass breakdown**: `ViewmodelDoFHexBlur.hlsl`'s `VerticalDiagonalPS` is a single MRT pass computing
+the vertical (90°) and diagonal (-30°) directional averages independently off the same dilated
+source (the reference's Pass 1). `ViewmodelDoF.hlsl`'s `PSMain` is the reference's Pass 2
+("Rhomboid Blur"): it re-blurs the vertical output at -30° to form Rhombus1 and the diagonal output
+at -150° to form Rhombus2, then averages the two 50/50 into the final hexagon.
+
+**Half-sample-offset fix** (colinbarrebrisebois.com Part 4, "Managing Visual Artifacts: Rhombi
+Overlaps," quoting Battlefield 3's own rendering notes): without it, overlapping rhombi produce a
+double-brightening artifact in an upside-down Y shape. The reference applies this by starting its
+one-sided accumulation half a step off center; this project's kernel is centered/symmetric instead
+(kept so `kBlurRadiusUV`/the dilation's search-window sizing keep meaning "the full span this pixel
+blurs across," not "step size x sample count"), so the equivalent fix is the same half-a-step nudge
+applied on top of that centered span.
+
+**Alpha weighting**: each tap is weighted by its own alpha (`s.a`, that pixel's own blur radius),
+matching the reference's `BlurTexture()` exactly — this is the "scatter as gather" trick that keeps
+a sharp in-focus texel from visibly bleeding a hard edge into a nearby blurred region. An earlier
+revision floor-clamped this to `max(s.a, 0.02)` (a local deviation, not an upstream correction); a
+fully-sharp (zero CoC) neighbor now contributes zero weight, matching upstream.
+
+**Deliberately excluded**: sampling isn't filtered by gun-vs-world classification (an earlier
+"coverage-weighted reconstruction" version did, deliberately pulling only from nearby
+world-classified pixels — read like content-aware fill/inpainting rather than real defocus), and
+isn't reweighted by sample brightness (an earlier "highlight-boosted bokeh" version did, read as
+oversaturated). A real lens doesn't know or care what it's blurring — it just averages everything
+within its circle of confusion, weighted by each sample's own CoC, which is what keeps
+sharp/blurred regions from bleeding into each other and reproduces "thin objects vanish, thick
+objects stay visible" for free.
+
+### CoC silhouette dilation: distance-attenuated, not a flat max window
+
+The silhouette edge (viewmodel/world boundary) is softened by a real screen-space CoC dilation
+(`ViewmodelDoFDilate.hlsl`, between Prep and the hex blur — the standard technique per GPU Gems 3
+ch. 28, also used by Unreal/Unity's own DoF) rather than a per-pixel depth-threshold-proximity test.
+An earlier version tested how close a pixel's OWN depth was to the classification threshold (a
+`kMaskEdgeSoftness` band in raw depth units) — that couldn't actually soften the visible silhouette,
+since it tested depth proximity, not screen-space proximity to the gun's outline: an unrelated
+background prop sitting near that depth got spuriously blurred while true screen-adjacent
+background (often at a very different depth, e.g. open sky) got none.
+
+The dilation itself went through a second revision: the first cut took a flat max of every tap's
+CoC within a small fixed window (`kMaskEdgeSoftness` pixels, ~6 by default) — background pixels
+inside that window inherited the gun's FULL CoC radius unchanged, and a pixel one step outside got
+exactly 0. That's still a hard cliff, just relocated a few pixels away from the true silhouette
+(confirmed in-game: a hard edge persisted even with dilation enabled). The fix (GPU Gems 3 ch. 28's
+own dilation pseudocode): attenuate each tap's contribution by its distance from the pixel being
+written, `contribution = max(tapCoc - distance, 0)`. A source pixel with CoC radius R then dilates a
+perfectly linear ramp from R at distance 0 down to exactly 0 at distance R, with no artificial
+cutoff. Max (not average) across taps is still the right reduction — averaging would shrink the
+blurred region's effective radius at its edges instead of preserving it while ramping down.
+
+The search window is sized to this frame's true worst-case CoC (`blurStrength * blurRadiusUV *
+viewport width` — the real upper bound any pixel's radius can reach, since the depth fade factor is
+always ≤ 1), not a fixed window — a fixed 6px window couldn't reach far enough once the user-tunable
+blur radius exceeded it. `kMaskEdgeSoftness` was removed entirely once this became the window's sole
+driver: any tap beyond its own CoC radius always contributes exactly 0 via the formula above
+regardless of how much farther the search window extends, so a separate softness knob was
+mathematically inert (confirmed in-game — the old slider changed nothing on screen once distance
+attenuation landed).
+
+### Composite timing: Present-time writes, and the seven-attempt mid-pipeline investigation
+
+Composites at Present time — the only write mechanism that has, throughout this project's history,
+reliably shown up on screen at all. Getting here took a long chain of rejected approaches, all
+confirmed via in-game testing:
+
+- **A plain Present hook.** Correct writes, but composited after UI was already baked in, so UI
+  blurred too.
+- **A vtable hook on HUDMenu's `IMenu::PreDisplay`** to snapshot a pre-UI capture for diffing. The
+  capture landed too EARLY — before tonemap/color-grade/bloom — so the diff was dominated by that
+  later post-processing rather than actual UI, producing a flicker/smudge.
+- **Seven total attempts to write the composite directly into the game's own mid-pipeline render
+  targets**, after extensive Ghidra RE identified `DrawWorld::Render_UI`/`Imagespace`'s real tonemap
+  chain and render-target indices — various combinations of hook point (`Render_PreUI`'s tail,
+  `Render_UI`'s head, `Render_UI`'s tail) and render target index, including one (index 1)
+  cross-confirmed correct three independent ways via decompilation, and another (index 0) confirmed
+  to be exactly the buffer nothing downstream regenerates before UI draws. Every single one of those
+  seven write attempts produced ZERO visible result in-game, confirmed even for a trivial raw-D3D11
+  solid-color clear with no shader/masking logic involved at all — meaning the failure was about the
+  WRITE mechanism itself mid-pipeline, not about which target or timing was chosen. The exact root
+  cause was never isolated despite that thorough an elimination process.
+
+The current version keeps Present-time writing (the one mechanism that has ALWAYS worked, from the
+very first working version of this blur onward) but sources its blur from, and diffs against, a
+read-only capture taken earlier in the same frame — see "RESOLVED: UI mask replaced with
+`UI::ImageSpace_RenderMenus` before/after diff" below for how that capture point itself evolved.
+
+### Reticle exclusion: from geometric CPU projection to GPU draw-call identification
+
+A scope reticle isn't a UI element in FO4 — it's a textured node inside the viewmodel skeleton, so
+it goes through the same depth-masked pass as any other viewmodel geometry unless explicitly
+excluded. The first exclusion mechanism was geometric: `FindScopeAperture`, ported from MagnaScopes'
+`FindSTSAperture`, tried to CPU-project a scope node's world position to a screen-space exclusion
+disc. It went through five rounds of in-game-confirmed fixes — wrong anchor node, wrong camera
+entirely (world "Camera" bone vs. the genuinely separate viewmodel camera), wrong axis convention
+for a raw `NiCamera` vs. a skeletal bone, non-unit basis vectors, wrong depth anchor causing
+parallax errors under orbit-based weapon sway — and even after all of those, sizing remained
+fundamentally inconsistent across different scope NIFs (no single per-node multiplier generalizes)
+and a parallax mismatch persisted under LookInertia/fatigue-oscillator sway. Removed entirely.
+
+The replacement identifies the actual draw call that renders a scope's reticle and excludes exactly
+the pixels it touches (`HookedDrawIndexed`/`ResolveReticleNode`/`HookedRenderPreUI` in the .cpp) — no
+camera math, no world/screen projection, no per-scope size calibration. This identification method
+itself went through two attempts:
+
+1. **Hooking `BSBatchRenderer::Draw`** via a Ghidra/Address-Library-derived REL::ID (found via a live
+   RenderDoc capture — `f4se_loader.exe` direct-launched with "Hook into Children" so RenderDoc could
+   attach to the real `Fallout4.exe` child process, capturing an ADS frame with a scope reticle
+   visible, then walking that draw event's callstack with `Fallout4.pdb` loaded), matching by a raw
+   `*(BSRenderPass + 0x18)` geometry pointer. This crashed twice in-game — once from walking `->parent`
+   on an unvalidated pointer, once from a call arriving from an entirely unrelated function
+   (`DrawWorld::DeferredLightsImpl`) with a bogus argument, meaning the linker's identical-code-folding
+   had merged the hooked address with unrelated code — and even after being hardened against both
+   failures, the diff mask still came back completely black in-game, meaning it likely never correctly
+   identified a genuine reticle draw at all.
+2. **Hooking `ID3D11DeviceContext::DrawIndexed` directly** (a standard COM vtable write, no REL::ID or
+   undocumented engine offsets involved) and identifying the reticle by matching the currently-bound
+   vertex/index buffers' GPU identity against the reticle node's own TriShape descendants — the same
+   technique DCCStudios/MagnaScopes uses for its own STS reticle vertex-rescaling feature (a shipping,
+   tested mod solving an adjacent problem: it needs to find the reticle's own draw call to rewrite its
+   vertex buffer before the game submits it). This is the mechanism still in use.
+
+**GPU buffer identity fields** (`BSGraphicsShim` namespace in the .cpp) are read via raw offsets, not
+CommonLibF4's own wrapped accessors (`BSTriShape`/`BSGeometry` are forward-declared only in this
+project's vendored fork) — confirmed against DCCStudios/MagnaScopes' own vendored CommonLibF4 fork
+(`lib/commonlibf4/include/RE/B/{BSGeometry,BSGraphics,BSTriShape}.h}`), a shipping mod reading this
+exact same data, and cross-validated against this project's own vendored `NiAVObject`
+(`static_assert(sizeof(NiAVObject) == 0x120)`), which matches MagnaScopes' `BSGeometry` layout
+exactly (its own members start at `0x120`) — expected, since both forks describe the same compiled
+1.10.163 engine binary.
+
+### RESOLVED SEPARATE BUG: `DrawIndexed` hook silently reverted on some machines
+
+On at least one user's machine, with **neither ENB nor RenderDoc** attached, the `DrawIndexed` hook
+never fired at all — zero calls, confirmed via temporary info-level F4SE log counters, even during
+heavy 3D rendering and with the reticle node correctly resolving every frame. Attaching either ENB
+or RenderDoc made it start working, which pointed away from "wrong vtable slot" (both tools are
+themselves D3D11 interceptors, so their mere presence changing the outcome implicated *how* the
+hook was installed, not the game's own render sequence).
+
+**Root cause, confirmed via diagnostic logging:** the original implementation used a persistent
+vtable-slot overwrite (`VirtualProtect` + direct pointer write into `ctxVtbl[12]`, then leaving that
+pointer in place) — the same technique `OMSetRenderTargets`'s hook still uses. Logging showed the
+write itself succeeded immediately, but within a few seconds it silently reverted to the exact
+original, untouched function pointer, and stayed reverted for the rest of the session — while
+`OMSetRenderTargets`'s vtable slot, patched the identical way on the very same context object, was
+never touched. This means something in that environment specifically watches/restores the
+`DrawIndexed` vtable slot (a very plausible target, since it's one of the most common hook points
+for game overlays/cheats — Discord/Steam overlay, GeForce Experience, Windows Game Bar, RTSS, etc.
+are the leading suspects, though the exact culprit was never isolated and isn't something an end
+user should have to disable anyway).
+
+**Fix:** matched the technique DCCStudios/MagnaScopes itself uses for this exact function
+(`D3D::CreateAndEnableHook` in its own `hooking.cpp`) — resolve the real function's address from the
+vtable *once*, then install a genuine MinHook inline/trampoline hook on the function body, instead
+of leaving a modified pointer sitting in the vtable. A function-body patch is invisible to anything
+that only inspects/restores the vtable pointer value, since MinHook rewrites the target function's
+own prologue bytes instead. `OMSetRenderTargets` still uses the older vtable-write technique and
+happened to work fine in the tested environment, but carries the same latent fragility and could
+show the identical symptom on a different machine — worth converting to MinHook too if it's ever
+reported broken the same way. (This root-caused failure is also documented as the general D3D11
+vtable-hook caveat in the top-level CLAUDE.md's "Hooking Patterns" section.)
+
+### Behavioral parity with legacy ViewmodelDoF
+
+`ViewmodelDoF.cpp`/`.h` was the original `TESImageSpaceModifier`-based viewmodel DoF (`kEnabled =
+false` for its whole dormant life, then removed entirely once this shader system had full parity
+— see below). This shader system is the only one that has ever actually rendered anything. When
+it was first built it only replicated the *rendering* technique (real per-pixel depth masking +
+hex bokeh vs. an IMOD blur asset) — it had no behavior of its own, just a flat
+`kGlobalBlurStrength` applied whenever `RaiseSuppression::IsADSActive()`. The legacy system's
+ADS-entry ramp and fire/focus pulses had been validated in-game and were worth porting over;
+`OnFire()`/`OnADSEnter()`/`OnADSExit()` were added to mirror `ViewmodelDoF`'s functions exactly in
+shape, driven from the same call sites (`FireDeviationHook.cpp`, `AnimEventHook.cpp`) the
+legacy system's own `On*` calls used to sit next to, before those legacy calls and the legacy
+source files themselves were deleted as dead code.
+
+### What was deliberately NOT ported
+
+Three legacy behaviors existed specifically to work around IMOD limitations that don't apply to a
+shader-driven effect, and were dropped rather than ported:
+
+- **Zoom scaling.** The legacy system scaled blur strength by scope zoom magnification
+  (`(mag-1)/(kMaxZoomMagnification-1)`) because an IMOD has no way to know anything about the
+  viewmodel's actual on-screen depth range. This shader system's fade window
+  (`kFadeWindowCenterFraction`/`kFadeWindowWidthFraction`) is derived from a real per-frame GPU
+  min/max depth reduction over the actual masked geometry, so it already reads differently at
+  different zoom levels on its own — an explicit zoom multiplier would double up on an effect the
+  renderer already produces structurally.
+- **Separate hip-fire vs. ADS-fire pulse strengths.** `kHipfireBlurStrength`/`kADSFireStrength`
+  were two different constants (and, incidentally, two different IMOD assets) in the legacy
+  system, for taste reasons tied to that renderer. There's a single `kFireImpulseStrength` here
+  instead — no ADS/hip-fire branch.
+- **Suppressive-fire vignette gate.** `ViewmodelDoF::Tick()` zeroed all DoF strength whenever
+  `Flinch::GetVignetteLevel() > 0`, specifically to stop the IMOD blur from visually
+  stacking/conflicting with the radial-blur vignette IMOD. Two IMODs both distorting the screen at
+  once was the actual failure mode being avoided — this shader system composites at Present time
+  against whatever the vignette has already drawn, so there's no equivalent conflict to gate
+  against, and the gate was dropped entirely.
+
+### Combining persistent/fire/focus strength: additive, not multiplicative (bug history)
+
+The persistent (ADS-hold) blur, the fire pulse, and the focus pulse all contribute to one scalar
+`effectiveStrength` fed to a single blur pass — there's no risk of two separate blur *passes*
+stacking over the same pixels the way two IMODs could, since this is one shader parameter, one
+draw. An earlier version of this code still tried to avoid a *perceived* double-blur by making the
+fire/focus pulses **multipliers** on the persistent strength (`1.0 + impulseStrength *
+decayFactor`) whenever persistent DoF was active, falling back to flat addition only when it
+wasn't. This was wrong in practice: multiplying by `persistentStrength` while persistent DoF is
+still early in its own ramp-in (near 0 right at the moment of ADS entry) diluted the focus pulse to
+nearly nothing at exactly the moment it should be most visible — the reported symptom was "the ADS
+focus impulse seems to reduce blur strength when persistent DoF is enabled," which was really "the
+multiplier has almost nothing to multiply yet." Toggling persistent DoF off (which used the
+additive fallback) made the same pulse fully visible, confirming the multiplier was the problem,
+not the pulse strength itself.
+
+The fix: fire/focus pulses are unconditionally **additive** on top of `persistentStrength` (which
+is itself `0` whenever persistent DoF isn't active, so the formula degrades to a pure pulse in that
+case with no separate branch needed):
+```cpp
+const float persistentStrength = persistentActive ? kGlobalBlurStrength * rampFactor : 0.f;
+const float effectiveStrength = persistentStrength + kFireImpulseStrength * fireFactor + kADSFocusImpulse * focusFactor;
+```
+This is immediately visible regardless of how far the persistent ramp has progressed, and still
+satisfies the "every transient contribution decays fully to zero" invariant below — as
+`fireFactor`/`focusFactor` decay to 0, `effectiveStrength` settles back to exactly
+`persistentStrength`.
+
+### Fade-window-center rack-focus push (`kFadeWindowCenterFraction`)
+
+`fireFactor`/`focusFactor` (and combat pressure — see below) all feed one shared `pull` signal that
+drives two independent effects — the fade window push described here, and the reticle refocus
+reveal described further down — identically:
+```cpp
+const float combatPull = persistentActive ? combatPressure : 0.f;
+const float pull = (std::max)({ fireFactor, focusFactor, combatPull });
+const float effectiveFadeWindowCenter = kFadeWindowCenterFraction + (1.f - kFadeWindowCenterFraction) * pull;
+```
+`pull` pushes the fade window's center toward `1.0` (past the farthest visible viewmodel depth —
+i.e. the entire viewmodel reads as blurred, no sharp region at all) on firing, ADS entry, or high
+combat pressure, decaying back to the configured `kFadeWindowCenterFraction` as all three ease off,
+no separate timer. `std::max` rather than a sum — if more than one is active at once (e.g. firing
+right as ADS begins, or a firefight raising combat pressure while also firing) the push should
+still land at exactly `1.0`, not overshoot past it. The fire/focus terms apply regardless of
+persistent DoF's state (even a pure hip-fire pulse gets the push); `combatPull` is `0` whenever
+`persistentActive` is false, matching the blur-radius growth's own persistent-only gate below.
+
+### One shared duration (`kImpulseDecayDuration`) drives both ramps
+
+`rampFactor` (the persistent ADS blur's 0→target ramp-in) and `fireFactor` (the fire pulse's decay)
+both derive from the single `kImpulseDecayDuration` constant — `s_adsElapsed`/`kImpulseDecayDuration`
+for the former, `1.f - s_fireElapsed/kImpulseDecayDuration` for the latter. An earlier version used
+two separately-tuned constants (`kPersistentRampDuration` for the ADS ramp, `kImpulseDecayDuration`
+for the fire pulse only); consolidated since there was no actual design reason for the ADS-entry
+transition and the fire-pulse decay to run on different cadences — both represent "how long a
+transient DoF event takes to settle," and testing didn't surface a case wanting them to diverge.
+
+### `focusFactor` deliberately reuses the ramp timer, not its own
+
+The ADS-entry focus pulse's decay (`focusFactor = 1.f - rampFactor`) is *not* an independent timer
+— it's derived directly from `rampFactor` above. This is intentional: the focus pulse is meant to
+fade out exactly as the ADS-entry transition completes, in both the persistent-enabled and
+persistent-disabled cases, and tying it to a third, separately-tuned decay constant would let the
+two drift out of sync (e.g. the focus pulse finishing before or after the ramp visually settles).
+The fire pulse has no equivalent shared transition to reuse — shots can land at any point
+independent of an ADS transition — so it gets its own `s_fireElapsed` timer, sharing only the
+duration constant (see above), not the ramp state itself.
+
+### Every transient contribution decays fully to zero; only the persistent term holds
+
+`fireFactor` and `focusFactor` both decay strictly to `0` and never re-arm on their own, so their
+additive terms (`kFireImpulseStrength * fireFactor`, `kADSFocusImpulse * focusFactor`) decay to
+exactly `0` — leaving `effectiveStrength` at the bare `persistentStrength` (which is itself `0`
+when persistent DoF isn't active). Same for `pull` driving the fade-window-center push and the
+reticle refocus reveal: as `fireFactor`/`focusFactor`/`combatPull` all settle, it decays to `0`,
+leaving `effectiveFadeWindowCenter` at exactly the configured `kFadeWindowCenterFraction` and
+`reticleRevealFraction` at exactly `1.0` (fully protected). The persistent term (`kGlobalBlurStrength
+* rampFactor`) is the only
+one that holds steady indefinitely, for as long as `s_adsActive && kPersistentDoFEnabled` stay
+true — it only drops when that gate goes false (`OnADSExit()` or the toggle), never decaying on
+its own the way the transient terms do. This was a deliberate design requirement, not an
+incidental property of the formulas — get this wrong (e.g. give the persistent term its own decay)
+and the effect either fades out while ADS is still held, or a transient term stops fully
+relinquishing control back to the persistent baseline.
+
+### `s_adsElapsed`/`s_fireElapsed` tick unconditionally, before any early-return gate
+
+Both timers are advanced immediately after the frame's mandatory "runs every Present regardless of
+gate state" block (right next to the pre-existing `s_uiLayerCapturedThisFrame` reset, which
+documents the same failure mode) — specifically *before* the `kEnabled`/device/first-person gates
+that can make `RenderFrame()` return early on any given frame. If these timers only advanced on
+frames where the full pipeline ran, a gate flickering (e.g. `inFirstPerson` toggling briefly, or
+the device not yet attached during startup) would freeze `fireFactor`/`focusFactor` mid-decay at a
+stale value instead of continuing to decay them toward 0, violating the invariant above.
+
+### Combat-pressure-driven blur radius growth
+
+While persistent DoF is active, the blur *radius* (`kBlurRadiusUV`, not just strength) grows with
+`Flinch::GetCombatPressure()` (existing `[0,1]` combat-heat metric, decays at a fixed rate — see
+`Flinch.h`), scaled by `kCombatPressureBlurGrowth` (fraction of radius growth at 100% pressure).
+This has no legacy equivalent and wasn't possible under the old IMOD system at all — an IMOD's
+blur radius/kernel isn't a runtime-settable scalar the way a shader constant-buffer field is, so
+there was no way to drive it from an arbitrary gameplay signal like combat pressure. It's gated on
+`persistentActive` the same way the fire/focus multipliers are (no persistent base, no growth to
+apply) — it does not affect the additive-fallback path's radius.
+
+Combat pressure also feeds the shared `pull` signal described in "Fade-window-center rack-focus
+push" above — `combatPull = persistentActive ? combatPressure : 0.f`, hardcoded to a full 0-1 pull
+straight from `combatPressure` with no separate growth-constant tunable, deliberately matching how
+`fireFactor`/`focusFactor` themselves aren't scaled by an extra multiplier before feeding the same
+signal (giving combat pressure its own multiplier would be an inconsistent third convention). High
+combat pressure therefore pulls `pull` toward `1.0` the same way a fresh shot or ADS entry does,
+easing back down as `Flinch::GetCombatPressure()` itself decays — no separate timer needed, since
+combat pressure is already a live, self-decaying `[0,1]` signal. This applies identically to BOTH
+consumers of `pull` (the fade-window push here, and the reticle refocus reveal below) — combat
+pressure isn't special-cased out of either.
+
+### `kImpulseDecayDuration` is a new constant, not a direct port
+
+Unlike the ported strength constants (`kADSFocusImpulse` from `kADSFocusStrength`), the ramp/decay
+*timing* has no legacy source of truth to inherit even though the legacy system had a
+`kRampDuration` — the old system's fire/focus pulses relied on their IMOD assets' own opaque
+internal duration/curves, which don't exist in this pipeline, so their timing couldn't be ported at
+all. The current value (`1.5f`) and the persistent-ramp/fire-pulse consolidation onto this one
+constant (see above) have been tested in-game and should be treated as the settled defaults, not a
+placeholder guess.
+
+### Reticle refocus (`kReticleRefocusEnabled`)
+
+On the same shared `pull` signal as the fade-window push above (fire pulse, ADS focus pulse, AND
+combat pressure — none special-cased out), the reticle's own exclusion mask can be temporarily
+"given back" — its protection withdrawn as `pull` rises, then restored as `pull` decays — so the
+reticle itself reads as losing and regaining focus, not just the surrounding gun. This has no
+legacy equivalent: an IMOD has no notion of a reticle mask at all, so the concept only exists in
+this shader-based pipeline.
+
+`reticleRevealFraction = kReticleRefocusEnabled ? (1.f - pull) : 1.f` (`ViewmodelDoFShader.cpp`,
+reusing the exact same `pull` that drives the fade-window-center push) is threaded through as
+`g_reticleParams.z` to both `ViewmodelDoFPrep.hlsl` and `ViewmodelDoF.hlsl`, the same shared
+constant buffer already carrying `g_reticleParams.x`/`.y` (capture-valid flag, padding radius) to
+both passes:
+
+- **`ViewmodelDoFPrep.hlsl`**: instead of hard-zeroing `radiusPixels` for reticle-touched pixels
+  (this file's own header comment explains why the radius must be zeroed here, not just excluded at
+  composite time — otherwise neighboring blurred pixels sample the reticle's raw color at full
+  weight and visibly bleed it into the blur), it now `lerp`s toward zero by `reveal`. At `reveal=0`
+  the reticle's true, un-zeroed radius passes through unchanged — it participates in the blur
+  pipeline exactly like ordinary viewmodel geometry.
+- **`ViewmodelDoF.hlsl`**: the old hard `if (ReticleTouched(uv)) return originalColor;` early return
+  is replaced with computing the pixel's blur result unconditionally, then blending it toward
+  `originalColor` by `reveal` only for reticle-touched pixels. The explicit blend (not just relying
+  on Prep's zeroed radius reaching a `coc <= 0.05` fast path) still matters even at `reveal=1`:
+  `ViewmodelDoFDilate.hlsl`'s max-filter dilation can pull a nonzero CoC from a neighboring
+  non-reticle pixel back into this exact texel despite Prep zeroing this pixel's own radius, so the
+  explicit override is what actually guarantees "always sharp" at full reveal.
+- Debug-visualize mode 4 (reticle diff mask) is unaffected — it visualizes the mask's raw geometry,
+  not the reveal blend, so it always shows the mask's full configured footprint regardless of
+  `reveal`.
+
+`reveal` is `1.f` (today's always-fully-protected behavior) whenever the toggle is off, so leaving
+`kReticleRefocusEnabled = false` reproduces the pre-existing behavior exactly.
+
+### KNOWN LIMITATION: reticle mask incompatible with MagnaScopes' "Automatic STS Scopes" (not yet solved)
+
+(A separate MagnaScopes incompatibility, in the general UI mask rather than the reticle mask
+specifically, is documented further below and IS resolved — see "RESOLVED: UI mask replaced with
+`UI::ImageSpace_RenderMenus` before/after diff".)
+
+The reticle exclusion mask identifies "the reticle draw call" by GPU vertex/index-buffer identity
+(`HookedDrawIndexed` matching `s_reticleBufferIdentities`, collected once per frame from the scene's
+own `ReticleNode`/`Reticle:0` subtree — see that code's own top-of-section comment for why this
+technique replaced an earlier, crash-prone geometric approach), then diffs that draw's own
+before/after render-target snapshot to find exactly which pixels it touched. This works correctly for
+the ordinary case (with or without a scope mod that doesn't redirect the draw), but is currently
+**incompatible with DCCStudios/MagnaScopes' "Automatic STS Scopes" option**: with that feature active,
+the reticle goes unprotected from blur (visibly rendering underneath the MagnaScopes-drawn reticle),
+confirmed as still broken as of this writing.
+
+**Root cause, confirmed by reading MagnaScopes' own source** (`DCCStudios/MagnaScopes`,
+`src/hooking.cpp`) rather than inferred from symptoms: MagnaScopes' own `DrawIndexedHook` intercepts
+the reticle's real `DrawIndexed` call BEFORE calling down the hook chain, and on a match calls
+`BeginAutomaticSTSReticleLayerCapture`, which **rebinds the render target to a private, isolated
+capture texture** (`mAutomaticSTSReticleLayerTexture`, plus a second "white" coverage-mask variant) —
+same resolution as the real scene target, but a genuinely different resource — before letting the
+draw actually happen. By the time this file's own `HookedDrawIndexed` ever sees the call, the render
+target has ALREADY been switched to MagnaScopes' private texture, so every identity-matched capture
+this file takes is diffing an off-screen texture that gets composited back onto the real screen
+later via an *unrelated* draw call (`CompositeAutomaticSTSReticleLayer`, a generic full-screen
+triangle sampling that captured texture — or, in MagnaScopes' newer non-legacy pipeline, the
+structurally equivalent `RenderToReticleTextureNew`/`mRTShaderResourceView` step) — a draw that can
+never match `s_reticleBufferIdentities` at all, since it doesn't use the reticle's own mesh buffers.
+This also explains why disabling Automatic STS Scopes fixes it (MagnaScopes then never redirects the
+draw at all) and why iron sights are unaffected (no `ReticleNode` → the mechanism never engages).
+
+**Four attempted fixes, in order, all confirmed wrong by real in-game testing — recorded here so none
+of them get tried again without new evidence:**
+
+1. **Prefer the temporally-last identity-matched draw each frame**, on the theory that whichever draw
+   is last is the one actually composited on top. Produced a full-white mask: the diff window still
+   spanned from the very first identity-matched draw's `pre` (captured long before MagnaScopes' own
+   intervening lens-compositing sequence) to the last draw's `post`, reading almost the entire frame
+   as "touched."
+2. **Track render-target-rebind "generations" with a fixed gap threshold**, restarting the diff window
+   only after a large-enough gap. Produced a full-black mask: real captured log data showed MagnaScopes
+   issues several closely-spaced identity-matched draws per frame (small gaps, correctly unioned) —
+   but the very last of them turned out to be an incidental, visually-inert capture, not the real one,
+   so "always prefer last" (even gap-aware) still picked the wrong draw.
+3. **Classify each match by comparing its render target against a "confirmed main scene color"
+   resource**, tracked via `HookedOMSetRenderTargets`, diffing directly on a match and only tracking a
+   "composite candidate" (via a new `PSSetShaderResources` hook watching for that candidate being
+   sampled back in later) on a mismatch. Verified structurally sound against MagnaScopes' source (the
+   private layer texture only ever gets consumed via a later `PSSetShaderResources` bind, exactly as
+   this design expected) — but every way of establishing "confirmed main scene color" broke on real
+   hardware: updating it on every dimension-matching depth-buffer bind let MagnaScopes' own redirect
+   (which deliberately reuses the same real depth buffer while swapping color) silently corrupt the
+   tracked value; only updating it when the depth resource itself changed then broke the plain,
+   no-scope-mod case, because the game apparently rotates between more than one legitimate color
+   buffer bound against the same long-lived depth buffer across frames; locking to only the first
+   dimension-matching bind of each frame (re-learned fresh every frame) *still* didn't restore the
+   plain case — meaning the underlying assumption that "the first dimension-matching bind of the frame
+   is always the correct one, before any reticle drawing" does not hold for this engine's actual render
+   sequence, for reasons not yet isolated.
+
+**Current state: reverted entirely to the plain, single-technique mechanism** (`HookedDrawIndexed`
+just diffs whichever identity-matched draw it sees directly — first `pre` this frame, every match
+recaptures `post` — no classification, no composite-detection, no extra hooks). This is the same
+mechanism proven correct for every case except MagnaScopes' Automatic STS Scopes, and is the safe
+baseline: it does not regress the ordinary case the way each attempted fix above did.
+
+**A fifth fix has been implemented, pending in-game confirmation** (not yet declared resolved — three
+of the four attempts above each looked sound and still failed real testing, so this section stays
+open until confirmed the same way). Unlike the previous four, this one is grounded in two things none
+of the earlier attempts had: a live RenderDoc capture of the actual bind sequence (confirmed the
+composite draw's own output render target's parent resource IS the swapchain backbuffer, and that its
+callstack — `HookedDrawIndexed`'s NOT-a-match branch — proves buffer-identity matching was never going
+to catch it, since MagnaScopes rewrites the reticle's vertex/index buffers for this draw), and a direct
+read of MagnaScopes' own source (`DCCStudios/MagnaScopes`, `hooking.cpp` + `ScopeEffect_PS.hlsl`)
+confirming its actual mechanism: capture into a private texture pair (`mAutomaticSTSReticleLayerTexture`
++ a "white" companion), then read that SAME pair back later as pixel-shader inputs in whichever
+composite draw is active for the current pipeline (`CompositeAutomaticSTSReticleLayer` for legacy,
+`ScopeEffect_PS`'s `tBACKBUFFER`/`ReticleTex` sampling for the new pipeline) — always together, always
+read back, in every path examined.
+
+**The fix**: `s_reticleRedirectResource` (`ViewmodelDoFShader.cpp`) remembers exactly which GPU
+resource the identity-matched capture wrote to this frame. A new hook on
+`ID3D11DeviceContext::PSSetShaderResources` (`HookedPSSetShaderResources`, vtable slot 8, MinHook —
+same technique as `DrawIndexed`'s own hook, on the theory that any hot D3D11 entry point could see the
+same overlay-software interference documented below, not because of any confirmed evidence for this
+specific one) watches for ANY later draw reading that exact resource back as a shader input, regardless
+of slot, name, or which pipeline variant MagnaScopes is running. When found, `HookedDrawIndexed` (a new
+branch, checked before the existing identity-match logic) snapshots THAT draw's own render target
+before/after into a separate `s_reticleComposePreTex`/`PostTex` pair, and `RenderFrame` prefers that
+capture over the identity-matched one whenever it was found. This is narrower than any of the four
+failed attempts — it tracks one already-known, concrete resource identity per frame rather than trying
+to infer a generic "confirmed main scene color" — and is a no-op in the ordinary, non-MagnaScopes case
+(nothing ever reads the real reticle target back that way), so it can't regress the plain case the
+earlier attempts each broke in a different way.
+
+**Debug overlay**: a new "MagnaScopes redirect composite draw found" flag (`reticleComposeDrawFound`)
+next to the existing reticle-mask flags — should read YES whenever Automatic STS Scopes is active and
+the fix engaged.
+
+**First real-world test confirmed the fix works for MagnaScopes, but also surfaced a genuine
+regression in the PLAIN (non-MagnaScopes) case** — the reticle mask went all-white, killing the blur
+entirely for ordinary scoped/iron-sighted weapons. Root cause: the claim above ("a no-op in the
+ordinary, non-redirected case") was wrong. In the plain case, `s_reticleRedirectResource` is just the
+frame's genuine main scene color — and other unrelated systems (screen-space reflections, glass/water
+refraction, any post-process reading scene color) can very plausibly sample that same resource later
+in the same frame, which `HookedPSSetShaderResources` then misidentified as MagnaScopes reading back
+its redirect. **Fix**: `HookedDrawIndexed`'s `s_reticleComposePending` branch now additionally requires
+the candidate draw's render target to be literally the swapchain's own backbuffer resource (via
+`IDXGISwapChain::GetBuffer(0, ...)` pointer-identity comparison) before accepting it as the real
+composite — confirmed via RenderDoc that both of MagnaScopes' real composite paths write there, and a
+plain mid-frame effects pass reading scene color essentially never does. This is what actually makes
+the mechanism a no-op in the plain case, not the resource-tracking by itself. Still pending in-game
+re-confirmation of both cases together.
+
+### RESOLVED SEPARATE BUG: `HookedDrawIndexed` never fired at all in some environments
+
+Same bug as "RESOLVED SEPARATE BUG: `DrawIndexed` hook silently reverted on some machines" further
+up this section — see there for the full root cause and fix (persistent vtable-slot overwrite
+silently reverted by overlay/capture software; fixed by switching to a MinHook function-body patch).
+At the time this was diagnosed, the now-removed `BSImagespaceShaderHUDGlassCopy::Render` vtable
+hook (see the next section) used the same vtable-write technique and carried the identical latent
+fragility, though it was never itself reported broken this way.
+
+### RESOLVED: UI mask replaced with `UI::ImageSpace_RenderMenus` before/after diff
+
+The reticle-mask MagnaScopes incompatibility above is a separate, still-open problem — this section
+covers a DIFFERENT MagnaScopes incompatibility that was in the file's general UI-exclusion mechanism
+(not the reticle-specific one), now fixed.
+
+**Symptom, as originally reported:** with DCCStudios/MagnaScopes' "Automatic STS Scopes" active, its
+scope-disc composite (the magnified view MagnaScopes draws over the scope lens) got masked OUT of the
+blur — i.e. treated as "UI touched, don't blur" — when it isn't UI at all. Toggling Automatic STS
+Scopes off restored correct behavior, and non-scoped weapons were unaffected.
+
+**Root cause, confirmed via a live RenderDoc capture this session** (`f4se_loader.exe` direct-launched
+with "Hook into Children", `GunsAreHeavy.pdb` and a genuine, GUID-verified `Fallout4.pdb` both
+resolved for readable callstacks): the file's UI mask used to work by capturing a "pre-UI" snapshot of
+render target 0 at `DrawWorld::Render_UI`'s tail, then — at Present time — diffing that snapshot
+against the actual, fully-composited backbuffer; anywhere the two differed was assumed to be "UI" and
+protected from blur. The capture confirmed MagnaScopes' scope-disc composite draw (`DrawIndexed`,
+callstack rooted in `MagnaScope.dll`) writes DIRECTLY to the swapchain backbuffer (`Render Target View
+40500`'s parent resource is `Swapchain Image 35`, confirmed via RenderDoc's Resource Inspector) at an
+event ID *after* the pre-UI snapshot's own `CopyResource` call in the same frame. The diff mechanism
+has no way to distinguish "real UI drew here" from "literally anything drew here after this
+timestamp" — MagnaScopes' composite falls in the same timing window real UI is expected to occupy, so
+it got misclassified the same way real UI would. This was a genuine architectural weakness of the
+pre-UI/Present *timing* diff, not a bug specific to MagnaScopes — any other mod's D3D11 work landing
+in that same window would trigger the identical false positive.
+
+**Same capture also caught an unrelated, independent bug**: the file's second UI-detection signal
+(`UILayer`, reading whatever `BSImagespaceShaderHUDGlassCopy::Render` bound as its own pixel-shader
+input, added specifically because the pre-UI/Present diff missed always-on HUD entirely) was showing
+"traced" artifacts — multiple simultaneous compass ticks and quest-marker icons from camera positions
+hundreds-to-thousands of frames in the past, all in one single frame's capture. Consistent with reading
+whatever ambient content happened to sit in a shared scene-color resource at one sample point, not a
+genuine per-frame delta. (Ruled out: GPU frame-generation/upscaler ghosting — that class of artifact
+trails by single-digit frames, not hundreds-to-thousands.)
+
+**Fix: replaced BOTH mechanisms with one genuine before/after diff**, mirroring the same
+"identify the actual draw, snapshot its own render target before and after" principle the reticle
+mask (`HookedDrawIndexed`, above) already used successfully. Ghidra RE this session (`Real_Fallout4`
+project, named symbols) found the real engine function that composites gameplay Scaleform UI:
+`UI::ImageSpace_RenderMenus` (REL::ID 337550 / offset `0x20438F0`), called from
+`Interface3D::Renderer::RenderPrepassesAndMenus`. Confirmed via disassembly of its one real call site
+to be a non-static `UI` member taking three real register args (RCX=`RE::UI*`, RDX=`BSFixedString*`
+naming the calling `Interface3D::Renderer`, R8B=`bool`) — NOT the no-arg shape `Render_UI`/
+`Render_PreUI` use; getting this wrong would have been a crash, not a logic bug.
+
+This single function fires **once per enabled renderer per pass**, not once per frame — confirmed via
+real F4SE debug-log output from one full play session (ADS, Pipboy, HUD all exercised): four distinct
+renderer names appeared (`FlatScreenModel`, `BackgroundScreenModel`, `HUDScreenModel`, `PipboyMenu`).
+Critically, `FlatScreenModel`/`BackgroundScreenModel`/`HUDScreenModel` all shared the exact same render
+target (matching the swapchain backbuffer's own 1920x1080 dimensions in that session), while
+`PipboyMenu` rendered to its own separate, smaller offscreen target (876x700) — matching the function's
+own decompiled body, which does NOT call `UI::ScreenSpace_SetRenderTarget` the way the *other*
+menu-stack compositor, `UI::ScreenSpace_RenderMenus` (REL::ID 230711 / offset `0x2043A80`, also found
+this session but deliberately NOT hooked — see below), does; it composites into whatever target its
+caller already bound for that specific renderer.
+
+`HookedImageSpaceRenderMenus` (`ViewmodelDoFShader.cpp`) therefore filters by comparing the resolved
+render target's dimensions against the swapchain's own backbuffer size — no renderer-name string
+matching needed at all, which naturally includes Flat/Background/HUDScreenModel and excludes
+PipboyMenu, and stays robust to other HUD mods/replacers registering additional same-target renderers
+under different names. The first matching call each frame captures "pre" (before any of this frame's
+real gameplay UI compositing began); every matching call re-captures "post" (last write wins), so the
+pair brackets the union of everything drawn across however many renderers/calls happened that frame.
+Only ever reads render-target state via plain, read-only `OMGetRenderTargets` calls, both before and
+after letting the original run — never `BSGraphics::RenderTargetManager::SetCurrentRenderTarget` with
+an unvalidated index, which is what actually crashed once before (see the "RESOLVED SEPARATE BUG"
+section above `BindMainSceneColorTarget`'s own retirement) — so even an imprecise read here degrades
+to a slightly-wrong mask, never a crash.
+
+**Deliberately out of scope: `UI::ScreenSpace_RenderMenus`** (the console/Pipboy-adjacent menu-stack
+compositor) was found and fully characterized this session but never wired up — this project's owner
+explicitly does not want the console protected from blur, and Pipboy in FO4 renders as arm-mounted
+Interface3D geometry rather than a screen-space overlay this mechanism could meaningfully protect
+anyway. If a future need arises to also bracket that function, its signature and call-site behavior
+are already documented in this session's investigation (not repeated here since unused) — the same
+before/after-diff pattern above would apply directly.
+
+**Removed entirely as a result**: `BindMainSceneColorTarget`, the `DrawWorld::Render_UI` MinHook +
+`CapturePreUISceneColor`, and the `BSImagespaceShaderHUDGlassCopy::Render` vtable hook +
+`HookedRenderHUDGlassCopy` — all superseded, all dead code once the replacement was wired in. See
+`ViewmodelDoFShader.cpp`'s retired-mechanisms comment (above `ResolveReticleNode`) for what's still
+worth remembering from `BindMainSceneColorTarget`'s history even though the function itself is gone
+(don't call `SetCurrentRenderTarget` with an unvalidated index — confirmed to crash once).
 
 ---
 

@@ -9,7 +9,7 @@
 #include "RaiseSuppression.h"
 #include "AdrenalineJitter.h"
 #include "CameraHooks.h"
-#include "ViewmodelDoF.h"
+#include "ViewmodelDoFShader.h"
 #include "MathUtils.h"
 
 // Hooks RE::ObjectRefHandle fn(RE::ProjectileLaunchData*) at REL::ID 0x16292E via MinHook
@@ -76,7 +76,7 @@ namespace
 					ProcRecoil::Fire();
 					RaiseSuppression::OnFire();   // must run before GetTotalDeviationMatrix below
 					AdrenalineJitter::OnFire();
-					ViewmodelDoF::OnFire();
+					ViewmodelDoFShader::OnFire();
 					InertiaUpdate::GetTotalDeviationMatrix(s_cachedDeviationRotate);
 				}
 

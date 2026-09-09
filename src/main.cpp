@@ -27,7 +27,6 @@
 #include "FidgetSound.h"
 #include "AdrenalineJitter.h"
 #include "ProximityBrace.h"
-#include "ViewmodelDoF.h"
 #include "LimbPainOverride.h"
 #include "WeaponDrift.h"
 #include "JumpImpulse.h"
@@ -36,6 +35,7 @@
 #include "WetShiver.h"
 #include "ReloadADSHold.h"
 #include "DebugOverlay.h"
+#include "ViewmodelDoFShader.h"
 
 
 // ============================================================
@@ -91,7 +91,6 @@ namespace
 			ProximityLower::Install();
 			RelaxedLower::Install();
 			Flinch::Install();
-			ViewmodelDoF::Initialize();
 			VignetteOverlay::Install();
 			LimbPainOverride::Install();
 			FidgetSound::Install();
@@ -137,6 +136,12 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
 #ifdef GUNSAREHEAVY_OVERLAY
 	F4SE::AllocTrampoline(14);
 	DebugOverlay::Install();
+	// Also installs the Render_PreUI hook driving RenderFrame() — needed in both build types even
+	// though DebugOverlay owns device-creation here (see ViewmodelDoFShader.h).
+	ViewmodelDoFShader::Install();
+#else
+	F4SE::AllocTrampoline(14);
+	ViewmodelDoFShader::Install();
 #endif
 
 	return true;

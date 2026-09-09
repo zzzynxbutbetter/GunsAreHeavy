@@ -13,7 +13,8 @@ namespace CameraHooks
 	RE::NiPoint3 GetWeaponNodeCamRelRenderPos();
 
 	// Reflects every rotation baked into the live skeleton bone (lean, stance/bodycam lag),
-	// unlike player->data.angle (yaw/pitch only). Zero until the Camera bone resolves.
+	// unlike player->data.angle (yaw/pitch only). Zero until the Camera bone resolves. This is the
+	// "Camera" bone, not s_ptr_1stPersonCamera — see ARCHITECTURE.md#CameraHooks ("Camera identity").
 	void GetRenderCameraTransform(RE::NiPoint3& outPos, RE::NiPoint3& outFwd, RE::NiPoint3& outRight, RE::NiPoint3& outUp);
 
 	// Roll/pitch/yaw radians vs. the captured neutral "ready" pose (GetCameraRotationMatrix
@@ -28,6 +29,9 @@ namespace CameraHooks
 	// Live vertical FOV, read from the NiCamera frustum — reflects live ADS/scope zoom, unlike
 	// the ini-only fFOV1stPerson setting. 0 before the camera/frustum resolves.
 	float GetCurrentVerticalFovRad();
+
+	// Viewmodel camera's own near/far clip (game units). False, outputs untouched, before resolved.
+	bool GetViewmodelCameraFrustum(float& outNear, float& outFar);
 
 	bool IsSprintTracking();
 	bool IsSprintExiting();

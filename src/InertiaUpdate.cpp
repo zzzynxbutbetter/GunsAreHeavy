@@ -24,7 +24,6 @@
 #include "ClipSpeed.h"
 #include "ProcRecoil.h"
 #include "TransitionTuning.h"
-#include "ViewmodelDoF.h"
 #include "WeaponDrift.h"
 #include "JumpImpulse.h"
 #include "LeanPositioning.h"
@@ -422,7 +421,6 @@ namespace
 
 			if (!AnimEventHook::IsMeleeEquipped()) {
 				RaiseSuppression::Tick(dtClamped);
-				ViewmodelDoF::Tick(dtClamped);
 				FatigueOscillator::Tick(dtClamped, s_proceduralSwayTrans, s_proceduralSwayRot);
 				InstabilityLayer::Tick(dtClamped);
 				InstabilityLayer::GetOscillationTransform(s_instabilityOscTrans, s_instabilityOscRot);

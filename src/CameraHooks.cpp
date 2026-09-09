@@ -1332,6 +1332,17 @@ namespace CameraHooks
 	float         GetCurrentLeanRollRad()       { return s_currentLeanRollRad; }
 	float         GetSmoothedLeanRollRad()      { return s_smoothedLeanRollRad; }
 
+	bool GetViewmodelCameraFrustum(float& outNear, float& outFar)
+	{
+		auto* cam = *s_ptr_1stPersonCamera;
+		if (!cam) return false;
+		auto* niCam = reinterpret_cast<RE::NiCamera*>(cam);
+		if (!niCam || niCam->frustum.fNear <= 0.001f) return false;
+		outNear = niCam->frustum.fNear;
+		outFar  = niCam->frustum.fFar;
+		return true;
+	}
+
 	bool  IsSprintTracking()    { return SprintTransition::IsTracking(); }
 	bool  IsSprintExiting()     { return SprintTransition::IsExiting(); }
 	float GetSprintCurveTimer() { return SprintTransition::GetCurveTimer(); }
