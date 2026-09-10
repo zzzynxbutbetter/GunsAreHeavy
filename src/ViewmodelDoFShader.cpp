@@ -8,8 +8,10 @@
 #include <wrl/client.h>
 #include <MinHook.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <vector>
 
@@ -115,6 +117,236 @@ namespace
 	static UINT                             s_reticleComposeTexW = 0, s_reticleComposeTexH = 0;
 	static DXGI_FORMAT                      s_reticleComposeTexFormat = DXGI_FORMAT_UNKNOWN;
 
+	// Second-pass background capture (viewmodel hidden) — see ARCHITECTURE.md#ViewmodelDoFShader.
+	static ComPtr<ID3D11Texture2D>          s_backgroundColorTex;
+	static ComPtr<ID3D11ShaderResourceView> s_backgroundColorSRV;
+	static UINT                             s_backgroundColorTexW = 0, s_backgroundColorTexH = 0;
+	static DXGI_FORMAT                      s_backgroundColorTexFormat = DXGI_FORMAT_UNKNOWN;
+	static bool                             s_backgroundCapturedThisFrame = false;
+
+	// TEMPORARY (see HookedMainRenderSetup below): 0 = background pass's MainRenderSetup call this
+	// frame, 1 = real pass's. Reset at the top of HookedRenderPreUI.
+	static int s_mainRenderSetupCallIndexThisFrame = 0;
+
+	// Whether the double-invocation is happening THIS frame — see ARCHITECTURE.md#ViewmodelDoFShader.
+	static bool s_seeThroughCaptureActiveThisFrame = false;
+
+	// Motion-vector G-buffer target (RT index 32, R16G16_FLOAT), grabbed from MainRenderSetup since
+	// it's no longer the bound RTV by the time MergeSeeThroughBackground runs.
+	static ComPtr<ID3D11RenderTargetView> s_motionVectorRTV;
+	static UINT                           s_motionVectorW = 0, s_motionVectorH = 0;
+	static DXGI_FORMAT                    s_motionVectorFormat = DXGI_FORMAT_UNKNOWN;
+	constexpr int kMotionVectorSlotCandidate = 5;
+
+	// Pre-tonemap see-through background merge — own state, independent of the Present-time
+	// composite's (runs earlier, inside Render_PreUI).
+	static ComPtr<ID3D11VertexShader>       s_mergeVS;
+	static ComPtr<ID3D11PixelShader>        s_mergePS;
+	static ComPtr<ID3D11Buffer>             s_mergeCB;
+	static ComPtr<ID3D11BlendState>         s_mergeBlendState;   // alpha blend: SRC_ALPHA/INV_SRC_ALPHA
+	static ComPtr<ID3D11RasterizerState>    s_mergeRasterState;  // explicit ScissorEnable=FALSE — see ARCHITECTURE.md's rasterizer-state lesson
+	static ComPtr<ID3D11SamplerState>       s_mergeSampler;      // point
+	static bool                             s_mergeShadersReady = false;
+	static bool                             s_mergeShadersFailed = false;
+	static ComPtr<ID3D11Texture2D>          s_mergeDepthTex;
+	static ComPtr<ID3D11ShaderResourceView> s_mergeDepthSRV;
+	static UINT                             s_mergeDepthW = 0, s_mergeDepthH = 0;
+	static DXGI_FORMAT                      s_mergeDepthTypeless = DXGI_FORMAT_UNKNOWN;
+
+	struct MergeCBData
+	{
+		float params[4];     // x = rawDepthThreshold, y = kSeeThroughCenterRadiusUV, z = kSeeThroughCenterFalloffExponent, w = 1.0 for debug-vis-mode-5 fullscreen override
+		float fadeParams[4]; // x = kFadeWindowCenterFraction, y = kFadeWindowWidthFraction, z = 1.0 if reticle diff mask valid this frame, w unused
+	};
+
+	// DrawWorld::Set1stPersonEnable_bool_ — toggles viewmodel submission for the background pass.
+	static std::uintptr_t g_setFirstPersonEnabledAddr = 0;
+
+	void ResolveSetFirstPersonEnabledAddr()
+	{
+		if (g_setFirstPersonEnabledAddr) return;
+		constexpr REL::ID kSetFirstPersonEnabledID{ 225348 };
+		g_setFirstPersonEnabledAddr = REL::Relocation<std::uintptr_t>{ kSetFirstPersonEnabledID }.address();
+		if (g_setFirstPersonEnabledAddr) {
+			F4SE::log::info("ViewmodelDoFShader: DrawWorld::Set1stPersonEnable_bool_ resolved at {:016X}", g_setFirstPersonEnabledAddr);
+		} else {
+			F4SE::log::error("ViewmodelDoFShader: DrawWorld::Set1stPersonEnable_bool_ failed to resolve (REL::ID 225348) — see-through capture disabled");
+		}
+	}
+
+	void SetFirstPersonEnabled(bool a_enabled)
+	{
+		if (!g_setFirstPersonEnabledAddr) return;
+		reinterpret_cast<void(*)(bool)>(g_setFirstPersonEnabledAddr)(a_enabled);
+	}
+
+	// RE::ShadowSceneNode/RE::BSLight — not exposed by vendored CommonLibF4. Offsets confirmed via
+	// Ghidra. See ARCHITECTURE.md#ViewmodelDoFShader.
+	namespace ShadowSceneNodeShim
+	{
+		// Three light-type lists, each an array-pointer field immediately followed (+0x10) by a
+		// uint16 visible-count field. Array elements are plain 8-byte BSLight*.
+		constexpr std::ptrdiff_t kNonShadowArrayOffset = 0x158;
+		constexpr std::ptrdiff_t kNonShadowCountOffset = 0x168;
+		constexpr std::ptrdiff_t kShadowArrayOffset    = 0x170;
+		constexpr std::ptrdiff_t kShadowCountOffset    = 0x180;
+		constexpr std::ptrdiff_t kAmbientArrayOffset   = 0x188;
+		constexpr std::ptrdiff_t kAmbientCountOffset   = 0x198;
+
+		// BSLight's frustum-cull field — a 32-bit dword (confirmed via raw disassembly, not just
+		// decompiler typing). 0 = unculled/visible; 0xFF (and, in some paths, 0xFE) = culled.
+		constexpr std::ptrdiff_t kFrustumCullOffset = 0x18;
+
+		// Sanity cap — defensive only; a real light list is never anywhere near this large.
+		constexpr std::uint16_t kMaxLightsPerList = 2048;
+	}
+
+	// ShadowSceneNode singleton — REL::ID(879298), a global RE::ShadowSceneNode** (dereference once
+	// for the live instance).
+	static std::uintptr_t g_shadowSceneNodeSingletonAddr = 0;
+
+	void ResolveShadowSceneNodeSingletonAddr()
+	{
+		if (g_shadowSceneNodeSingletonAddr) return;
+		constexpr REL::ID kShadowSceneNodeSingletonID{ 879298 };
+		g_shadowSceneNodeSingletonAddr = REL::Relocation<std::uintptr_t>{ kShadowSceneNodeSingletonID }.address();
+		if (g_shadowSceneNodeSingletonAddr) {
+			F4SE::log::info("ViewmodelDoFShader: ShadowSceneNode singleton resolved at {:016X}", g_shadowSceneNodeSingletonAddr);
+		} else {
+			F4SE::log::error("ViewmodelDoFShader: ShadowSceneNode singleton failed to resolve (REL::ID 879298) — light force-unmask disabled");
+		}
+	}
+
+	std::byte* GetShadowSceneNode()
+	{
+		if (!g_shadowSceneNodeSingletonAddr) return nullptr;
+		return *reinterpret_cast<std::byte**>(g_shadowSceneNodeSingletonAddr);
+	}
+
+	// Backup/restore for ShadowSceneNodeShim::kFrustumCullOffset — see ForceUnmaskAllLights below.
+	struct LightCullBackupEntry
+	{
+		std::byte*    lightPtr;
+		std::uint32_t originalCullValue;
+	};
+	static std::vector<LightCullBackupEntry> s_lightCullBackup;
+
+	// ShadowSceneNode's three visible-light COUNTERS — DeferredLightsImpl's per-list loop bound.
+	struct LightCountBackup
+	{
+		std::uint16_t nonShadow = 0, shadow = 0, ambient = 0;
+	};
+	static LightCountBackup s_lightCountBackup;
+
+	// Backs up then zeroes every light's frustum-cull field + the three counters. Pair with
+	// RestoreLightCullStates(). Called from HookedDeferredLightsImpl.
+	void ForceUnmaskAllLights()
+	{
+		s_lightCullBackup.clear();
+
+		auto* ssn = GetShadowSceneNode();
+		if (!ssn) return;
+
+		s_lightCountBackup.nonShadow = *reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kNonShadowCountOffset);
+		s_lightCountBackup.shadow    = *reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kShadowCountOffset);
+		s_lightCountBackup.ambient   = *reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kAmbientCountOffset);
+
+		auto processList = [ssn](std::ptrdiff_t a_arrayOffset, std::ptrdiff_t a_countOffset) {
+			auto* arrayPtr = *reinterpret_cast<std::byte**>(ssn + a_arrayOffset);
+			const auto count = (std::min)(*reinterpret_cast<std::uint16_t*>(ssn + a_countOffset), ShadowSceneNodeShim::kMaxLightsPerList);
+			if (!arrayPtr) return;
+
+			for (std::uint16_t i = 0; i < count; ++i) {
+				auto* lightPtr = *reinterpret_cast<std::byte**>(arrayPtr + i * sizeof(void*));
+				if (!lightPtr) continue;
+				auto* cullField = reinterpret_cast<std::uint32_t*>(lightPtr + ShadowSceneNodeShim::kFrustumCullOffset);
+				s_lightCullBackup.push_back({ lightPtr, *cullField });
+				*cullField = 0;
+			}
+		};
+
+		processList(ShadowSceneNodeShim::kNonShadowArrayOffset, ShadowSceneNodeShim::kNonShadowCountOffset);
+		processList(ShadowSceneNodeShim::kShadowArrayOffset, ShadowSceneNodeShim::kShadowCountOffset);
+		processList(ShadowSceneNodeShim::kAmbientArrayOffset, ShadowSceneNodeShim::kAmbientCountOffset);
+	}
+
+	// Directional-ambient color state — two flat NiColor[3][2] arrays, resolved via Ghidra.
+	namespace AmbientColorShim
+	{
+		constexpr std::size_t kColorArrayBytes = 0x48; // NiColor[3][2] — 18 floats
+	}
+
+	static std::uintptr_t g_directionalAmbientColorsAddr = 0;
+	static std::uintptr_t g_localDirectionalAmbientColorsAddr = 0;
+	static std::array<std::byte, AmbientColorShim::kColorArrayBytes> s_directionalAmbientBackup{};
+	static std::array<std::byte, AmbientColorShim::kColorArrayBytes> s_localDirectionalAmbientBackup{};
+
+	void ResolveAmbientColorAddrs()
+	{
+		if (g_directionalAmbientColorsAddr && g_localDirectionalAmbientColorsAddr) return;
+		constexpr REL::ID kDirectionalAmbientColorsID{ 1444949 };
+		constexpr REL::ID kLocalDirectionalAmbientColorsID{ 474137 };
+		g_directionalAmbientColorsAddr = REL::Relocation<std::uintptr_t>{ kDirectionalAmbientColorsID }.address();
+		g_localDirectionalAmbientColorsAddr = REL::Relocation<std::uintptr_t>{ kLocalDirectionalAmbientColorsID }.address();
+		if (g_directionalAmbientColorsAddr && g_localDirectionalAmbientColorsAddr) {
+			F4SE::log::info("ViewmodelDoFShader: ambient color arrays resolved at {:016X} / {:016X}",
+				g_directionalAmbientColorsAddr, g_localDirectionalAmbientColorsAddr);
+		} else {
+			F4SE::log::error("ViewmodelDoFShader: ambient color array resolution failed (REL::ID 1444949 / 474137) — ambient backup disabled");
+		}
+	}
+
+	// Backup/restore bracket around the background pass's Render_PreUI call — protects the REAL
+	// pass's ambient lighting from anything the background (viewmodel-hidden) pass's own internal
+	// processing might do to this shared global state. Pure copy-out/copy-back, no forcing.
+	void BackupAmbientColors()
+	{
+		if (!g_directionalAmbientColorsAddr || !g_localDirectionalAmbientColorsAddr) return;
+		std::memcpy(s_directionalAmbientBackup.data(), reinterpret_cast<void*>(g_directionalAmbientColorsAddr), AmbientColorShim::kColorArrayBytes);
+		std::memcpy(s_localDirectionalAmbientBackup.data(), reinterpret_cast<void*>(g_localDirectionalAmbientColorsAddr), AmbientColorShim::kColorArrayBytes);
+	}
+
+	void RestoreAmbientColors()
+	{
+		if (!g_directionalAmbientColorsAddr || !g_localDirectionalAmbientColorsAddr) return;
+
+		static int s_ambientChangeLogsRemaining = 30; // separate throttle, same convention as s_countChangeLogsRemaining
+		if (s_ambientChangeLogsRemaining > 0 &&
+			(std::memcmp(reinterpret_cast<void*>(g_directionalAmbientColorsAddr), s_directionalAmbientBackup.data(), AmbientColorShim::kColorArrayBytes) != 0 ||
+			 std::memcmp(reinterpret_cast<void*>(g_localDirectionalAmbientColorsAddr), s_localDirectionalAmbientBackup.data(), AmbientColorShim::kColorArrayBytes) != 0)) {
+			--s_ambientChangeLogsRemaining;
+			F4SE::log::info("ViewmodelDoFShader[SeeThrough]: ambient color arrays changed by background pass (restoring originals)");
+		}
+
+		std::memcpy(reinterpret_cast<void*>(g_directionalAmbientColorsAddr), s_directionalAmbientBackup.data(), AmbientColorShim::kColorArrayBytes);
+		std::memcpy(reinterpret_cast<void*>(g_localDirectionalAmbientColorsAddr), s_localDirectionalAmbientBackup.data(), AmbientColorShim::kColorArrayBytes);
+	}
+
+	void RestoreLightCullStates()
+	{
+		for (const auto& entry : s_lightCullBackup) {
+			*reinterpret_cast<std::uint32_t*>(entry.lightPtr + ShadowSceneNodeShim::kFrustumCullOffset) = entry.originalCullValue;
+		}
+		s_lightCullBackup.clear();
+
+		if (auto* ssn = GetShadowSceneNode()) {
+			const auto nowNonShadow = *reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kNonShadowCountOffset);
+			const auto nowShadow    = *reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kShadowCountOffset);
+			const auto nowAmbient   = *reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kAmbientCountOffset);
+			static int s_countChangeLogsRemaining = 30; // separate throttle from s_seeThroughDiagLogsRemaining — this fires from RestoreLightCullStates, not HookedRenderPreUI's own log block
+			if ((nowNonShadow != s_lightCountBackup.nonShadow || nowShadow != s_lightCountBackup.shadow || nowAmbient != s_lightCountBackup.ambient) &&
+				s_countChangeLogsRemaining > 0) {
+				--s_countChangeLogsRemaining;
+				F4SE::log::info("ViewmodelDoFShader[SeeThrough]: light counters changed by background pass — "
+					"nonShadow {}->{}, shadow {}->{}, ambient {}->{} (restoring originals)",
+					s_lightCountBackup.nonShadow, nowNonShadow, s_lightCountBackup.shadow, nowShadow, s_lightCountBackup.ambient, nowAmbient);
+			}
+			*reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kNonShadowCountOffset) = s_lightCountBackup.nonShadow;
+			*reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kShadowCountOffset)    = s_lightCountBackup.shadow;
+			*reinterpret_cast<std::uint16_t*>(ssn + ShadowSceneNodeShim::kAmbientCountOffset)   = s_lightCountBackup.ambient;
+		}
+	}
+
 	// Set once per frame by HookedRenderPreUI, before the reticle draws — nullptr when no
 	// ReticleNode/Reticle:0 resolves, so HookedDrawIndexed's hot path is just an empty-vector check.
 	static RE::NiAVObject* s_cachedReticleNode = nullptr;
@@ -156,9 +388,9 @@ namespace
 	struct ConstantBufferData
 	{
 		float params[4];        // x = rawDepthThreshold, y = blurStrength, z = blurRadiusUV, w = debug mode
-		float fadeParams[4];    // x = fadeWindowCenterFraction, y = fadeWindowWidthFraction, z = 1.0 if HUDMenuPre/Post captured this frame (else 0.0), w unused
+		float fadeParams[4];    // x = fadeWindowCenterFraction, y = fadeWindowWidthFraction, z = 1.0 if HUDMenuPre/Post captured this frame (else 0.0), w = 1.0 if the see-through background was captured this frame (else 0.0)
 		float reticleParams[4]; // x = 1.0 if reticle diff-mask captured this frame; y = kReticleMaskPaddingPx; z = reticleRevealFraction (1=protected, 0=withdrawn); w unused
-		float viewParams[4];    // x = viewport width in pixels, y = viewport height in pixels, zw unused
+		float viewParams[4];    // x = viewport width in pixels, y = viewport height in pixels, z = kSeeThroughCenterRadiusUV, w = kSeeThroughCenterFalloffExponent
 	};
 
 	// cbuffer for the min/max reduction passes: threshold (PSMain_First only), source level's exact
@@ -427,6 +659,30 @@ namespace
 		return true;
 	}
 
+	// See-through translucency background capture — same shape as EnsureReticleCaptureTextures.
+	// See ARCHITECTURE.md#ViewmodelDoFShader.
+	bool EnsureBackgroundColorCaptureTexture(UINT a_width, UINT a_height, DXGI_FORMAT a_format)
+	{
+		if (s_backgroundColorTex && s_backgroundColorTexW == a_width && s_backgroundColorTexH == a_height && s_backgroundColorTexFormat == a_format) {
+			return true;
+		}
+
+		s_backgroundColorTex.Reset(); s_backgroundColorSRV.Reset();
+
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = a_width; desc.Height = a_height;
+		desc.MipLevels = 1; desc.ArraySize = 1;
+		desc.Format = a_format;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(s_device->CreateTexture2D(&desc, nullptr, &s_backgroundColorTex))) return false;
+		if (FAILED(s_device->CreateShaderResourceView(s_backgroundColorTex.Get(), nullptr, &s_backgroundColorSRV))) return false;
+
+		s_backgroundColorTexW = a_width; s_backgroundColorTexH = a_height; s_backgroundColorTexFormat = a_format;
+		return true;
+	}
+
 	// Builds/resizes the min/max reduction chain — level 0 is ceil(w/2) x ceil(h/2), each subsequent
 	// level ceil-halves the one before, down to 1x1. Only rebuilds on a resolution change.
 	bool EnsureMinMaxChain(UINT a_sourceWidth, UINT a_sourceHeight)
@@ -467,6 +723,57 @@ namespace
 
 		s_minMaxSourceW = a_sourceWidth; s_minMaxSourceH = a_sourceHeight;
 		return !s_minMaxTex.empty();
+	}
+
+	// Runs the min/max reduction chain (see EnsureMinMaxChain) against an arbitrary depth SRV —
+	// shared by RenderFrame()'s Present-time pass and MergeSeeThroughBackground's earlier,
+	// pre-tonemap pass so both compute the fade-window fadeFactor identically off the same real
+	// depth data, just from different depth-copy textures (the depth buffer itself is unchanged
+	// between the two call sites — nothing renders world/viewmodel geometry again in between).
+	// Caller must have already called EnsureShaders() (needs s_vs/s_minMaxFirstPS/s_minMaxReducePS/
+	// s_minMaxCB/s_blendState) and EnsureMinMaxChain(a_width, a_height).
+	void RunMinMaxDepthReduction(ID3D11ShaderResourceView* a_sourceDepthSRV, UINT a_width, UINT a_height, float a_rawThreshold)
+	{
+		s_context->IASetInputLayout(nullptr);
+		s_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		s_context->VSSetShader(s_vs.Get(), nullptr, 0);
+		s_context->OMSetBlendState(s_blendState.Get(), nullptr, 0xFFFFFFFF);
+
+		ID3D11ShaderResourceView* nullSRV[] = { nullptr };
+		ID3D11Buffer* minMaxCBs[] = { s_minMaxCB.Get() };
+
+		for (size_t level = 0; level < s_minMaxRTV.size(); ++level) {
+			MinMaxReduceCB cb{};
+			cb.threshold = (level == 0) ? a_rawThreshold : 0.f;
+			cb.srcWidth  = static_cast<float>(level == 0 ? a_width  : s_minMaxW[level - 1]);
+			cb.srcHeight = static_cast<float>(level == 0 ? a_height : s_minMaxH[level - 1]);
+			cb.unused = 0.f;
+
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			if (FAILED(s_context->Map(s_minMaxCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
+			std::memcpy(mapped.pData, &cb, sizeof(cb));
+			s_context->Unmap(s_minMaxCB.Get(), 0);
+
+			D3D11_VIEWPORT levelVp{};
+			levelVp.Width = static_cast<float>(s_minMaxW[level]);
+			levelVp.Height = static_cast<float>(s_minMaxH[level]);
+			levelVp.MinDepth = 0.f; levelVp.MaxDepth = 1.f;
+			s_context->RSSetViewports(1, &levelVp);
+
+			ID3D11RenderTargetView* levelRtv[] = { s_minMaxRTV[level].Get() };
+			s_context->OMSetRenderTargets(1, levelRtv, nullptr);
+
+			s_context->PSSetShader(level == 0 ? s_minMaxFirstPS.Get() : s_minMaxReducePS.Get(), nullptr, 0);
+			// SceneDepthSrc (PSMain_First) at t0, PrevLevel (PSMain_Reduce) at t1 — kept distinct
+			// registers to avoid a register-conflict compile error. See ViewmodelDoFMinMaxReduce.hlsl.
+			ID3D11ShaderResourceView* srcSRV[] = { level == 0 ? a_sourceDepthSRV : s_minMaxSRV[level - 1].Get() };
+			s_context->PSSetShaderResources(level == 0 ? 0 : 1, 1, srcSRV);
+			s_context->PSSetConstantBuffers(0, 1, minMaxCBs);
+
+			s_context->Draw(3, 0);
+
+			s_context->PSSetShaderResources(level == 0 ? 0 : 1, 1, nullSRV);
+		}
 	}
 
 	// Builds/resizes the five hex-bokeh working textures at full backbuffer resolution and the fixed
@@ -869,6 +1176,312 @@ namespace
 	static RenderPreUIFn_t s_origRenderPreUI{ nullptr };
 	static bool            s_renderPreUIHooked{ false };
 
+	// Coarser subset of RenderFrame()'s own gate chain. See ARCHITECTURE.md#ViewmodelDoFShader.
+	bool ShouldRunSeeThroughCapture()
+	{
+		if (!ViewmodelDoFShader::kEnabled || !ViewmodelDoFShader::kSeeThroughEnabled) return false;
+		if (!s_deviceAttached || !s_context || !g_setFirstPersonEnabledAddr || !g_shadowSceneNodeSingletonAddr) return false;
+		if (!g_directionalAmbientColorsAddr || !g_localDirectionalAmbientColorsAddr) return false;
+
+		auto* playerCam = RE::PlayerCamera::GetSingleton();
+		const bool inFirstPerson = playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson;
+		if (!inFirstPerson || !RaiseSuppression::IsADSActive()) return false;
+
+		float camNear = 0.f, camFar = 0.f;
+		return CameraHooks::GetViewmodelCameraFrustum(camNear, camFar) && camFar > camNear;
+	}
+
+	// Queries the real bound render target rather than assuming the backbuffer (see HookedImageSpaceRenderMenus).
+	void CaptureBackgroundColor()
+	{
+		ComPtr<ID3D11RenderTargetView> rtv;
+		s_context->OMGetRenderTargets(1, &rtv, nullptr);
+		if (!rtv) { s_backgroundCapturedThisFrame = false; return; }
+
+		ComPtr<ID3D11Resource> res;
+		rtv->GetResource(&res);
+		ComPtr<ID3D11Texture2D> tex;
+		if (!res || FAILED(res.As(&tex))) { s_backgroundCapturedThisFrame = false; return; }
+
+		D3D11_TEXTURE2D_DESC desc{};
+		tex->GetDesc(&desc);
+		if (desc.Width == 0 || desc.Height == 0 || !EnsureBackgroundColorCaptureTexture(desc.Width, desc.Height, desc.Format)) {
+			s_backgroundCapturedThisFrame = false;
+			return;
+		}
+
+		s_context->CopyResource(s_backgroundColorTex.Get(), tex.Get());
+		s_backgroundCapturedThisFrame = true;
+	}
+
+	bool EnsureMergeShaders()
+	{
+		if (s_mergeShadersReady || s_mergeShadersFailed) return s_mergeShadersReady;
+
+		auto fail = [](const char* a_what) {
+			F4SE::log::error("ViewmodelDoFShader[SceneMerge]: {} failed", a_what);
+			s_mergeShadersFailed = true;
+		};
+
+		std::vector<char> vsBytes, psBytes;
+		if (!ReadFileBytes(L"Data\\Shaders\\GunsAreHeavy\\ViewmodelDoFSceneMerge_VS.cso", vsBytes)) {
+			fail("VS .cso load (ViewmodelDoFSceneMerge_VS.cso not found)");
+			return false;
+		}
+		if (!ReadFileBytes(L"Data\\Shaders\\GunsAreHeavy\\ViewmodelDoFSceneMerge_PS.cso", psBytes)) {
+			fail("PS .cso load (ViewmodelDoFSceneMerge_PS.cso not found)");
+			return false;
+		}
+		if (FAILED(s_device->CreateVertexShader(vsBytes.data(), vsBytes.size(), nullptr, &s_mergeVS)) ||
+			FAILED(s_device->CreatePixelShader(psBytes.data(), psBytes.size(), nullptr, &s_mergePS))) {
+			fail("shader object creation");
+			return false;
+		}
+
+		D3D11_BUFFER_DESC cbDesc{};
+		cbDesc.ByteWidth      = sizeof(MergeCBData);
+		cbDesc.Usage          = D3D11_USAGE_DYNAMIC;
+		cbDesc.BindFlags      = D3D11_BIND_CONSTANT_BUFFER;
+		cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		if (FAILED(s_device->CreateBuffer(&cbDesc, nullptr, &s_mergeCB))) {
+			fail("constant buffer creation");
+			return false;
+		}
+
+		D3D11_SAMPLER_DESC sampDesc{};
+		sampDesc.Filter   = D3D11_FILTER_MIN_MAG_MIP_POINT;
+		sampDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+		sampDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+		sampDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		sampDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		if (FAILED(s_device->CreateSamplerState(&sampDesc, &s_mergeSampler))) {
+			fail("sampler creation");
+			return false;
+		}
+
+		// RT0 (scene color): standard alpha blend, shader output alpha as weight. RT1 (motion
+		// vectors, when bound): opaque overwrite, never blended.
+		D3D11_BLEND_DESC blendDesc{};
+		blendDesc.IndependentBlendEnable = TRUE;
+		blendDesc.RenderTarget[0].BlendEnable = TRUE;
+		blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+		blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+		blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+		blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+		blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		blendDesc.RenderTarget[1].BlendEnable = FALSE;
+		blendDesc.RenderTarget[1].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		if (FAILED(s_device->CreateBlendState(&blendDesc, &s_mergeBlendState))) {
+			fail("blend state creation");
+			return false;
+		}
+
+		// Explicit rasterizer state, not inherited from whatever the engine last bound — this draw
+		// runs mid-Render_PreUI, not at a settled point.
+		D3D11_RASTERIZER_DESC rsDesc{};
+		rsDesc.FillMode = D3D11_FILL_SOLID;
+		rsDesc.CullMode = D3D11_CULL_NONE;
+		rsDesc.ScissorEnable = FALSE;
+		rsDesc.DepthClipEnable = TRUE;
+		if (FAILED(s_device->CreateRasterizerState(&rsDesc, &s_mergeRasterState))) {
+			fail("rasterizer state creation");
+			return false;
+		}
+
+		s_mergeShadersReady = true;
+		F4SE::log::info("ViewmodelDoFShader[SceneMerge]: shaders ready");
+		return true;
+	}
+
+	bool EnsureMergeDepthTexture(UINT a_width, UINT a_height)
+	{
+		DXGI_FORMAT depthTypeless, depthSRVFormat;
+		if (!ResolveDepthCopyFormats(s_lastMainDSVFormat, depthTypeless, depthSRVFormat)) return false;
+
+		if (s_mergeDepthTex && s_mergeDepthW == a_width && s_mergeDepthH == a_height && s_mergeDepthTypeless == depthTypeless) {
+			return true;
+		}
+
+		s_mergeDepthTex.Reset(); s_mergeDepthSRV.Reset();
+
+		D3D11_TEXTURE2D_DESC depthDesc{};
+		depthDesc.Width = a_width; depthDesc.Height = a_height;
+		depthDesc.MipLevels = 1; depthDesc.ArraySize = 1;
+		depthDesc.SampleDesc.Count = 1;
+		depthDesc.Usage = D3D11_USAGE_DEFAULT;
+		depthDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		depthDesc.Format = depthTypeless;
+		if (FAILED(s_device->CreateTexture2D(&depthDesc, nullptr, &s_mergeDepthTex))) return false;
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC depthSRVDesc{};
+		depthSRVDesc.Format = depthSRVFormat;
+		depthSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		depthSRVDesc.Texture2D.MipLevels = 1;
+		if (FAILED(s_device->CreateShaderResourceView(s_mergeDepthTex.Get(), &depthSRVDesc, &s_mergeDepthSRV))) return false;
+
+		s_mergeDepthW = a_width; s_mergeDepthH = a_height; s_mergeDepthTypeless = depthTypeless;
+		return true;
+	}
+
+	// Pre-tonemap see-through background merge — see ARCHITECTURE.md#ViewmodelDoFShader. Called
+	// from HookedRenderPreUI right after the REAL Render_PreUI call returns.
+	void MergeSeeThroughBackground()
+	{
+		if (!s_backgroundCapturedThisFrame || !s_deviceAttached || !s_context || !s_lastMainDSVTex) return;
+		if (!EnsureMergeShaders()) return;
+		if (!EnsureShaders()) return; // needs s_vs/s_minMaxFirstPS/s_minMaxReducePS/s_minMaxCB/s_blendState for the reduction below
+
+		float camNear = 0.f, camFar = 0.f;
+		if (!CameraHooks::GetViewmodelCameraFrustum(camNear, camFar) || camFar <= camNear) return;
+		auto rawDepthFromWorldDistance = [camNear, camFar](float D) {
+			return D > 0.f ? std::clamp((camFar * (D - camNear)) / (D * (camFar - camNear)), 0.0f, 1.0f) : 0.f;
+		};
+		constexpr float kDepthThresholdUnits = 1.02f; // same fixed constant RenderFrame() uses
+		const float rawThreshold = rawDepthFromWorldDistance(kDepthThresholdUnits);
+
+		// Currently-bound RTV — this IS the live HDR scene-color target, read-only query, never
+		// SetCurrentRenderTarget. See this function's own top comment and the HLSL file's.
+		ComPtr<ID3D11RenderTargetView> liveRTV;
+		s_context->OMGetRenderTargets(1, &liveRTV, nullptr);
+		if (!liveRTV) return;
+		ComPtr<ID3D11Resource> liveRes;
+		liveRTV->GetResource(&liveRes);
+		ComPtr<ID3D11Texture2D> liveTex;
+		if (!liveRes || FAILED(liveRes.As(&liveTex))) return;
+		D3D11_TEXTURE2D_DESC liveDesc{};
+		liveTex->GetDesc(&liveDesc);
+		if (liveDesc.Width == 0 || liveDesc.Height == 0) return;
+		if (liveDesc.Width != s_backgroundColorTexW || liveDesc.Height != s_backgroundColorTexH) return; // background capture doesn't match this frame's target — skip rather than blend mismatched content
+
+		if (!EnsureMergeDepthTexture(liveDesc.Width, liveDesc.Height)) return;
+		s_context->CopyResource(s_mergeDepthTex.Get(), s_lastMainDSVTex.Get());
+		if (!EnsureMinMaxChain(liveDesc.Width, liveDesc.Height)) return;
+
+		// Save all D3D11 state this function touches (reduction pass + merge draw both rebind
+		// freely) — must happen before the reduction runs, not just around the final draw.
+		ComPtr<ID3D11RenderTargetView> oldRTVs[8]{};
+		ComPtr<ID3D11DepthStencilView> oldDSV;
+		{
+			ID3D11RenderTargetView* rawRTVs[8]{};
+			ID3D11DepthStencilView* rawDSV = nullptr;
+			s_context->OMGetRenderTargets(8, rawRTVs, &rawDSV);
+			for (int i = 0; i < 8; ++i) oldRTVs[i].Attach(rawRTVs[i]);
+			oldDSV.Attach(rawDSV);
+		}
+		ComPtr<ID3D11BlendState> oldBlendState;
+		float oldBlendFactor[4]{};
+		UINT oldSampleMask = 0;
+		s_context->OMGetBlendState(&oldBlendState, oldBlendFactor, &oldSampleMask);
+		ComPtr<ID3D11RasterizerState> oldRS;
+		s_context->RSGetState(&oldRS);
+		UINT oldNumViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+		D3D11_VIEWPORT oldViewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+		s_context->RSGetViewports(&oldNumViewports, oldViewports);
+		ComPtr<ID3D11VertexShader> oldVS;
+		ComPtr<ID3D11PixelShader>  oldPS;
+		s_context->VSGetShader(&oldVS, nullptr, nullptr);
+		s_context->PSGetShader(&oldPS, nullptr, nullptr);
+		D3D11_PRIMITIVE_TOPOLOGY oldTopology{};
+		s_context->IAGetPrimitiveTopology(&oldTopology);
+		ComPtr<ID3D11InputLayout> oldInputLayout;
+		s_context->IAGetInputLayout(&oldInputLayout);
+		ComPtr<ID3D11ShaderResourceView> oldPSSRV[5]{};
+		ComPtr<ID3D11SamplerState>       oldPSSampler;
+		{
+			ID3D11ShaderResourceView* rawSRV[5]{};
+			s_context->PSGetShaderResources(0, 5, rawSRV);
+			for (int i = 0; i < 5; ++i) oldPSSRV[i].Attach(rawSRV[i]);
+			s_context->PSGetSamplers(0, 1, &oldPSSampler);
+		}
+		ComPtr<ID3D11Buffer> oldPSCB;
+		s_context->PSGetConstantBuffers(0, 1, &oldPSCB);
+
+		// Same fade-window min/max depth reduction RenderFrame() runs at Present, against this
+		// function's own depth copy — see ViewmodelDoFSceneMerge.hlsl's PSMain.
+		RunMinMaxDepthReduction(s_mergeDepthSRV.Get(), liveDesc.Width, liveDesc.Height, rawThreshold);
+
+		// Reticle exclusion — same before/after diff textures the Present-time composite uses.
+		const bool reticleMaskValid = s_reticleComposeFoundThisFrame || s_reticleDrawSeenThisFrame;
+		ID3D11ShaderResourceView* const reticlePreSRVForMerge  = s_reticleComposeFoundThisFrame ? s_reticleComposePreSRV.Get()
+			: s_reticleDrawSeenThisFrame ? s_reticlePreSRV.Get() : nullptr;
+		ID3D11ShaderResourceView* const reticlePostSRVForMerge = s_reticleComposeFoundThisFrame ? s_reticleComposePostSRV.Get()
+			: s_reticleDrawSeenThisFrame ? s_reticlePostSRV.Get() : nullptr;
+
+		MergeCBData cbData{};
+		cbData.params[0] = rawThreshold;
+		cbData.params[1] = ViewmodelDoFShader::kSeeThroughCenterRadiusUV;
+		cbData.params[2] = ViewmodelDoFShader::kSeeThroughCenterFalloffExponent;
+		cbData.params[3] = static_cast<float>(ViewmodelDoFShader::kDebugVisualizeMode); // see ViewmodelDoFSceneMerge.hlsl
+		cbData.fadeParams[0] = ViewmodelDoFShader::kFadeWindowCenterFraction;
+		cbData.fadeParams[1] = ViewmodelDoFShader::kFadeWindowWidthFraction;
+		cbData.fadeParams[2] = reticleMaskValid ? 1.f : 0.f;
+		cbData.fadeParams[3] = 0.f;
+
+		const bool mvValid = s_motionVectorRTV && s_motionVectorFormat == DXGI_FORMAT_R16G16_FLOAT &&
+			s_motionVectorW == liveDesc.Width && s_motionVectorH == liveDesc.Height;
+
+		{
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			if (FAILED(s_context->Map(s_mergeCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) goto restore;
+			std::memcpy(mapped.pData, &cbData, sizeof(cbData));
+			s_context->Unmap(s_mergeCB.Get(), 0);
+		}
+
+		// Draw into the SAME scene-color RTV we already read, plus motion vectors as RT1 if valid.
+		{
+			ID3D11RenderTargetView* setRTVs[2] = { liveRTV.Get(), mvValid ? s_motionVectorRTV.Get() : nullptr };
+			s_context->OMSetRenderTargets(2, setRTVs, nullptr);
+			s_context->OMSetBlendState(s_mergeBlendState.Get(), nullptr, 0xFFFFFFFF);
+			s_context->RSSetState(s_mergeRasterState.Get());
+			D3D11_VIEWPORT vp{};
+			vp.Width = static_cast<float>(liveDesc.Width);
+			vp.Height = static_cast<float>(liveDesc.Height);
+			vp.MinDepth = 0.f; vp.MaxDepth = 1.f;
+			s_context->RSSetViewports(1, &vp);
+			s_context->VSSetShader(s_mergeVS.Get(), nullptr, 0);
+			s_context->PSSetShader(s_mergePS.Get(), nullptr, 0);
+			s_context->IASetInputLayout(nullptr);
+			s_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			ID3D11ShaderResourceView* setSRVs[5] = {
+				s_backgroundColorSRV.Get(), s_mergeDepthSRV.Get(), s_minMaxSRV.back().Get(),
+				reticlePreSRVForMerge, reticlePostSRVForMerge
+			};
+			s_context->PSSetShaderResources(0, 5, setSRVs);
+			ID3D11SamplerState* setSampler = s_mergeSampler.Get();
+			s_context->PSSetSamplers(0, 1, &setSampler);
+			ID3D11Buffer* setCB = s_mergeCB.Get();
+			s_context->PSSetConstantBuffers(0, 1, &setCB);
+
+			s_context->Draw(3, 0);
+		}
+
+	restore:
+		{
+			ID3D11RenderTargetView* restoreRTVs[8];
+			for (int i = 0; i < 8; ++i) restoreRTVs[i] = oldRTVs[i].Get();
+			s_context->OMSetRenderTargets(8, restoreRTVs, oldDSV.Get());
+		}
+		s_context->OMSetBlendState(oldBlendState.Get(), oldBlendFactor, oldSampleMask);
+		s_context->RSSetState(oldRS.Get());
+		s_context->RSSetViewports(oldNumViewports, oldViewports);
+		s_context->VSSetShader(oldVS.Get(), nullptr, 0);
+		s_context->PSSetShader(oldPS.Get(), nullptr, 0);
+		s_context->IASetPrimitiveTopology(oldTopology);
+		s_context->IASetInputLayout(oldInputLayout.Get());
+		{
+			ID3D11ShaderResourceView* restoreSRV[5] = {
+				oldPSSRV[0].Get(), oldPSSRV[1].Get(), oldPSSRV[2].Get(), oldPSSRV[3].Get(), oldPSSRV[4].Get()
+			};
+			s_context->PSSetShaderResources(0, 5, restoreSRV);
+			ID3D11SamplerState* restoreSampler = oldPSSampler.Get();
+			s_context->PSSetSamplers(0, 1, &restoreSampler);
+			ID3D11Buffer* restoreCB = oldPSCB.Get();
+			s_context->PSSetConstantBuffers(0, 1, &restoreCB);
+		}
+	}
+
 	void HookedRenderPreUI()
 	{
 		s_cachedReticleNode = ResolveReticleNode();
@@ -881,7 +1494,26 @@ namespace
 		s_reticleRedirectResource.Reset();
 		s_reticleComposePending = false;
 		s_reticleComposeFoundThisFrame = false;
+
+		// Second Render_PreUI invocation, viewmodel hidden — see ARCHITECTURE.md#ViewmodelDoFShader.
+		s_mainRenderSetupCallIndexThisFrame = 0;
+
+		const bool runCapture = ShouldRunSeeThroughCapture();
+		s_seeThroughCaptureActiveThisFrame = runCapture;
+		if (runCapture) {
+			SetFirstPersonEnabled(false);
+			s_origRenderPreUI();
+			CaptureBackgroundColor();
+			SetFirstPersonEnabled(true);
+		} else {
+			s_backgroundCapturedThisFrame = false;
+		}
+
 		s_origRenderPreUI();
+
+		if (runCapture) {
+			MergeSeeThroughBackground(); // must run before Render_UI's tonemap pass
+		}
 	}
 
 	void InstallRenderPreUIHook()
@@ -1008,6 +1640,205 @@ namespace
 		F4SE::log::info("ViewmodelDoFShader: UI::ImageSpace_RenderMenus hooked at {:016X}", fnAddr);
 	}
 
+	// DrawWorld::DeferredLightsImpl (REL::ID 1108521) — hooked directly, bracketing force/restore
+	// immediately around it. See ARCHITECTURE.md#ViewmodelDoFShader.
+	using DeferredLightsImplFn_t = void (*)();
+	static DeferredLightsImplFn_t s_origDeferredLightsImpl{ nullptr };
+	static bool                   s_deferredLightsImplHooked{ false };
+
+	void HookedDeferredLightsImpl()
+	{
+		// Only during the see-through capture's active window.
+		const bool active = ViewmodelDoFShader::kEnabled && ViewmodelDoFShader::kSeeThroughEnabled &&
+			g_shadowSceneNodeSingletonAddr != 0;
+		if (!active) {
+			s_origDeferredLightsImpl();
+			return;
+		}
+
+		ForceUnmaskAllLights();
+		BackupAmbientColors();
+		s_origDeferredLightsImpl();
+		RestoreAmbientColors();
+		RestoreLightCullStates();
+	}
+
+	void InstallDeferredLightsImplHook()
+	{
+		if (s_deferredLightsImplHooked) return;
+
+		constexpr REL::ID kDeferredLightsImplID{ 1108521 };
+		REL::Relocation<DeferredLightsImplFn_t> fn{ kDeferredLightsImplID };
+		const auto fnAddr = fn.address();
+
+		const MH_STATUS initStatus = MH_Initialize();
+		if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED) {
+			F4SE::log::error("ViewmodelDoFShader: MH_Initialize failed ({}); DeferredLightsImpl light-state fix will not run", MH_StatusToString(initStatus));
+			return;
+		}
+
+		const MH_STATUS createStatus = MH_CreateHook(
+			reinterpret_cast<LPVOID>(fnAddr),
+			reinterpret_cast<LPVOID>(&HookedDeferredLightsImpl),
+			reinterpret_cast<LPVOID*>(&s_origDeferredLightsImpl));
+		if (createStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_CreateHook(DeferredLightsImpl) failed ({})", MH_StatusToString(createStatus));
+			return;
+		}
+
+		const MH_STATUS enableStatus = MH_EnableHook(reinterpret_cast<LPVOID>(fnAddr));
+		if (enableStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_EnableHook(DeferredLightsImpl) failed ({})", MH_StatusToString(enableStatus));
+			return;
+		}
+
+		s_deferredLightsImplHooked = true;
+		F4SE::log::info("ViewmodelDoFShader: DrawWorld::DeferredLightsImpl hooked at {:016X}", fnAddr);
+	}
+
+	// DrawWorld::MainRenderSetup (REL::ID 339369) — grabs the motion-vector RTV and applies the
+	// camera-history fix below. See ARCHITECTURE.md#ViewmodelDoFShader.
+	using MainRenderSetupFn_t = void (*)();
+	static MainRenderSetupFn_t s_origMainRenderSetup{ nullptr };
+	static bool                s_mainRenderSetupHooked{ false };
+
+	// Camera-history double-shift fix (REL::ID 875771) — see ARCHITECTURE.md#ViewmodelDoFShader for
+	// the full bug and why the inlined 64-byte block at raw offset 0x6723300 also needs saving.
+	using UpdateAllPreviousFrameCameraDataFn_t = void (*)(void*);
+	static UpdateAllPreviousFrameCameraDataFn_t s_origUpdateAllPreviousFrameCameraData{ nullptr };
+	static bool                                 s_updateAllPreviousFrameCameraDataHooked{ false };
+	static bool                                 s_skipCameraHistoryUpdate = false;
+
+	void HookedUpdateAllPreviousFrameCameraData(void* a_this)
+	{
+		if (s_skipCameraHistoryUpdate) return;
+		s_origUpdateAllPreviousFrameCameraData(a_this);
+	}
+
+	void InstallUpdateAllPreviousFrameCameraDataHook()
+	{
+		if (s_updateAllPreviousFrameCameraDataHooked) return;
+
+		constexpr REL::ID kUpdateAllPreviousFrameCameraDataID{ 875771 };
+		REL::Relocation<UpdateAllPreviousFrameCameraDataFn_t> fn{ kUpdateAllPreviousFrameCameraDataID };
+		const auto fnAddr = fn.address();
+
+		const MH_STATUS initStatus = MH_Initialize();
+		if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED) {
+			F4SE::log::error("ViewmodelDoFShader: MH_Initialize failed ({}); camera-history double-shift fix will not run", MH_StatusToString(initStatus));
+			return;
+		}
+
+		const MH_STATUS createStatus = MH_CreateHook(
+			reinterpret_cast<LPVOID>(fnAddr),
+			reinterpret_cast<LPVOID>(&HookedUpdateAllPreviousFrameCameraData),
+			reinterpret_cast<LPVOID*>(&s_origUpdateAllPreviousFrameCameraData));
+		if (createStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_CreateHook(UpdateAllPreviousFrameCameraData) failed ({})", MH_StatusToString(createStatus));
+			return;
+		}
+
+		const MH_STATUS enableStatus = MH_EnableHook(reinterpret_cast<LPVOID>(fnAddr));
+		if (enableStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_EnableHook(UpdateAllPreviousFrameCameraData) failed ({})", MH_StatusToString(enableStatus));
+			return;
+		}
+
+		s_updateAllPreviousFrameCameraDataHooked = true;
+		F4SE::log::info("ViewmodelDoFShader: BSGraphics::State::UpdateAllPreviousFrameCameraData hooked at {:016X}", fnAddr);
+	}
+
+	void HookedMainRenderSetup()
+	{
+		const bool active = s_seeThroughCaptureActiveThisFrame && s_deviceAttached && s_context;
+		const bool isBackgroundPass = active && s_mainRenderSetupCallIndexThisFrame == 0;
+
+		// Inlined 64-byte camera-history block — not a callable function, raw offset only.
+		static REL::Relocation<std::byte*> s_cameraHistoryBlock{ REL::Offset(0x6723300) };
+		std::array<std::byte, 0x40> savedCameraHistory{};
+		std::byte* cameraHistoryPtr = nullptr;
+		if (isBackgroundPass) {
+			cameraHistoryPtr = s_cameraHistoryBlock.get();
+			if (cameraHistoryPtr) std::memcpy(savedCameraHistory.data(), cameraHistoryPtr, savedCameraHistory.size());
+			s_skipCameraHistoryUpdate = true;
+		}
+
+		s_origMainRenderSetup();
+
+		if (isBackgroundPass) {
+			s_skipCameraHistoryUpdate = false;
+			if (cameraHistoryPtr) std::memcpy(cameraHistoryPtr, savedCameraHistory.data(), savedCameraHistory.size());
+		}
+
+		if (!active) {
+			++s_mainRenderSetupCallIndexThisFrame;
+			return;
+		}
+
+		const bool isRealPass = !isBackgroundPass;
+
+		if (isRealPass) {
+			ComPtr<ID3D11RenderTargetView> mvCandidate;
+			{
+				ID3D11RenderTargetView* rawRtvs[8]{};
+				s_context->OMGetRenderTargets(8, rawRtvs, nullptr);
+				mvCandidate.Attach(rawRtvs[kMotionVectorSlotCandidate]);
+				for (int i = 0; i < 8; ++i) {
+					if (i != kMotionVectorSlotCandidate && rawRtvs[i]) rawRtvs[i]->Release();
+				}
+			}
+			if (mvCandidate) {
+				s_motionVectorRTV = mvCandidate;
+				ComPtr<ID3D11Resource> res;
+				s_motionVectorRTV->GetResource(&res);
+				ComPtr<ID3D11Texture2D> tex;
+				if (res && SUCCEEDED(res.As(&tex))) {
+					D3D11_TEXTURE2D_DESC desc{};
+					tex->GetDesc(&desc);
+					s_motionVectorW = desc.Width; s_motionVectorH = desc.Height; s_motionVectorFormat = desc.Format;
+				} else {
+					s_motionVectorRTV.Reset();
+					s_motionVectorFormat = DXGI_FORMAT_UNKNOWN;
+				}
+			}
+		}
+
+		++s_mainRenderSetupCallIndexThisFrame;
+	}
+
+	void InstallMainRenderSetupHook()
+	{
+		if (s_mainRenderSetupHooked) return;
+
+		constexpr REL::ID kMainRenderSetupID{ 339369 };
+		REL::Relocation<MainRenderSetupFn_t> fn{ kMainRenderSetupID };
+		const auto fnAddr = fn.address();
+
+		const MH_STATUS initStatus = MH_Initialize();
+		if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED) {
+			F4SE::log::error("ViewmodelDoFShader: MH_Initialize failed ({}); MainRenderSetup G-buffer ID hook will not run", MH_StatusToString(initStatus));
+			return;
+		}
+
+		const MH_STATUS createStatus = MH_CreateHook(
+			reinterpret_cast<LPVOID>(fnAddr),
+			reinterpret_cast<LPVOID>(&HookedMainRenderSetup),
+			reinterpret_cast<LPVOID*>(&s_origMainRenderSetup));
+		if (createStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_CreateHook(MainRenderSetup) failed ({})", MH_StatusToString(createStatus));
+			return;
+		}
+
+		const MH_STATUS enableStatus = MH_EnableHook(reinterpret_cast<LPVOID>(fnAddr));
+		if (enableStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_EnableHook(MainRenderSetup) failed ({})", MH_StatusToString(enableStatus));
+			return;
+		}
+
+		s_mainRenderSetupHooked = true;
+		F4SE::log::info("ViewmodelDoFShader: DrawWorld::MainRenderSetup hooked at {:016X}", fnAddr);
+	}
+
 	HRESULT __stdcall HookedPresent(IDXGISwapChain* a_swapChain, UINT a_syncInterval, UINT a_flags)
 	{
 		ViewmodelDoFShader::RenderFrame();
@@ -1072,6 +1903,12 @@ namespace ViewmodelDoFShader
 #endif
 		// Independent of device acquisition and of GUNSAREHEAVY_OVERLAY — always installed.
 		InstallRenderPreUIHook();
+		InstallDeferredLightsImplHook();
+		InstallUpdateAllPreviousFrameCameraDataHook();
+		InstallMainRenderSetupHook();
+		ResolveSetFirstPersonEnabledAddr();
+		ResolveShadowSceneNodeSingletonAddr();
+		ResolveAmbientColorAddrs();
 	}
 
 	void AttachExternalDevice(ID3D11Device* a_device, ID3D11DeviceContext* a_context, IDXGISwapChain* a_swapChain)
@@ -1243,48 +2080,7 @@ namespace ViewmodelDoFShader
 		// Min/max depth reduction — see ARCHITECTURE.md#ViewmodelDoFShader. Runs entirely off the
 		// game's own render targets.
 		if (!EnsureMinMaxChain(width, height)) return;
-		{
-			s_context->IASetInputLayout(nullptr);
-			s_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-			s_context->VSSetShader(s_vs.Get(), nullptr, 0); // shared full-screen-triangle VS — reduction PS only cares about SV_Position
-			s_context->OMSetBlendState(s_blendState.Get(), nullptr, 0xFFFFFFFF); // force opaque/overwrite — a reduction has no meaningful blend semantics
-
-			ID3D11ShaderResourceView* nullSRV[] = { nullptr };
-			ID3D11Buffer* minMaxCBs[] = { s_minMaxCB.Get() };
-
-			for (size_t level = 0; level < s_minMaxRTV.size(); ++level) {
-				MinMaxReduceCB cb{};
-				cb.threshold = (level == 0) ? rawThreshold : 0.f; // only the first pass classifies viewmodel-vs-world; later passes just combine already-filtered pairs
-				cb.srcWidth  = static_cast<float>(level == 0 ? width  : s_minMaxW[level - 1]);
-				cb.srcHeight = static_cast<float>(level == 0 ? height : s_minMaxH[level - 1]);
-				cb.unused = 0.f;
-
-				D3D11_MAPPED_SUBRESOURCE mapped{};
-				if (FAILED(s_context->Map(s_minMaxCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return;
-				std::memcpy(mapped.pData, &cb, sizeof(cb));
-				s_context->Unmap(s_minMaxCB.Get(), 0);
-
-				D3D11_VIEWPORT levelVp{};
-				levelVp.Width = static_cast<float>(s_minMaxW[level]);
-				levelVp.Height = static_cast<float>(s_minMaxH[level]);
-				levelVp.MinDepth = 0.f; levelVp.MaxDepth = 1.f;
-				s_context->RSSetViewports(1, &levelVp);
-
-				ID3D11RenderTargetView* levelRtv[] = { s_minMaxRTV[level].Get() };
-				s_context->OMSetRenderTargets(1, levelRtv, nullptr);
-
-				s_context->PSSetShader(level == 0 ? s_minMaxFirstPS.Get() : s_minMaxReducePS.Get(), nullptr, 0);
-				// SceneDepthSrc (PSMain_First) at t0, PrevLevel (PSMain_Reduce) at t1 — kept distinct
-				// registers to avoid a register-conflict compile error. See ViewmodelDoFMinMaxReduce.hlsl.
-				ID3D11ShaderResourceView* srcSRV[] = { level == 0 ? s_sceneDepthSRV.Get() : s_minMaxSRV[level - 1].Get() };
-				s_context->PSSetShaderResources(level == 0 ? 0 : 1, 1, srcSRV);
-				s_context->PSSetConstantBuffers(0, 1, minMaxCBs);
-
-				s_context->Draw(3, 0);
-
-				s_context->PSSetShaderResources(level == 0 ? 0 : 1, 1, nullSRV);
-			}
-		}
+		RunMinMaxDepthReduction(s_sceneDepthSRV.Get(), width, height, rawThreshold);
 
 		// Prefer the MagnaScopes composite-draw capture when found (the real on-screen reticle
 		// location); falls back to the identity-matched capture otherwise.
@@ -1316,15 +2112,20 @@ namespace ViewmodelDoFShader
 		cbData.fadeParams[0] = effectiveFadeWindowCenter;
 		cbData.fadeParams[1] = kFadeWindowWidthFraction;
 		cbData.fadeParams[2] = hudMenuValid ? 1.f : 0.f; // see ViewmodelDoF.hlsl's HUDMenuTouched
-		cbData.fadeParams[3] = 0.f;
+		cbData.fadeParams[3] = s_backgroundCapturedThisFrame ? 1.f : 0.f; // see ViewmodelDoF.hlsl's see-through blend
 		cbData.reticleParams[0] = reticleMaskValid ? 1.f : 0.f;
 		cbData.reticleParams[1] = kReticleMaskPaddingPx;
 		cbData.reticleParams[2] = reticleRevealFraction;
 		cbData.reticleParams[3] = 0.f;
 		cbData.viewParams[0] = static_cast<float>(width);
 		cbData.viewParams[1] = static_cast<float>(height);
-		cbData.viewParams[2] = 0.f;
-		cbData.viewParams[3] = 0.f;
+		cbData.viewParams[2] = kSeeThroughCenterRadiusUV;
+		cbData.viewParams[3] = kSeeThroughCenterFalloffExponent;
+#ifdef GUNSAREHEAVY_OVERLAY
+		dd.seeThroughEnabled = kSeeThroughEnabled;
+		dd.backgroundCaptured = s_backgroundCapturedThisFrame;
+		dd.set1stPersonAddrResolved = (g_setFirstPersonEnabledAddr != 0);
+#endif
 
 		// Every hex-bokeh pass and the final composite draw share this single mapped cbuffer at b0.
 		{

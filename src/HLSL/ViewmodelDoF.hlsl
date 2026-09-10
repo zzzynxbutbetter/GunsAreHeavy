@@ -11,10 +11,10 @@
 
 cbuffer Params : register(b0)
 {
-    float4 g_params;        // x=depthThreshold, y=blurStrength, z=blurRadiusUV, w=debug mode (0=off,1=mask,2=fade,3=UI diff,4=reticle diff)
-    float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured this frame, w unused
+    float4 g_params;        // x=depthThreshold, y=blurStrength, z=blurRadiusUV, w=debug mode (0=off,1=mask,2=fade,3=UI diff,4=reticle diff,5=raw center-influence factor)
+    float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured this frame, w=1.0 if the see-through background was captured this frame (gates the blur-then-blend see-through step, which now sources its background from SceneColor — see PSMain)
     float4 g_reticleParams; // x=1.0 if ReticlePre/Post captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
-    float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw unused
+    float4 g_viewParams;    // x=viewport width px, y=viewport height px, z=see-through center-influence radius (UV), w=see-through center-influence falloff exponent
 };
 
 Texture2D SceneColor : register(t0);
@@ -130,6 +130,14 @@ bool ReticleTouched(float2 uv)
     return false;
 }
 
+// Proximity to literal screen center (0.5,0.5) — see ARCHITECTURE.md#ViewmodelDoFShader.
+float ComputeCenterInfluence(float2 uv, float radiusUV, float falloffExponent)
+{
+    float d = length(uv - float2(0.5, 0.5));
+    float t = saturate(1.0 - d / max(radiusUV, 1e-4));
+    return pow(t, max(falloffExponent, 1e-4));
+}
+
 static const float UI_DIFF_THRESHOLD = 1e-5; // noise floor, not a real perceptual threshold
 
 // Is uv a pixel real gameplay Scaleform UI actually drew to this frame? Same before/after-diff
@@ -147,6 +155,12 @@ float4 PSMain(VSOut input) : SV_Target
     float2 uv = input.uv;
     float4 originalColor = SceneColor.SampleLevel(PointClamp, uv, 0);
     float depth = SceneDepth.SampleLevel(PointClamp, uv, 0).r;
+
+    // Debug: raw center-influence factor as grayscale, independent of mask/coc.
+    if (g_params.w >= 4.5 && g_params.w < 5.5) {
+        float v = ComputeCenterInfluence(uv, g_viewParams.z, g_viewParams.w);
+        return float4(v, v, v, 1.0);
+    }
 
     // Debug: white where HUDMenuTouched flags this pixel, black elsewhere.
     if (g_params.w >= 2.5 && g_params.w < 3.5) {
@@ -181,6 +195,7 @@ float4 PSMain(VSOut input) : SV_Target
     // VerticalTex's alpha — simpler and always consistent vs. recomputing it here.
     float coc = VerticalTex.SampleLevel(LinearClamp, uv, 0).a;
 
+    // Blur the viewmodel pixel first (hex-bokeh), independent of the see-through substitution below.
     float3 finalColor;
     if (coc <= 0.05) {
         finalColor = originalColor.rgb; // fast path off the mask and its silhouette edge band entirely
@@ -189,6 +204,17 @@ float4 PSMain(VSOut input) : SV_Target
         float3 rhombus1 = HexDirectionalAvg(VerticalTex, LinearClamp, uv, invDims, -PI / 6.0, coc);
         float3 rhombus2 = HexDirectionalAvg(DiagonalTex, LinearClamp, uv, invDims, -5.0 * PI / 6.0, coc);
         finalColor = 0.5 * (rhombus1 + rhombus2);
+    }
+
+    // THEN blend the sharp background (already in originalColor — see MergeSeeThroughBackground)
+    // on top, gated by the cylinder-of-influence mask. See ARCHITECTURE.md#ViewmodelDoFShader for
+    // why this gates on coc (dilation halo) rather than r.isViewmodel alone.
+    if (coc > 0.05 && g_fadeParams.w > 0.5) {
+        float maxCocPx = max(g_params.z * g_viewParams.x, 1e-4);
+        float blurInfluence = r.isViewmodel ? r.fadeFactor : saturate(coc / maxCocPx);
+        float centerFactor = ComputeCenterInfluence(uv, g_viewParams.z, g_viewParams.w);
+        float blendAlpha = saturate(blurInfluence * centerFactor);
+        finalColor = lerp(finalColor, originalColor.rgb, blendAlpha);
     }
 
     // g_reticleParams.z (reveal): 1.0 forces fully sharp (needed since dilation can still pull a

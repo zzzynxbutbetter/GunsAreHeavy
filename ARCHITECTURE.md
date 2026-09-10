@@ -1895,6 +1895,123 @@ protect anyway.
 The one thing worth remembering from the removed mechanism: never call
 `SetCurrentRenderTarget` with an unvalidated index — that's what crashed it once.
 
+### See-through translucency (`kSeeThroughEnabled`): MW4-style background reveal during ADS
+
+While aiming, the viewmodel fades from blurred toward a real, live-rendered background instead
+of staying opaque — the "you can see through your own gun" look from Call of Duty: Modern
+Warfare 2019/2022. The revealed region is a "cylinder of influence": a per-pixel depth-
+threshold viewmodel mask, gated by the SAME camera-proximity fade window
+(`kFadeWindowCenterFraction`/`kFadeWindowWidthFraction`, via the existing min/max depth
+reduction) the base blur uses, times a smooth radial falloff from literal screen center
+(`kSeeThroughCenterRadiusUV`/`kSeeThroughCenterFalloffExponent`, `ComputeCenterInfluence` in
+both `ViewmodelDoF.hlsl` and `ViewmodelDoFSceneMerge.hlsl`) — during ADS the sight is centered
+on screen by definition, so screen center IS the focus position with no game-node query
+needed. Reticle pixels are excluded via the same GPU draw-call diff mechanism the base blur's
+reticle exclusion already uses.
+
+In `ViewmodelDoF.hlsl`'s composite, the viewmodel is blurred first, unconditionally, then the
+sharp background (already correctly tonemapped/graded — see below) is blended on top, gated by
+`coc` (this pixel's dilated blur footprint) rather than the raw depth-mask flag alone — dilation
+spills the blur radius past the exact depth-mask edge, and gating on `coc` lets those spillover
+pixels reveal background too instead of cutting off hard at the mask boundary. This blend runs
+before the reticle reveal step so reticle pixels can never read as see-through.
+
+### Why the background is merged pre-tonemap, not blended at Present time
+
+The background comes from a second, real render of the frame with the viewmodel hidden — a
+raw HDR capture. An earlier version blended that capture against the ALREADY-TONEMAPPED
+Present-time frame, which is the wrong color space: the result looked visibly flat/wrong
+wherever it showed through, since one side of the blend had gone through tonemap/AA/color-
+grade and the other hadn't. `MergeSeeThroughBackground` (`ViewmodelDoFShader.cpp`,
+`ViewmodelDoFSceneMerge.hlsl`) fixes this by alpha-blending the captured background directly
+into the live HDR scene-color render target — via a plain D3D11 `OMSetRenderTargets`/`Draw`,
+reading the current target with `OMGetRenderTargets` and never
+`BSGraphics::RenderTargetManager::SetCurrentRenderTarget` (see that call's crash history
+above) — immediately after the real pass finishes but *before* `DrawWorld::Render_UI` runs its
+one real tonemap/AA/color-grade pass. That single pass then grades both the real geometry and
+the substituted background together, correctly. Mirrors
+[ss7332337/True-Through-Scope](https://github.com/ss7332337/True-Through-Scope)'s
+`RenderTargetMerger` technique. The Present-time composite (`ViewmodelDoF.hlsl`) then just
+blends the already-graded background — sourced from `SceneColor`/`originalColor`, no longer a
+separate `t9` texture — over the blurred viewmodel using the same mask math.
+
+### The double `Render_PreUI` invocation, and the camera-history double-shift bug
+
+Capturing "what the background looks like without the viewmodel" requires actually rendering
+the frame twice: once with `Set1stPersonEnable(false)` (background pass), once normally (real
+pass) — both real calls to `DrawWorld::Render_PreUI` (REL::ID 984743) from
+`HookedRenderPreUI`, in that order, every ADS frame. This reentrancy is inherently risky —
+calling `DrawWorld::Begin()` a second time was tried and rejected outright, since it corrupted
+the real frame (missing geometry/VFX/shadows) — and needed several fixes to land clean:
+
+- **Lights.** `DeferredLightsImpl` (REL::ID 1108521) skips any light whose frustum-cull field
+  reads non-zero; the background pass's own culling would otherwise leave some lights marked
+  culled going into the real pass. Fixed by force-unmasking every currently-listed
+  `ShadowSceneNode` light (and backing up/restoring its three visible-light counters) for the
+  duration of each `DeferredLightsImpl` call specifically — not the whole `Render_PreUI` call,
+  since wrapping the whole call left `MainAccum`/`DeferredPrePass`/decals/SAO all running
+  between the force and the actual per-light draw loop, any of which could re-touch the state
+  first. Ambient lighting color (two flat `NiColor[3][2]` arrays, resolved directly via
+  REL::ID rather than through a larger struct) is backed up/restored the same way. Mirrors
+  [ss7332337/True-Through-Scope](https://github.com/ss7332337/True-Through-Scope)'s
+  `LightBackupSystem`, which brackets its own force-unmask the same way.
+- **Whole-frame temporal instability (ghosting).** The most serious bug: with the feature on,
+  the ENTIRE frame — not just the viewmodel region — showed a smeared/ghosted look during
+  camera motion, confirmed via a direct RenderDoc capture comparison to read completely flat
+  (zero) world motion vectors, vs. a correct continuous gradient with the feature off. Root
+  cause: `DrawWorld::MainRenderSetup` (REL::ID 339369) unconditionally shifts a "previous frame
+  camera" history on every call — both through a real function
+  (`BSGraphics::State::UpdateAllPreviousFrameCameraData`, REL::ID 875771) and an inlined
+  duplicate shift on a separate 64-byte block (raw offset `0x6723300` from the module base,
+  not a callable function — can't be hooked directly). Since `MainRenderSetup` runs twice per
+  real frame under the double invocation, the background pass's own call clobbers "previous"
+  with the CURRENT frame's camera pose before the real pass's call ever runs, so by the time
+  the real pass computes motion vectors, previous == current for the whole world. Fixed by
+  skipping the real function and saving/restoring the inlined block around the background
+  pass's `MainRenderSetup` call only (`HookedMainRenderSetup`/`s_skipCameraHistoryUpdate`) — a
+  narrower, correctly-targeted fix than an earlier suspected-but-wrong cause (the viewmodel
+  skeleton's own `previousWorld` transforms, modeled on Community Shaders' MotionVectorFixes;
+  tried and confirmed via isolation testing NOT to be the cause).
+- **Non-ADS regression from the above fix.** The background-pass detection inside
+  `HookedMainRenderSetup` originally gated on `kSeeThroughEnabled` alone, so on every normal
+  (non-ADS) frame with the feature enabled, the single real `MainRenderSetup` call was
+  misidentified as "the background pass," freezing the camera-history reference on every frame
+  and producing stale/phantom motion outside ADS entirely. Fixed by gating on a
+  `s_seeThroughCaptureActiveThisFrame` flag set from `HookedRenderPreUI`'s own
+  `ShouldRunSeeThroughCapture()` result each frame, instead of the static toggle alone.
+- **Viewmodel-silhouette ghosting** (a narrower, separate issue from the whole-frame one
+  above): fixed by having `MergeSeeThroughBackground`'s own draw also zero the motion-vector
+  G-buffer target (RT index 32, MRT slot 5 of `MainRenderSetup`'s six-target bind, format
+  `R16G16_FLOAT`) wherever it touches a pixel, forcing TAA to copy rather than reproject there.
+
+### KNOWN LIMITATION: ADS framerate cost, and what was tried
+
+The double invocation means the background pass re-renders the entire frame a second time
+every ADS frame, even though only a small on-screen region can ever actually be revealed.
+Several optimization attempts were made and none delivered a real fix — left here as a
+starting point rather than a dead end:
+
+- **A D3D11 scissor rect** restricted to a padded bounding box of the mask region had zero
+  effect at first — confirmed via RenderDoc that the engine's own background-pass draws bind a
+  rasterizer state with `ScissorEnable` baked off, so `RSSetScissorRects` alone is a no-op.
+  Hooking `ID3D11DeviceContext::RSSetState` to clone-and-force `ScissorEnable=TRUE` on that
+  state during the background pass fixed the scissor itself (confirmed working in RenderDoc),
+  but produced no measurable framerate change.
+- **Narrowing the culling frustum** (`BSCullingGroup::SetCamera`, REL::ID 260488, hooked to
+  transiently swap the camera's frustum bounds for the duration of the background pass) also
+  had no effect: FO4's precombined/previs static visibility system
+  (`BSPreCulledObjects::QEnabled()`) bypasses real-time frustum-plane testing entirely for most
+  exterior geometry, so narrowing the frustum has nothing to act on for the majority of what's
+  actually on screen. A dead end without a much larger undertaking (hooking the precombine/
+  previs visibility system itself).
+- Skipping non-essential passes during the background pass only (`DeferredDecals`,
+  `ImagespaceSAO`/`NvidiaHBAO`, `UpdateMotionBlur`) reduced draw count somewhat but wasn't
+  sufficient alone either.
+- Together, these suggest the dominant cost is CPU-side draw-call submission for the
+  (precombined) scene graph, which none of the above actually touches — a temporal-reuse
+  approach (skip the background pass on most frames, reusing the last capture while the camera
+  hasn't moved much) was proposed but not implemented before this feature was shelved.
+
 ---
 
 ## Known gaps (owner-confirmed, not derivable from code)

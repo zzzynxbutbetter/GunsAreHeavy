@@ -39,7 +39,12 @@ namespace ViewmodelDoFShader
 	// Extra dilation radius (px) past the reticle diff mask's exact edge, for AA/bloom fringe. 0 = off.
 	inline float kReticleMaskPaddingPx = 0.0f;
 
-	// 0 = off, 1 = tint viewmodel mask magenta, 2 = color by fadeFactor, 3 = UI diff mask, 4 = reticle diff mask.
+	// See-through translucency (MW4-style). See ARCHITECTURE.md#ViewmodelDoFShader.
+	inline bool  kSeeThroughEnabled               = true;
+	inline float kSeeThroughCenterRadiusUV        = 0.10f;  // UV-space radius of influence from literal screen center (0.5,0.5)
+	inline float kSeeThroughCenterFalloffExponent = 2.0f;   // 1=linear falloff, >1=tighter toward center
+
+	// 0=off, 1=mask, 2=fadeFactor, 3=UI diff, 4=reticle diff, 5=center-influence, 6=see-through blend mask.
 	inline int kDebugVisualizeMode = 0;
 
 	void Install();
@@ -85,6 +90,10 @@ namespace ViewmodelDoFShader
 		float effectiveFadeWindowCenter = 0.f;
 		float combatPull = 0.f;
 		float reticleRevealFraction = 1.f;
+
+		bool seeThroughEnabled        = false;
+		bool backgroundCaptured       = false;  // mirrors hudMenuCaptured/reticleMaskCaptured's shape
+		bool set1stPersonAddrResolved = false;  // whether Set1stPersonEnable's REL::ID resolved at startup
 	};
 
 	DebugData GetDebugData();

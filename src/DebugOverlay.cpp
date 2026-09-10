@@ -3204,8 +3204,15 @@ namespace
                 ImGui::SliderFloat("Fade Window Center (fraction)", &ViewmodelDoFShader::kFadeWindowCenterFraction, 0.0f, 1.0f);
                 ImGui::SliderFloat("Fade Window Width (fraction)", &ViewmodelDoFShader::kFadeWindowWidthFraction, 0.01f, 1.0f);
                 ImGui::SliderFloat("Reticle Mask Padding (px)", &ViewmodelDoFShader::kReticleMaskPaddingPx, 0.0f, 12.0f, "%.1f");
-                const char* debugModes[] = { "Off", "Mask (solid magenta)", "Fade gradient (red=full blur, blue=sharp/in-focus)", "UI diff mask (white=HUD touched)", "Reticle diff mask (white=reticle touched)" };
+                const char* debugModes[] = { "Off", "Mask (solid magenta)", "Fade gradient (red=full blur, blue=sharp/in-focus)", "UI diff mask (white=HUD touched)", "Reticle diff mask (white=reticle touched)", "Raw center-influence factor (fullscreen)", "See-through: pixels actually modified (magenta)" };
                 ImGui::Combo("Debug Visualize", &ViewmodelDoFShader::kDebugVisualizeMode, debugModes, IM_ARRAYSIZE(debugModes));
+
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "See-Through Translucency:");
+                ImGui::Checkbox("See-Through Enabled", &ViewmodelDoFShader::kSeeThroughEnabled);
+                ImGui::SliderFloat("Center Influence Radius (UV)", &ViewmodelDoFShader::kSeeThroughCenterRadiusUV, 0.01f, 0.75f, "%.3f");
+                ImGui::SliderFloat("Center Influence Falloff Exponent", &ViewmodelDoFShader::kSeeThroughCenterFalloffExponent, 0.25f, 8.0f, "%.2f");
 
                 ImGui::Spacing();
                 ImGui::Separator();
@@ -3246,6 +3253,8 @@ namespace
                 ShowFlag("Reticle node found", sd.reticleNodeFound);
                 ShowFlag("Reticle diff mask captured", sd.reticleMaskCaptured);
                 ShowFlag("MagnaScopes redirect composite draw found", sd.reticleComposeDrawFound);
+                ShowFlag("Set1stPersonEnable REL::ID resolved", sd.set1stPersonAddrResolved);
+                ShowFlag("See-through background captured this frame", sd.backgroundCaptured);
 
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Computed:");

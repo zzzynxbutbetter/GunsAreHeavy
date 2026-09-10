@@ -11,10 +11,11 @@
 
 cbuffer Params : register(b0)
 {
+    // Same ConstantBufferData as ViewmodelDoF.hlsl's cbuffer — keep field comments in sync.
     float4 g_params;        // x=depthThreshold, y=blurStrength, z=blurRadiusUV, w=debug mode
-    float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured this frame, w unused
+    float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured, w=see-through captured (composite-only)
     float4 g_reticleParams; // x=1.0 if ReticlePre/Post captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
-    float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw unused
+    float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw=see-through center-influence radius/exponent (composite-only)
 };
 
 Texture2D SceneColor : register(t0); // real Present-quality backbuffer, not HUDMenuPre — see header comment

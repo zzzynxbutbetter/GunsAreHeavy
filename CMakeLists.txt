@@ -172,6 +172,7 @@ if(FXC_EXECUTABLE)
     set(VMDOF_PREP_HLSL "${CMAKE_SOURCE_DIR}/src/HLSL/ViewmodelDoFPrep.hlsl")
     set(VMDOF_DILATE_HLSL "${CMAKE_SOURCE_DIR}/src/HLSL/ViewmodelDoFDilate.hlsl")
     set(VMDOF_HEXBLUR_HLSL "${CMAKE_SOURCE_DIR}/src/HLSL/ViewmodelDoFHexBlur.hlsl")
+    set(VMDOF_SCENEMERGE_HLSL "${CMAKE_SOURCE_DIR}/src/HLSL/ViewmodelDoFSceneMerge.hlsl")
     set(VMDOF_SHADER_DIR "${CMAKE_BINARY_DIR}/shaders")
     set(VMDOF_VS_CSO "${VMDOF_SHADER_DIR}/ViewmodelDoF_VS.cso")
     set(VMDOF_PS_CSO "${VMDOF_SHADER_DIR}/ViewmodelDoF_PS.cso")
@@ -181,6 +182,8 @@ if(FXC_EXECUTABLE)
     set(VMDOF_DILATEH_CSO "${VMDOF_SHADER_DIR}/ViewmodelDoFDilateH.cso")
     set(VMDOF_DILATEV_CSO "${VMDOF_SHADER_DIR}/ViewmodelDoFDilateV.cso")
     set(VMDOF_HEXVERTICAL_CSO "${VMDOF_SHADER_DIR}/ViewmodelDoFHexVertical.cso")
+    set(VMDOF_SCENEMERGE_VS_CSO "${VMDOF_SHADER_DIR}/ViewmodelDoFSceneMerge_VS.cso")
+    set(VMDOF_SCENEMERGE_PS_CSO "${VMDOF_SHADER_DIR}/ViewmodelDoFSceneMerge_PS.cso")
 
     add_custom_command(
         OUTPUT "${VMDOF_VS_CSO}"
@@ -255,7 +258,26 @@ if(FXC_EXECUTABLE)
         COMMENT "Compiling ViewmodelDoF hex-bokeh vertical+diagonal MRT-pass shader (fxc)"
         VERBATIM
     )
-    add_custom_target(ViewmodelDoFShaders DEPENDS "${VMDOF_VS_CSO}" "${VMDOF_PS_CSO}" "${VMDOF_MINMAX_FIRST_CSO}" "${VMDOF_MINMAX_REDUCE_CSO}" "${VMDOF_PREP_CSO}" "${VMDOF_DILATEH_CSO}" "${VMDOF_DILATEV_CSO}" "${VMDOF_HEXVERTICAL_CSO}")
+    # Pre-tonemap see-through background merge (ViewmodelDoFShader.cpp's MergeSeeThroughBackground) —
+    # own VS+PS pair, self-contained (not the shared ViewmodelDoF_VS.cso — different cbuffer/SRV
+    # layout).
+    add_custom_command(
+        OUTPUT "${VMDOF_SCENEMERGE_VS_CSO}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${VMDOF_SHADER_DIR}"
+        COMMAND ${FXC_EXECUTABLE} /nologo /T vs_5_0 /E VSMain /Fo "${VMDOF_SCENEMERGE_VS_CSO}" "${VMDOF_SCENEMERGE_HLSL}"
+        DEPENDS "${VMDOF_SCENEMERGE_HLSL}"
+        COMMENT "Compiling ViewmodelDoF scene-merge vertex shader (fxc)"
+        VERBATIM
+    )
+    add_custom_command(
+        OUTPUT "${VMDOF_SCENEMERGE_PS_CSO}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${VMDOF_SHADER_DIR}"
+        COMMAND ${FXC_EXECUTABLE} /nologo /T ps_5_0 /E PSMain /Fo "${VMDOF_SCENEMERGE_PS_CSO}" "${VMDOF_SCENEMERGE_HLSL}"
+        DEPENDS "${VMDOF_SCENEMERGE_HLSL}"
+        COMMENT "Compiling ViewmodelDoF scene-merge pixel shader (fxc)"
+        VERBATIM
+    )
+    add_custom_target(ViewmodelDoFShaders DEPENDS "${VMDOF_VS_CSO}" "${VMDOF_PS_CSO}" "${VMDOF_MINMAX_FIRST_CSO}" "${VMDOF_MINMAX_REDUCE_CSO}" "${VMDOF_PREP_CSO}" "${VMDOF_DILATEH_CSO}" "${VMDOF_DILATEV_CSO}" "${VMDOF_HEXVERTICAL_CSO}" "${VMDOF_SCENEMERGE_VS_CSO}" "${VMDOF_SCENEMERGE_PS_CSO}")
     add_dependencies(${PROJECT_NAME} ViewmodelDoFShaders)
 
     # Deploy the .cso files as part of the ViewmodelDoFShaders target itself (not the DLL's
@@ -275,6 +297,8 @@ if(FXC_EXECUTABLE)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_DILATEH_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFDilateH.cso"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_DILATEV_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFDilateV.cso"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_HEXVERTICAL_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFHexVertical.cso"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_SCENEMERGE_VS_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFSceneMerge_VS.cso"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_SCENEMERGE_PS_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFSceneMerge_PS.cso"
             COMMENT "Deploying ViewmodelDoF shaders to MO2"
         )
     endif()
