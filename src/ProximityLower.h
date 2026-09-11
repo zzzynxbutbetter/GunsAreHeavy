@@ -55,6 +55,7 @@ namespace ProximityLower {
         bool         hasHit;
         float        kMaxDist;
         bool         groundWaterExcluded; // ground/water layers excluded this frame — see DoRaycast()
+        bool         groundWaterExcludedByPitch; // same exclusion, triggered by steep PitchLeveling angle instead
     };
     RayDebugData GetLastRayDebug();
 

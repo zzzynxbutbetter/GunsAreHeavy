@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "PitchLeveling.h"
 #include "RaiseSuppression.h"
+#include "WaterRaise.h"
 #include "MathUtils.h"
 
 // ============================================================
@@ -28,25 +29,39 @@ namespace
         pos += vel * stepDt;
     }
 
-    // Un-sprung [0,1] engagement target: 0 while suppressed, else ramped via SmootherStep01.
-    float ComputeTarget(float pitchRad, bool& outSuppressedADS, bool& outSuppressedMovement, bool& outSuppressedFire)
+    // Un-sprung [0,1] ramp from pitch alone, no suppression applied.
+    float ComputeRamp(float pitchRad)
     {
-        outSuppressedADS      = RaiseSuppression::IsADSActive();
-        outSuppressedMovement = RaiseSuppression::IsMovementSuppressed();
-        outSuppressedFire     = RaiseSuppression::IsFireSuppressActive();
-        if (outSuppressedADS || outSuppressedMovement || outSuppressedFire) {
-            return 0.0f;
-        }
-
         const float pitchDeg  = MathUtils::RadToDeg(pitchRad);
         const float absPitch  = std::abs(pitchDeg);
         const float excess    = std::max(0.0f, absPitch - kPitchWindowDeg);
         const float maxExcess = kMaxPitchAngleDeg - kPitchWindowDeg;
-        if (maxExcess <= 0.0f) {
-            return excess > 0.0f ? 1.0f : 0.0f;
+        return (maxExcess <= 0.0f)
+            ? (excess > 0.0f ? 1.0f : 0.0f)
+            : MathUtils::SmootherStep01(std::clamp(excess / maxExcess, 0.0f, 1.0f));
+    }
+
+    // Un-sprung [0,1] engagement target: 0 while suppressed, else ComputeRamp()'s value.
+    float ComputeTarget(float pitchRad, bool& outSuppressedADS, bool& outSuppressedMovement,
+                         bool& outSuppressedFire, bool& outSuppressedWater)
+    {
+        outSuppressedADS      = RaiseSuppression::IsADSActive();
+        outSuppressedMovement = RaiseSuppression::IsMovementSuppressed();
+        outSuppressedFire     = RaiseSuppression::IsFireSuppressActive();
+        outSuppressedWater    = false;
+        if (outSuppressedADS || outSuppressedMovement || outSuppressedFire) {
+            return 0.0f;
         }
-        const float linear = std::clamp(excess / maxExcess, 0.0f, 1.0f);
-        return MathUtils::SmootherStep01(linear);
+
+        const float ramp = ComputeRamp(pitchRad);
+
+        // Favor whichever system's correction is larger instead of stacking both.
+        const float candidateRad = std::abs(pitchRad) * ramp * (1.0f - kMinFollowFrac);
+        if (WaterRaise::GetLevelCorrectionRad() >= candidateRad) {
+            outSuppressedWater = true;
+            return 0.0f;
+        }
+        return ramp;
     }
 }
 
@@ -70,7 +85,8 @@ namespace PitchLeveling
         bool suppressedADS      = false;
         bool suppressedMovement = false;
         bool suppressedFire     = false;
-        const float target = ComputeTarget(s_currentPitchRad, suppressedADS, suppressedMovement, suppressedFire);
+        bool suppressedWater    = false;
+        const float target = ComputeTarget(s_currentPitchRad, suppressedADS, suppressedMovement, suppressedFire, suppressedWater);
 
         const float c = MathUtils::CriticalDamping(kSpringK, kDampingRatio);
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
@@ -87,6 +103,7 @@ namespace PitchLeveling
             .suppressedADS = suppressedADS,
             .suppressedMovement = suppressedMovement,
             .suppressedFire = suppressedFire,
+            .suppressedWater = suppressedWater,
             .cameraPitchDeg = MathUtils::RadToDeg(s_currentPitchRad),
             .windowDeg = kPitchWindowDeg,
             .maxPitchDeg = kMaxPitchAngleDeg,
@@ -129,6 +146,11 @@ namespace PitchLeveling
     float GetLevelBlend()
     {
         return s_levelBlend;
+    }
+
+    bool ShouldExcludeGroundFromProximity()
+    {
+        return ComputeRamp(s_currentPitchRad) >= kProximityExcludeGroundRampThreshold;
     }
 
 #ifdef GUNSAREHEAVY_OVERLAY

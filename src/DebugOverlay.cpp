@@ -1357,6 +1357,12 @@ namespace
                 } else {
                     ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
                 }
+                ImGui::Text("  Ground/Water Excluded (steep pitch): "); ImGui::SameLine();
+                if (pd.ray.groundWaterExcludedByPitch) {
+                    ImGui::TextColored(ImVec4(0.2f, 0.6f, 1.0f, 1.0f), "Yes");
+                } else {
+                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
+                }
 
                 ImGui::NextColumn();
                 ImGui::TextColored(ImVec4(0.3f, 0.8f, 1.0f, 1.0f), "NPC Proximity:");
@@ -2248,6 +2254,18 @@ namespace
                 ImGui::Text("  Suppressed (Firing): "); ImGui::SameLine();
                 if (pl.suppressedFire) {
                     ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Yes");
+                } else {
+                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
+                }
+                ImGui::Text("  Suppressed (Water - WaterRaise correction >= candidate): "); ImGui::SameLine();
+                if (pl.suppressedWater) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Yes");
+                } else {
+                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
+                }
+                ImGui::Text("  Excludes Ground/Water Raycast (ProximityLower, steep pitch): "); ImGui::SameLine();
+                if (PitchLeveling::ShouldExcludeGroundFromProximity()) {
+                    ImGui::TextColored(ImVec4(0.2f, 0.6f, 1.0f, 1.0f), "Yes");
                 } else {
                     ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
                 }

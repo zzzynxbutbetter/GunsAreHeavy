@@ -728,6 +728,17 @@ already-active ADS/Sprint is force-ended, an active Sprint is also directly clea
 `Tick()` (a persistent toggle flag, unlike ADS's per-frame held state), `RelaxedLower` is
 forced to GunUp, and manual GunDown input is refused.
 
+### Reconciling with PitchLeveling
+
+`levelCorrection` and `PitchLeveling`'s own counter-rotation are both pitch-leveling corrections
+and get matrix-multiplied together at the actual composition site
+(`InertiaUpdate::ComputeOrbitedRotationNoJitter`), so left ungated they would compound rather than
+either alone accomplishing the leveling. `PitchLeveling` is the side that backs off — see
+ARCHITECTURE.md#PitchLeveling's "Reconciling with WaterRaise" — since WaterRaise's correction is
+functionally tied to keeping the muzzle clear of the water, not purely cosmetic. `WaterRaise`
+exposes `GetLevelCorrectionRad()` (`s_downPitch * s_levelFactor`, isolated from the raise-pose
+tilt) for that comparison; `WaterRaise`'s own output is never suppressed in return.
+
 ---
 
 ## WeaponDrift (`src/WeaponDrift.h`, `src/WeaponDrift.cpp`)
@@ -823,6 +834,34 @@ pulled all the way to world-level.
 - **Fire**: recoil pushes camera pitch the same way a deliberate look would — without
   suppression, leveling would fight recoil recovery by counter-rotating the viewmodel back
   toward level mid-string.
+
+### Reconciling with WaterRaise
+
+`WaterRaise` runs its own pitch-leveling correction (`levelCorrection`, look-down only) while
+near the water surface — see ARCHITECTURE.md#WaterRaise's "Reconciling with PitchLeveling". Left
+alone, both corrections would compound at their shared composition site instead of either
+achieving its intended leveling amount. `PitchLeveling` resolves this by comparing its own
+would-be correction magnitude against `WaterRaise::GetLevelCorrectionRad()` each frame in
+`ComputeTarget()`, and fully suppressing itself (same idiom as the ADS/movement/fire gates above,
+not a partial scale-down) whenever WaterRaise's is the larger of the two. WaterRaise's own output
+is left untouched either way, since its correction is functional (keeping the muzzle clear of the
+water) rather than purely cosmetic — the residual double-application in the rarer case where
+PitchLeveling's own correction is larger is minor, since WaterRaise's magnitude is small in that
+case by construction.
+
+### Steep-pitch ground/water exclusion for ProximityLower
+
+Once the un-sprung pitch ramp (`ComputeRamp()`, the same deadzone/`SmootherStep01` curve that
+drives engagement) reaches `kProximityExcludeGroundRampThreshold`, `ProximityLower`'s raycast
+drops both the terrain and water layers from its collision mask via
+`ShouldExcludeGroundFromProximity()` — the same pair `WaterRaise::IsActive()` already excludes
+above, just triggered by look angle instead of water proximity. The ramp is used instead of a raw
+pitch-degree threshold so this tracks the same curve (deadzone included) PitchLeveling itself
+engages on, rather than a second, independently-tuned angle. It's evaluated unsuppressed — ADS/
+movement/fire/water suppression only affects whether the leveling *correction* applies, not
+whether the raycast should ignore ground/water. Without it, looking sharply down/up at open
+ground or water reads as "close to an obstacle" and triggers a lowering pose that has nothing to
+do with an actual nearby wall/object.
 
 ---
 

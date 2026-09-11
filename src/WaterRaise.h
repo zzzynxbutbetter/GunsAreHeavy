@@ -36,6 +36,9 @@ namespace WaterRaise
 
     float GetRaiseFactor();
 
+    // Active look-down counter-rotation magnitude (rad), isolated from the raise-pose tilt.
+    float GetLevelCorrectionRad();
+
     // Used by InputBlockHooks to gate ADS, unlike Sprint blocking which uses GetRaiseFactor().
     float GetRaiseZ();
 

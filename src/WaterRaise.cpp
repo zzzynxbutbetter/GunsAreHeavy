@@ -239,6 +239,11 @@ namespace WaterRaise
         return s_raiseFactor;
     }
 
+    float GetLevelCorrectionRad()
+    {
+        return s_downPitch * s_levelFactor;
+    }
+
     float GetRaiseZ()
     {
         return s_raiseZ;

@@ -13,6 +13,9 @@ namespace PitchLeveling
     inline constexpr float kSpringK      = 80.0f; // engagement-blend spring
     inline constexpr float kDampingRatio = 1.2f;
 
+    // [0,1] ramp threshold for ProximityLower's ground/water raycast exclusion.
+    inline constexpr float kProximityExcludeGroundRampThreshold = 0.10f;
+
     void Install();
     void Tick(float dt);
     void Reset();
@@ -24,12 +27,15 @@ namespace PitchLeveling
 
     float GetLevelBlend(); // [0,1] engagement blend (ramp x suppression, sprung)
 
+    bool ShouldExcludeGroundFromProximity();
+
 #ifdef GUNSAREHEAVY_OVERLAY
     struct DebugData
     {
         bool  suppressedADS      = false; // RaiseSuppression::IsADSActive()
         bool  suppressedMovement = false; // RaiseSuppression::IsMovementSuppressed()
         bool  suppressedFire     = false; // RaiseSuppression::IsFireSuppressActive()
+        bool  suppressedWater    = false; // WaterRaise::GetLevelCorrectionRad() >= candidate
 
         float cameraPitchDeg = 0.f; // live, signed — positive = looking down
         float windowDeg      = 0.f;

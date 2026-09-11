@@ -5,6 +5,7 @@
 #include "RelaxedLower.h"
 #include "RaycastUtils.h"
 #include "WaterRaise.h"
+#include "PitchLeveling.h"
 
 namespace
 {
@@ -52,16 +53,21 @@ namespace
         // Exclude ground/water hits while WaterRaise is active — otherwise the ray hitting the
         // water plane reads as "close to an obstacle" and fights WaterRaise's own raise pose.
         const bool suppressGroundWater = WaterRaise::IsMuzzleUnderClearance() || WaterRaise::IsActive();
-        const std::uint64_t excludeMask = suppressGroundWater
-            ? (RaycastUtils::kLayerWater | RaycastUtils::kLayerTerrain)
-            : 0;
+
+        // Same exclusion, triggered by a steep PitchLeveling angle instead.
+        const bool suppressGroundWaterPitch = PitchLeveling::ShouldExcludeGroundFromProximity();
+
+        std::uint64_t excludeMask = 0;
+        if (suppressGroundWater || suppressGroundWaterPitch) {
+            excludeMask |= RaycastUtils::kLayerWater | RaycastUtils::kLayerTerrain;
+        }
 
         const RE::NiPoint3 cameraPos = camRoot->world.translate;
         const float dist  = RaycastUtils::CastRay3D(cell, cameraPos, normX, normY, normZ, kMaxDist, excludeMask);
         const bool hasHit = dist < RaycastUtils::kNoHit;
 
 #ifdef GUNSAREHEAVY_OVERLAY
-        s_rayDebug = { cameraPos, normX, normY, normZ, dist, hasHit, kMaxDist, suppressGroundWater };
+        s_rayDebug = { cameraPos, normX, normY, normZ, dist, hasHit, kMaxDist, suppressGroundWater, suppressGroundWaterPitch };
 #endif
 
         if (!hasHit) return kNoHit;
