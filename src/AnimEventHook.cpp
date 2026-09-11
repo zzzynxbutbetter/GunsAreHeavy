@@ -300,7 +300,9 @@ namespace
 		}
 		else if (payload == kEventWeaponSwing) {
 			s_isReloading = false;
-			RaiseSuppression::OnMelee();
+			if (!s_isMeleeEquipped) { // gun-bash swing only; RaiseSuppression::Tick() is skipped while melee-equipped
+				RaiseSuppression::OnMelee();
+			}
 		}
 		else if (payload == "CameraOverrideStart") {
 			s_cameraOverrideActive = true;
