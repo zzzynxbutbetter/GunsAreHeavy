@@ -57,6 +57,12 @@ namespace ViewmodelDoFShader
 		bool deviceAttached = false;
 		bool depthCaptured  = false;
 		int  depthFormat    = 0;
+		int  depthWidth     = 0; // SceneDepth's own resolution — differs from the backbuffer under an upscaler
+		int  depthHeight    = 0;
+		int  backbufferWidth  = 0; // scDesc.BufferDesc — what the composite viewport actually renders at
+		int  backbufferHeight = 0;
+		float depthUVScaleX = 1.f; // FO4's native DRS ratio — what actually got baked into the shared cbuffer this frame
+		float depthUVScaleY = 1.f;
 
 		bool shadersReady  = false;
 		bool shadersFailed = false;

@@ -43,10 +43,39 @@ namespace
 	static FnOMSetRenderTargets       s_origOMSetRenderTargets = nullptr;
 	static bool                       s_omHooked = false;
 
-	// Heuristic: last non-null DSV whose backing texture matches the backbuffer size — the game's
-	// own main-scene depth buffer.
+	// Heuristic: largest-area DSV with a resolvable depth format, accumulated per-frame and
+	// promoted to s_lastMainDSVTex/Format at Present — see ARCHITECTURE.md#ViewmodelDoFShader.
+	static ComPtr<ID3D11Texture2D> s_dsvCandidateTex;
+	static DXGI_FORMAT             s_dsvCandidateFormat = DXGI_FORMAT_UNKNOWN;
+	static UINT64                  s_dsvCandidateArea = 0;
+
 	static ComPtr<ID3D11Texture2D> s_lastMainDSVTex;
 	static DXGI_FORMAT             s_lastMainDSVFormat = DXGI_FORMAT_UNKNOWN;
+
+	// RE::BSGraphics::RenderTargetManager — FO4's native DRS ratio, raw-offset shimmed (unwrapped
+	// by this project's CommonLibF4) — see ARCHITECTURE.md#ViewmodelDoFShader.
+	namespace RenderTargetManagerShim
+	{
+		constexpr REL::ID kSingletonID{ 1508457 };
+		constexpr std::size_t kWidthRatioOffset  = 0xF88;
+		constexpr std::size_t kHeightRatioOffset = 0xF8C;
+
+		// (1,1) identity when the singleton hasn't resolved yet (shouldn't happen once the device
+		// is attached, but never trust an external pointer blindly).
+		void GetDynamicResolutionRatios(float& outWidthRatio, float& outHeightRatio)
+		{
+			static REL::Relocation<void*> s_ptr{ kSingletonID };
+			auto* manager = s_ptr.get();
+			if (!manager) {
+				outWidthRatio = 1.f;
+				outHeightRatio = 1.f;
+				return;
+			}
+			auto* base = reinterpret_cast<std::byte*>(manager);
+			outWidthRatio  = *reinterpret_cast<float*>(base + kWidthRatioOffset);
+			outHeightRatio = *reinterpret_cast<float*>(base + kHeightRatioOffset);
+		}
+	}
 
 	// Lazily-created render resources.
 	static ComPtr<ID3D11VertexShader> s_vs;
@@ -55,6 +84,9 @@ namespace
 	static ComPtr<ID3D11SamplerState> s_sampler;         // point — color/depth sampling
 	static ComPtr<ID3D11SamplerState> s_linearSampler;   // bilinear — hex-bokeh directional-average taps
 	static ComPtr<ID3D11BlendState>   s_blendState;      // opaque overwrite
+	// ScissorEnable=FALSE — our draws never set a rasterizer state otherwise, so an inherited
+	// scissor rect from upstream D3D11 hooking could clip them. See ARCHITECTURE.md#ViewmodelDoFShader.
+	static ComPtr<ID3D11RasterizerState> s_rasterizerState;
 	static bool                       s_shadersReady  = false;
 	static bool                       s_shadersFailed = false;
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -83,11 +115,15 @@ namespace
 	static ComPtr<ID3D11PixelShader> s_dilateVPS;
 	static ComPtr<ID3D11PixelShader> s_hexVerticalDiagonalPS;
 
+	// Color is sized off the backbuffer; depth off s_lastMainDSVTex's own resolution — tracked
+	// independently since an upscaler makes them differ (see ARCHITECTURE.md#ViewmodelDoFShader).
 	static ComPtr<ID3D11Texture2D>          s_sceneColorTex;
 	static ComPtr<ID3D11ShaderResourceView> s_sceneColorSRV;
 	static ComPtr<ID3D11Texture2D>          s_sceneDepthTex;
 	static ComPtr<ID3D11ShaderResourceView> s_sceneDepthSRV;
 	static UINT                             s_scratchW = 0, s_scratchH = 0;
+	static DXGI_FORMAT                      s_scratchColorFormat = DXGI_FORMAT_UNKNOWN;
+	static UINT                             s_scratchDepthW = 0, s_scratchDepthH = 0;
 	static DXGI_FORMAT                      s_scratchDepthTypeless = DXGI_FORMAT_UNKNOWN;
 
 	// Before/after snapshot around UI::ImageSpace_RenderMenus — see HookedImageSpaceRenderMenus and
@@ -158,7 +194,7 @@ namespace
 		float params[4];        // x = rawDepthThreshold, y = blurStrength, z = blurRadiusUV, w = debug mode
 		float fadeParams[4];    // x = fadeWindowCenterFraction, y = fadeWindowWidthFraction, z = 1.0 if HUDMenuPre/Post captured this frame (else 0.0), w unused
 		float reticleParams[4]; // x = 1.0 if reticle diff-mask captured this frame; y = kReticleMaskPaddingPx; z = reticleRevealFraction (1=protected, 0=withdrawn); w unused
-		float viewParams[4];    // x = viewport width in pixels, y = viewport height in pixels, zw unused
+		float viewParams[4];    // x = viewport width px, y = viewport height px, zw = SceneDepth UV scale (FO4's native DRS ratio, (1,1) when inactive)
 	};
 
 	// cbuffer for the min/max reduction passes: threshold (PSMain_First only), source level's exact
@@ -296,6 +332,17 @@ namespace
 			return false;
 		}
 
+		// ScissorEnable=FALSE — see the s_rasterizerState declaration comment above.
+		D3D11_RASTERIZER_DESC rsDesc{};
+		rsDesc.FillMode = D3D11_FILL_SOLID;
+		rsDesc.CullMode = D3D11_CULL_NONE; // full-screen triangle; no reason to risk winding-order culling
+		rsDesc.DepthClipEnable = TRUE;
+		rsDesc.ScissorEnable = FALSE;
+		if (FAILED(s_device->CreateRasterizerState(&rsDesc, &s_rasterizerState))) {
+			fail("rasterizer state creation");
+			return false;
+		}
+
 		s_shadersReady = true;
 		F4SE::log::info("ViewmodelDoFShader: shaders ready");
 		return true;
@@ -325,18 +372,15 @@ namespace
 		}
 	}
 
-	bool EnsureScratchTextures(UINT a_width, UINT a_height, DXGI_FORMAT a_backbufferFormat)
+	// SceneColor + HUD pre/post, sized off the backbuffer. Independent of EnsureDepthScratchTexture
+	// below so a color-only caller (HookedImageSpaceRenderMenus) isn't blocked on depth format resolution.
+	bool EnsureColorScratchTextures(UINT a_width, UINT a_height, DXGI_FORMAT a_backbufferFormat)
 	{
-		DXGI_FORMAT depthTypeless, depthSRVFormat;
-		if (!ResolveDepthCopyFormats(s_lastMainDSVFormat, depthTypeless, depthSRVFormat)) return false;
-
-		if (s_sceneColorTex && s_sceneDepthTex &&
-			s_scratchW == a_width && s_scratchH == a_height && s_scratchDepthTypeless == depthTypeless) {
+		if (s_sceneColorTex && s_scratchW == a_width && s_scratchH == a_height && s_scratchColorFormat == a_backbufferFormat) {
 			return true;
 		}
 
 		s_sceneColorTex.Reset(); s_sceneColorSRV.Reset();
-		s_sceneDepthTex.Reset(); s_sceneDepthSRV.Reset();
 		s_hudMenuPreTex.Reset(); s_hudMenuPreSRV.Reset();
 		s_hudMenuPostTex.Reset(); s_hudMenuPostSRV.Reset();
 
@@ -354,6 +398,23 @@ namespace
 		if (FAILED(s_device->CreateTexture2D(&colorDesc, nullptr, &s_hudMenuPostTex))) return false;
 		if (FAILED(s_device->CreateShaderResourceView(s_hudMenuPostTex.Get(), nullptr, &s_hudMenuPostSRV))) return false;
 
+		s_scratchW = a_width; s_scratchH = a_height; s_scratchColorFormat = a_backbufferFormat;
+		return true;
+	}
+
+	// SceneDepth, sized off s_lastMainDSVTex's own resolution (a_width/a_height here are that
+	// texture's real dimensions, queried by the caller — never assumed to equal the backbuffer).
+	bool EnsureDepthScratchTexture(UINT a_width, UINT a_height, DXGI_FORMAT a_dsvFormat)
+	{
+		DXGI_FORMAT depthTypeless, depthSRVFormat;
+		if (!ResolveDepthCopyFormats(a_dsvFormat, depthTypeless, depthSRVFormat)) return false;
+
+		if (s_sceneDepthTex && s_scratchDepthW == a_width && s_scratchDepthH == a_height && s_scratchDepthTypeless == depthTypeless) {
+			return true;
+		}
+
+		s_sceneDepthTex.Reset(); s_sceneDepthSRV.Reset();
+
 		D3D11_TEXTURE2D_DESC depthDesc{};
 		depthDesc.Width = a_width; depthDesc.Height = a_height;
 		depthDesc.MipLevels = 1; depthDesc.ArraySize = 1;
@@ -369,7 +430,7 @@ namespace
 		depthSRVDesc.Texture2D.MipLevels = 1;
 		if (FAILED(s_device->CreateShaderResourceView(s_sceneDepthTex.Get(), &depthSRVDesc, &s_sceneDepthSRV))) return false;
 
-		s_scratchW = a_width; s_scratchH = a_height; s_scratchDepthTypeless = depthTypeless;
+		s_scratchDepthW = a_width; s_scratchDepthH = a_height; s_scratchDepthTypeless = depthTypeless;
 		return true;
 	}
 
@@ -504,7 +565,7 @@ namespace
 		ID3D11DeviceContext* a_context, UINT a_numViews,
 		ID3D11RenderTargetView* const* a_rtvs, ID3D11DepthStencilView* a_dsv)
 	{
-		if (a_dsv && s_swapChain) {
+		if (a_dsv) {
 			ComPtr<ID3D11Resource> res;
 			a_dsv->GetResource(&res);
 			ComPtr<ID3D11Texture2D> tex;
@@ -512,11 +573,12 @@ namespace
 				D3D11_TEXTURE2D_DESC desc{};
 				tex->GetDesc(&desc);
 
-				DXGI_SWAP_CHAIN_DESC scDesc{};
-				if (SUCCEEDED(s_swapChain->GetDesc(&scDesc)) &&
-					desc.Width == scDesc.BufferDesc.Width && desc.Height == scDesc.BufferDesc.Height) {
-					s_lastMainDSVTex    = tex;
-					s_lastMainDSVFormat = desc.Format;
+				DXGI_FORMAT unusedTypeless, unusedSRVFormat;
+				const UINT64 area = static_cast<UINT64>(desc.Width) * static_cast<UINT64>(desc.Height);
+				if (area > s_dsvCandidateArea && ResolveDepthCopyFormats(desc.Format, unusedTypeless, unusedSRVFormat)) {
+					s_dsvCandidateTex    = tex;
+					s_dsvCandidateFormat = desc.Format;
+					s_dsvCandidateArea   = area;
 				}
 			}
 		}
@@ -524,20 +586,39 @@ namespace
 		s_origOMSetRenderTargets(a_context, a_numViews, a_rtvs, a_dsv);
 	}
 
+	// MinHook function-body patch, not a vtable-slot overwrite — matching InstallDrawIndexedHook;
+	// the vtable write was getting silently defeated by other D3D11 hooking. See ARCHITECTURE.md#ViewmodelDoFShader.
 	void InstallOMSetRenderTargetsHook()
 	{
 		if (s_omHooked || !s_context) return;
 
 		void** ctxVtbl = *reinterpret_cast<void***>(s_context.Get());
-		s_origOMSetRenderTargets = reinterpret_cast<FnOMSetRenderTargets>(ctxVtbl[33]);
+		void*  target   = ctxVtbl[33];
 
-		DWORD oldProtect;
-		::VirtualProtect(&ctxVtbl[33], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProtect);
-		ctxVtbl[33] = reinterpret_cast<void*>(&HookedOMSetRenderTargets);
-		::VirtualProtect(&ctxVtbl[33], sizeof(void*), oldProtect, &oldProtect);
+		const MH_STATUS initStatus = MH_Initialize();
+		if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED) {
+			F4SE::log::error("ViewmodelDoFShader: MH_Initialize failed ({}); depth tracking will not run", MH_StatusToString(initStatus));
+			return;
+		}
+
+		const MH_STATUS createStatus = MH_CreateHook(
+			target,
+			reinterpret_cast<LPVOID>(&HookedOMSetRenderTargets),
+			reinterpret_cast<LPVOID*>(&s_origOMSetRenderTargets));
+		if (createStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_CreateHook(OMSetRenderTargets) failed ({})", MH_StatusToString(createStatus));
+			return;
+		}
+
+		const MH_STATUS enableStatus = MH_EnableHook(target);
+		if (enableStatus != MH_OK) {
+			F4SE::log::error("ViewmodelDoFShader: MH_EnableHook(OMSetRenderTargets) failed ({})", MH_StatusToString(enableStatus));
+			return;
+		}
 
 		s_omHooked = true;
-		F4SE::log::info("ViewmodelDoFShader: OMSetRenderTargets hooked (depth tracking)");
+		F4SE::log::info("ViewmodelDoFShader: ID3D11DeviceContext::OMSetRenderTargets hooked via MinHook at {:016X} (depth tracking)",
+			reinterpret_cast<std::uintptr_t>(target));
 	}
 
 	// RETIRED — superseded by HookedImageSpaceRenderMenus; see ARCHITECTURE.md#ViewmodelDoFShader.
@@ -959,7 +1040,7 @@ namespace
 		const bool isMainTarget = havePre && haveSwapChainDesc &&
 			preDesc.Width == scDesc.BufferDesc.Width && preDesc.Height == scDesc.BufferDesc.Height;
 
-		if (!isMainTarget || !EnsureScratchTextures(preDesc.Width, preDesc.Height, preDesc.Format)) {
+		if (!isMainTarget || !EnsureColorScratchTextures(preDesc.Width, preDesc.Height, preDesc.Format)) {
 			return s_origImageSpaceRenderMenus(a_ui, a_name, a_showMenus);
 		}
 
@@ -1115,6 +1196,16 @@ namespace ViewmodelDoFShader
 
 	void RenderFrame()
 	{
+		// Present delimits frames — promote this frame's DSV candidate to the sticky "main" depth
+		// buffer, then reset for next frame. A frame with no 3D pass keeps the last-known-good DSV.
+		if (s_dsvCandidateTex) {
+			s_lastMainDSVTex    = s_dsvCandidateTex;
+			s_lastMainDSVFormat = s_dsvCandidateFormat;
+		}
+		s_dsvCandidateTex.Reset();
+		s_dsvCandidateFormat = DXGI_FORMAT_UNKNOWN;
+		s_dsvCandidateArea   = 0;
+
 #ifdef GUNSAREHEAVY_OVERLAY
 		DebugData dd;
 		struct ScopeExit { DebugData* d; ~ScopeExit() { s_debugData = *d; } } scopeExit{ &dd };
@@ -1217,8 +1308,33 @@ namespace ViewmodelDoFShader
 		if (FAILED(s_swapChain->GetDesc(&scDesc))) return;
 		const UINT width = scDesc.BufferDesc.Width, height = scDesc.BufferDesc.Height;
 		if (width == 0 || height == 0) return;
+#ifdef GUNSAREHEAVY_OVERLAY
+		dd.backbufferWidth  = static_cast<int>(width);
+		dd.backbufferHeight = static_cast<int>(height);
+#endif
 
-		if (!EnsureScratchTextures(width, height, scDesc.BufferDesc.Format)) return;
+		if (!EnsureColorScratchTextures(width, height, scDesc.BufferDesc.Format)) return;
+
+		// s_lastMainDSVTex's own resolution — not assumed to equal the backbuffer under an upscaler.
+		// Copied/reduced whole, not cropped — see ARCHITECTURE.md#ViewmodelDoFShader.
+		D3D11_TEXTURE2D_DESC dsvTexDesc{};
+		s_lastMainDSVTex->GetDesc(&dsvTexDesc);
+		const UINT depthWidth = dsvTexDesc.Width, depthHeight = dsvTexDesc.Height;
+		if (depthWidth == 0 || depthHeight == 0) return;
+		if (!EnsureDepthScratchTexture(depthWidth, depthHeight, s_lastMainDSVFormat)) return;
+#ifdef GUNSAREHEAVY_OVERLAY
+		dd.depthWidth  = static_cast<int>(depthWidth);
+		dd.depthHeight = static_cast<int>(depthHeight);
+#endif
+
+		// FO4's native DRS ratio — maps full-screen UV onto the valid (top-left) sub-rect of
+		// SceneDepth; (1,1) when DRS is inactive. See ARCHITECTURE.md#ViewmodelDoFShader.
+		float depthUVScaleX = 1.f, depthUVScaleY = 1.f;
+		RenderTargetManagerShim::GetDynamicResolutionRatios(depthUVScaleX, depthUVScaleY);
+#ifdef GUNSAREHEAVY_OVERLAY
+		dd.depthUVScaleX = depthUVScaleX;
+		dd.depthUVScaleY = depthUVScaleY;
+#endif
 
 		ComPtr<ID3D11Texture2D> backbuffer;
 		if (FAILED(s_swapChain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)))) return;
@@ -1240,14 +1356,15 @@ namespace ViewmodelDoFShader
 		dd.rawDepthThreshold = rawThreshold;
 #endif
 
-		// Min/max depth reduction — see ARCHITECTURE.md#ViewmodelDoFShader. Runs entirely off the
-		// game's own render targets.
-		if (!EnsureMinMaxChain(width, height)) return;
+		// Min/max depth reduction — runs off SceneDepth's own resolution, independent of the
+		// backbuffer (indexes by SV_Position/source dims, never UV). See ARCHITECTURE.md#ViewmodelDoFShader.
+		if (!EnsureMinMaxChain(depthWidth, depthHeight)) return;
 		{
 			s_context->IASetInputLayout(nullptr);
 			s_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 			s_context->VSSetShader(s_vs.Get(), nullptr, 0); // shared full-screen-triangle VS — reduction PS only cares about SV_Position
 			s_context->OMSetBlendState(s_blendState.Get(), nullptr, 0xFFFFFFFF); // force opaque/overwrite — a reduction has no meaningful blend semantics
+			s_context->RSSetState(s_rasterizerState.Get()); // scissor off — see s_rasterizerState declaration comment
 
 			ID3D11ShaderResourceView* nullSRV[] = { nullptr };
 			ID3D11Buffer* minMaxCBs[] = { s_minMaxCB.Get() };
@@ -1255,8 +1372,8 @@ namespace ViewmodelDoFShader
 			for (size_t level = 0; level < s_minMaxRTV.size(); ++level) {
 				MinMaxReduceCB cb{};
 				cb.threshold = (level == 0) ? rawThreshold : 0.f; // only the first pass classifies viewmodel-vs-world; later passes just combine already-filtered pairs
-				cb.srcWidth  = static_cast<float>(level == 0 ? width  : s_minMaxW[level - 1]);
-				cb.srcHeight = static_cast<float>(level == 0 ? height : s_minMaxH[level - 1]);
+				cb.srcWidth  = static_cast<float>(level == 0 ? depthWidth  : s_minMaxW[level - 1]);
+				cb.srcHeight = static_cast<float>(level == 0 ? depthHeight : s_minMaxH[level - 1]);
 				cb.unused = 0.f;
 
 				D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -1323,8 +1440,8 @@ namespace ViewmodelDoFShader
 		cbData.reticleParams[3] = 0.f;
 		cbData.viewParams[0] = static_cast<float>(width);
 		cbData.viewParams[1] = static_cast<float>(height);
-		cbData.viewParams[2] = 0.f;
-		cbData.viewParams[3] = 0.f;
+		cbData.viewParams[2] = depthUVScaleX;
+		cbData.viewParams[3] = depthUVScaleY;
 
 		// Every hex-bokeh pass and the final composite draw share this single mapped cbuffer at b0.
 		{
@@ -1340,6 +1457,7 @@ namespace ViewmodelDoFShader
 		s_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		s_context->VSSetShader(s_vs.Get(), nullptr, 0);
 		s_context->OMSetBlendState(s_blendState.Get(), nullptr, 0xFFFFFFFF); // opaque overwrite
+		s_context->RSSetState(s_rasterizerState.Get()); // scissor off — see s_rasterizerState declaration comment
 
 		D3D11_VIEWPORT vp{};
 		vp.Width = static_cast<float>(width); vp.Height = static_cast<float>(height);

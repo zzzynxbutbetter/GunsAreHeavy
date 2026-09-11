@@ -14,7 +14,9 @@ cbuffer Params : register(b0)
     float4 g_params;        // x=depthThreshold, y=blurStrength, z=blurRadiusUV, w=debug mode (0=off,1=mask,2=fade,3=UI diff,4=reticle diff)
     float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured this frame, w unused
     float4 g_reticleParams; // x=1.0 if ReticlePre/Post captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
-    float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw unused
+    float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw=SceneDepth uv scale
+                             // (FO4's native DRS ratio, top-left-anchored — see
+                             // ARCHITECTURE.md#ViewmodelDoFShader); (1,1) when DRS isn't active.
 };
 
 Texture2D SceneColor : register(t0);
@@ -146,7 +148,7 @@ float4 PSMain(VSOut input) : SV_Target
 {
     float2 uv = input.uv;
     float4 originalColor = SceneColor.SampleLevel(PointClamp, uv, 0);
-    float depth = SceneDepth.SampleLevel(PointClamp, uv, 0).r;
+    float depth = SceneDepth.SampleLevel(PointClamp, uv * g_viewParams.zw, 0).r;
 
     // Debug: white where HUDMenuTouched flags this pixel, black elsewhere.
     if (g_params.w >= 2.5 && g_params.w < 3.5) {

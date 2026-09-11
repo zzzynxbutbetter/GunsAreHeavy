@@ -1740,15 +1740,211 @@ vendored CommonLibF4 fork.
 
 On at least one machine with neither ENB nor RenderDoc attached, the hook never fired —
 attaching either tool made it start working. Root cause: the original persistent vtable-slot
-overwrite (the same technique `OMSetRenderTargets`'s hook still uses) succeeded but silently
-reverted within seconds on that machine, while the sibling `OMSetRenderTargets` slot on the
-same object was untouched — meaning something in that environment specifically
+overwrite (the same technique `OMSetRenderTargets`'s hook used at the time) succeeded but
+silently reverted within seconds on that machine, while the sibling `OMSetRenderTargets` slot on
+the same object was untouched — meaning something in that environment specifically
 watches/restores the `DrawIndexed` slot (a common target for overlay/capture software; the
 exact culprit was never isolated). Fixed by resolving the real function address from the
 vtable once and installing a genuine MinHook function-body patch instead — invisible to
-anything that only inspects the vtable pointer. `OMSetRenderTargets` still uses the older
-technique and could show the same symptom elsewhere. (Documented generally as the D3D11
-vtable-hook caveat in the top-level CLAUDE.md.)
+anything that only inspects the vtable pointer. (Documented generally as the D3D11 vtable-hook
+caveat in the top-level CLAUDE.md.)
+
+### RESOLVED: `OMSetRenderTargets` hook silently defeated by jarari/fo4test
+
+The predicted "could show the same symptom elsewhere" above materialized: with
+jarari/fo4test's D3D11 hooking active (upscaling/frame-gen/Reflex/FPS-limiting), the overlay
+showed "Depth buffer captured: NO", "DXGI_FORMAT: 0", "Resolution: 0x0" persistently — even
+after the depth-identification heuristic itself was fixed (see the resolution-mismatch section
+above) to no longer require DSV size to match the backbuffer. That fix alone didn't help because
+`HookedOMSetRenderTargets` was never being called at all — the vtable-slot overwrite installed by
+`InstallOMSetRenderTargetsHook` was getting defeated the same way `DrawIndexed`'s was, just by a
+different watcher. Fixed the same way: `InstallOMSetRenderTargetsHook` now installs a genuine
+MinHook function-body patch instead of writing the vtable slot directly.
+
+### Depth buffer identification: largest resolvable-format DSV, not swapchain-size match
+
+`HookedOMSetRenderTargets` identifies "the game's main scene depth buffer" out of every DSV bound
+during a frame — originally by requiring the bound texture's size to exactly match the swap
+chain's own buffer size. Confirmed broken alongside jarari/fo4test's upscaling feature (DLSS/FSR-
+style): an upscaler renders the 3D pass — color AND depth — at a smaller internal resolution than
+the final output, then upscales into the backbuffer before Present. The main-scene DSV then never
+matches the swapchain's buffer size, so `s_lastMainDSVTex` stayed permanently null. That alone
+cascaded into two more overlay fields reading wrong: "Depth buffer captured" is literally
+`s_lastMainDSVTex != nullptr`, and "Shaders ready" reads NO not because `EnsureShaders()` failed,
+but because `RenderFrame()`'s `!s_lastMainDSVTex` early-return meant it was never even called.
+
+Fixed by dropping the size-match requirement entirely and picking the largest-area DSV with a
+`ResolveDepthCopyFormats`-resolvable format bound during the frame — the same heuristic ReShade's
+own depth-buffer detection uses, since the main 3D pass's depth buffer is essentially always
+larger than any shadow-map/reflection/other auxiliary depth target. Candidates accumulate in
+`s_dsvCandidateTex/Format/Area` across a frame's `OMSetRenderTargets` calls and are promoted to
+the sticky `s_lastMainDSVTex/Format` once per frame, at the top of `RenderFrame()` (the Present
+hook — the natural frame boundary); a frame with no 3D pass (e.g. a pure menu frame) leaves the
+candidate null and keeps the last-known-good DSV rather than clearing it.
+
+This also meant SceneDepth could no longer be assumed to share the backbuffer's resolution, so
+depth-side and color-side scratch textures were split: `EnsureColorScratchTextures` (SceneColor +
+HUD pre/post, sized off the backbuffer — the composite always writes at output resolution) and
+`EnsureDepthScratchTexture` (SceneDepth, sized off `s_lastMainDSVTex`'s own dimensions, queried
+fresh via `GetDesc()` each frame). The min/max reduction chain (`EnsureMinMaxChain`,
+`ViewmodelDoFMinMaxReduce.hlsl`) needed no other change — `PSMain_First`/`PSMain_Reduce` already
+index purely by `SV_Position` against the source level's own passed-in width/height, never by UV
+against the backbuffer, so it was already resolution-agnostic once given the depth texture's real
+dimensions instead of the backbuffer's. Composite-stage sampling (`ViewmodelDoFPrep.hlsl`'s
+`PSMain`) was likewise already fine — it samples SceneColor/SceneDepth by normalized UV, not by
+texel, so a resolution mismatch between the two never needed a shader change.
+
+### RESOLVED: composite confined to a screen corner under fo4test's upscaler
+
+After the depth-identification and `OMSetRenderTargets`-hook fixes above, the blur and the
+depth-dependent debug-visualize modes (mask/fade-gradient) still rendered correctly-shaped but
+confined to a small region in the screen's upper-left corner — sized like the upscaler's internal
+render resolution, not the true 1920x1080 output. Overlay diagnostics ruled out a
+resolution-tracking bug at the C++ level: both "Depth resolution" and "Backbuffer resolution"
+correctly read 1920x1080, and the composite viewport (`vp.Width/Height`) is computed from that
+same backbuffer size.
+
+First hypothesis (WRONG, but harmless and kept): this file never explicitly bound its own
+`ID3D11RasterizerState` for any draw, relying entirely on whatever the game/another mod last had
+bound — including scissor state, which is independent of the viewport in D3D11. Fixed by creating
+one `ID3D11RasterizerState` (`ScissorEnable = FALSE`) and binding it via `RSSetState` in both draw
+blocks. This did NOT fix the symptom, confirming the confinement wasn't a rasterizer-state issue
+on our own draws — it's kept anyway as reasonable defensive practice (the same "never trust
+inherited fixed-function state" lesson `EnsureShaders()`'s opaque-blend-state comment already
+documents), since binding an explicit rasterizer state costs nothing and rules out a real class of
+bug.
+
+Disambiguating diagnostic: the UI diff mask and reticle diff mask debug-visualize modes — which
+never touch `SceneDepth`, only render-target snapshots taken mid-frame around UI/reticle draws —
+rendered correctly full-screen the whole time. Only the modes and the blur that depend on
+`SceneDepth` were confined. That isolates the actual root cause to `SceneDepth`'s content
+specifically, not anything about how this file issues its own draws.
+
+CONFIRMED root cause: a DRS-style upscaler evidently allocates its depth buffer at max (output)
+resolution — for compatibility/to avoid reallocating on a resolution change — but the 3D pass only
+ever WRITES a top-left sub-rectangle of it matching the CURRENT internal render resolution. Color
+gets a dedicated late-stage upscale pass that fills the whole backbuffer, but nothing upscales
+depth the same way (nothing downstream needs it at output resolution — it's an internal aid for
+TAA/reconstruction, discarded after use). So `s_lastMainDSVTex`'s own `GetDesc()` dimensions
+(1920x1080) describe the *allocation*, not the *valid content region* — sampling `SceneDepth` via
+full-screen UV against that oversized allocation reads mostly stale/cleared depth (classified
+"world," e.g. far-plane) outside the small corner where the real 3D pass actually wrote, so the
+per-pixel viewmodel/world classification (`ViewmodelDoFPrep.hlsl`) only ever finds "viewmodel"
+pixels — and therefore only ever applies blur — within that corner.
+
+Two D3D11-hook-based attempts at fixing this were tried and abandoned before the actual fix, each
+worth remembering as a category of mistake to avoid repeating: (1) resizing `s_sceneDepthTex` to a
+tracked viewport's size and `CopySubresourceRegion`-ing only that sub-rectangle out of the
+oversized DSV — this made EVERY pixel read as near/zero depth (the box copy silently wrote
+nothing, leaving the destination at its zero-initialized creation state; `CopySubresourceRegion`
+returns `void`, so this kind of failure is invisible without the D3D11 debug layer); (2) tracking
+the actual internal-render viewport via a new `RSSetViewports` MinHook correlated against the
+best-area DSV candidate, then remapping `SceneDepth` sampling UV by it in both HLSL shaders — this
+got form-correct (UV remap is genuinely the right shape of fix for this problem) but the *value*
+being tracked was wrong, because the depth resource gets bound with more than one viewport per
+frame (the real low-res geometry pass, but also at least one later full-output-resolution pass
+touching the same resource) and "last/smallest viewport wins" heuristics over raw D3D11 hook data
+kept latching onto the wrong one across two separate attempts.
+
+ACTUAL fix: stop reverse-engineering the ratio from D3D11 state entirely and read it from the
+engine directly. FO4 has its own native Dynamic Resolution Scaling mechanism, exposed via
+`RE::BSGraphics::RenderTargetManager::GetDynamicWidthRatio()`/`GetDynamicHeightRatio()` — not
+covered by this project's vendored (Ryan-rsm-McKenzie) CommonLibF4, so shimmed as a raw offset per
+the "Unwrapped-type shims" convention (top-level CLAUDE.md), the same way `SkyShim.h` covers
+`RE::Sky`. The singleton `REL::ID` and the pre-NG (`og`) struct offsets (`RenderTargetManagerShim`
+in `ViewmodelDoFShader.cpp`: singleton `REL::ID{1508457}`, `widthRatio` at `+0xF88`, `heightRatio`
+at `+0xF8C`) were cross-confirmed against `fallout4-community-shaders`' own vendored (Dear-Modding-
+FO4) CommonLibF4 fork (`RE/B/BSGraphics.h`), which has full struct coverage including the exact
+per-build-variant offset table this project's fork lacks; `1508457` was independently verified to
+resolve against this project's own OG Address Library database (`version-1-10-163-0.bin`) before
+use. jarari/fo4test's "upscaler" evidently rides this same vanilla engine mechanism rather than a
+bespoke one — reading it directly replaces the entire viewport-tracking heuristic (the
+`RSSetViewports` MinHook, `s_currentBoundDSVTex`, and all `s_dsvCandidateViewport*`/
+`s_lastMainDSVViewport*` state) with two authoritative float reads per frame, and is far more
+robust than trying to infer the same ratio from ad-hoc D3D11 call observation. `SceneDepth` is
+still copied/reduced at its full (oversized) allocation size exactly as established above — only
+the UV remap's scale source changed, now computed directly from this ratio. No offset is needed
+(DRS is always top-left-anchored), so the remap reuses `ConstantBufferData::viewParams.zw`
+(previously unused) rather than adding a dedicated cbuffer field — an earlier version carried a
+separate `depthUVParams` float4 with an always-`(0,0)` offset half, simplified away once the
+offset was confirmed to never be anything else.
+
+### RESOLVED: `RenderTargetManagerShim` wild-pointer crash (one indirection level too many)
+
+The shim above initially crashed repeatedly and reproducibly at the very first frame the DoF
+pipeline fully engaged (right after `EnsureShaders()`'s one-time "shaders ready" log line — the
+first frame `RenderFrame()` ever reached that far). No crash logger was installed, so only a raw
+unhandled-exception popup was available; it named a totally unrelated vanilla symbol
+(`Fallout4.exe+offset`, `BSFixedString::QString`) nowhere near this code — consistent with a
+non-stack-walking popup naively computing "nearest symbol in Fallout4.exe's own table" for a RIP
+that was actually inside `GunsAreHeavy.dll`, not genuine evidence the crash was unrelated. Disabling
+the plugin entirely made the crash stop, confirming it regardless of the misleading symbol name.
+
+Root cause: `GetDynamicResolutionRatios()` used `REL::Relocation<void**> s_ptr{...}; auto* manager
+= *s_ptr;` — the shape documented in the top-level CLAUDE.md for "a global variable that holds a
+*pointer*" (`s_ptr_1stPersonCamera`'s pattern). But per this project's own `REL::Relocation<T>::
+get()` (`extern/CommonLibF4/CommonLibF4/include/REL/Relocation.h`: `reinterpret_cast<value_type>
+(_impl)` — a cast of the resolved address itself, no memory read) and `fallout4-community-shaders`'
+matching single-pointer usage (`Relocation<RenderTargetManager*>{ID}.get()`), the
+`RenderTargetManager` instance is a static object embedded directly AT the resolved address — one
+level of indirection, not two. The extra dereference read the object's own first 8 bytes,
+misinterpreted whatever bit pattern happened to be there (ordinary struct field data, not a
+pointer) as a pointer, and read `+0xF88`/`+0xF8C` off that wild address — a near-guaranteed
+access violation on a non-canonical or unmapped address the very first time the code path ran.
+
+Fixed by matching Community Shaders' exact shape: `REL::Relocation<void*> s_ptr{...}; auto*
+manager = s_ptr.get();` (single pointer, `.get()`, no dereference) — the resolved address directly
+IS the manager's location; only the later `+0xF88`/`+0xF8C` reads touch real memory. General
+lesson: when porting a REL::Relocation-based accessor from another project, match its template's
+pointer arity exactly rather than pattern-matching against a different existing convention in this
+file that happens to look similar — the two shapes (address-of-a-pointer-variable vs.
+address-of-the-object-itself) are both common in this codebase and easy to conflate.
+
+### KNOWN LIMITATION: black rectangle with jarari/fo4test's upscaler + ENB together
+
+With both jarari/fo4test's upscaling/frame-gen and ENB active at once, the composite draws a
+solid black rectangle sized to the upscaler's internal render resolution in the screen's
+upper-left corner — for the blur AND every debug-visualize mode, including the UI/reticle diff
+modes that don't touch depth at all (ruling out anything depth-specific; this is a different,
+unrelated failure mode from the depth-buffer sections above). Each combination alone works: fo4test
+alone (once the depth-identification and DRS-ratio fixes above landed) and ENB alone both render
+correctly; only the three-way combination with GunsAreHeavy breaks.
+
+Root cause (from reading fo4test's actual source, `jarari/fo4test` on GitHub — not guessed):
+fo4test does not simply present the DX11 backbuffer. It creates its own **D3D12 proxy swapchain**:
+the real 3D scene renders in DX11, then gets captured and pushed through a separate DX12
+upscale/frame-generation pipeline for final display. A dedicated `D3D12UIComposite.cpp` composites
+DX11-rendered content (the game's own UI, and any third-party DX11 overlay) onto that DX12 output
+via a before/after diff of the DX11 buffer taken around the game's UI-drawing window — any pixel
+that changed between the two snapshots (`coverage = max(alpha, rgbMax, luma)` on the "after"
+capture) gets blended onto the DX12-upscaled 3D scene as if it were a UI element.
+
+This composite draws at Present time via `s_swapChain->GetBuffer(0)` on whatever `IDXGISwapChain`
+the exe-internal device-creation hook (`Install()`, non-overlay builds) or `AttachExternalDevice`
+(overlay builds, via `DebugOverlay.cpp`) handed it — which, once fo4test is in the chain, is
+fo4test's own proxy object. `SceneColor` reads back black at composite time under this exact
+combination (confirmed via a since-removed raw-passthrough debug mode), meaning our capture happens
+before fo4test has actually populated that DX11-side buffer with the real frame for this cycle —
+our subsequent opaque-black full-screen write then gets picked up by fo4test's diff-compositor as
+"new content since its pre-UI snapshot" and faithfully blended onto the correctly-upscaled 3D scene
+beneath it, at DX11-buffer (internal) resolution — exactly the observed rectangle.
+
+ENB's own `d3d11.dll` proxying most likely shifts *when* fo4test's device-creation/Present hooks get
+installed relative to GunsAreHeavy's, flipping which mod's `Present` hook ends up outermost in the
+chain and therefore where our draw lands relative to fo4test's own "baseColor" 3D-scene capture —
+explaining why adding ENB specifically is what breaks an otherwise-working fo4test-alone setup.
+
+**Not fixed, and not expected to be fixable from this side without fo4test's cooperation or deep,
+empirical (RenderDoc-based) investigation of the live hook chain under this exact combination** —
+it depends on hook-installation ordering across three independent D3D11/DXGI-hooking codebases
+(GunsAreHeavy, ENB, fo4test), not anything this file's own compositing logic controls. A
+Present-time-write-that-reads-back-black "guard" (skip compositing that frame if `SceneColor`
+reads suspiciously blank) was considered and deliberately NOT added: the visible black rectangle is
+actually a more useful failure mode than a silent no-op, since it gives the user an obvious signal
+to either change their upscaling setup or disable this shader (`ViewmodelDoFShader::kEnabled`),
+rather than an effect that's mysteriously just not there. Mitigation: don't combine ENB with an
+upscaler that uses this kind of DX12-interop/diff-compositing architecture while this shader is
+enabled, or disable the shader for that combination.
 
 ### Behavioral parity with the legacy IMOD-based blur
 

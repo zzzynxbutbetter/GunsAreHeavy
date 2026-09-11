@@ -14,7 +14,9 @@ cbuffer Params : register(b0)
     float4 g_params;        // x=depthThreshold, y=blurStrength, z=blurRadiusUV, w=debug mode
     float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured this frame, w unused
     float4 g_reticleParams; // x=1.0 if ReticlePre/Post captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
-    float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw unused
+    float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw=SceneDepth uv scale
+                             // (FO4's native DRS ratio, top-left-anchored — see
+                             // ARCHITECTURE.md#ViewmodelDoFShader); (1,1) when DRS isn't active.
 };
 
 Texture2D SceneColor : register(t0); // real Present-quality backbuffer, not HUDMenuPre — see header comment
@@ -92,7 +94,7 @@ float4 PSMain(VSOut input) : SV_Target
 {
     float2 uv = input.uv;
     float3 color = SceneColor.SampleLevel(PointClamp, uv, 0).rgb;
-    float depth = SceneDepth.SampleLevel(PointClamp, uv, 0).r;
+    float depth = SceneDepth.SampleLevel(PointClamp, uv * g_viewParams.zw, 0).r;
     float2 minMax = MinMaxDepth.Load(int3(0, 0, 0));
 
     float radiusUV = ComputeInteriorRadiusUV(depth, minMax, g_params, g_fadeParams);

@@ -3232,6 +3232,9 @@ namespace
                 ShowFlag("Device attached", sd.deviceAttached);
                 ShowFlag("Depth buffer captured", sd.depthCaptured);
                 ImGui::Text("    DXGI_FORMAT: %d", sd.depthFormat);
+                ImGui::Text("    Depth resolution: %dx%d", sd.depthWidth, sd.depthHeight);
+                ImGui::Text("    Backbuffer resolution: %dx%d", sd.backbufferWidth, sd.backbufferHeight);
+                ImGui::Text("    Depth UV scale (native DRS ratio): (%.4f,%.4f)", sd.depthUVScaleX, sd.depthUVScaleY);
                 ShowFlag("Shaders ready", sd.shadersReady);
                 if (sd.shadersFailed) {
                     ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "  Shader compile FAILED: %s", sd.lastShaderError.c_str());
