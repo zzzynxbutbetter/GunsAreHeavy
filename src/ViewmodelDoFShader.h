@@ -24,13 +24,13 @@ namespace ViewmodelDoFShader
 	inline float kFadeWindowWidthFraction  = 0.30f;
 
 	// Blur radius in screen-space UV at full fade strength; IS the blur size, no downsample chain.
-	inline float kBlurRadiusUV = 0.0045f;
+	inline float kBlurRadiusUV = 0.0040f;
 
 	// ---- Legacy IMOD-parity knobs — see ARCHITECTURE.md#ViewmodelDoFShader ----
 
 	inline bool kPersistentDoFEnabled	= true;		// ramped ADS-hold blur; ported from kPersistentADSDoF
-	inline float kCombatPressureBlurGrowth = 0.5f;	// kBlurRadiusUV growth at full combat pressure, persistent-only
-	inline float kFireImpulseStrength	= 1.0f;		// fire pulse strength, additive on top of persistent strength
+	inline float kCombatPressureBlurGrowth = 1.6f;	// kBlurRadiusUV growth at full combat pressure, persistent-only
+	inline float kFireImpulseStrength	= 0.8f;		// fire pulse strength, additive on top of persistent strength
 	inline float kImpulseDecayDuration	= 1.5f;		// shared decay for fire pulse and persistent ramp-in
 	inline float kADSFocusImpulse		= 1.0f;		// ADS-entry focus pulse strength; ported from kADSFocusStrength
 	inline bool kFocusPulseOnADSEntry	= true;		// ported from kFocusOnADSEntry
