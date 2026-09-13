@@ -100,8 +100,8 @@ namespace SpeedLower
 
         const bool isLowering = target > 0.5f;
 
-        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, s_lowerFactor,
-            kLowerFidgetThreshold, kRaiseFidgetThreshold);
+        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, std::fabs(s_lowerVelocity),
+            kFidgetSettleSpeedThreshold);
 
         if (RaiseSuppression::IsFastRaiseTriggered() && s_lowerFactor > 0.05f)
         {

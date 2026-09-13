@@ -11,24 +11,34 @@ namespace FidgetSound
 
     void Install();
 
-    // Plays WPNCoverRifleOut (000A0F24) — call when the weapon settles into the lowered position.
+    // WPNCoverRifleOut (000A0F24).
     void PlayLowerSound();
 
-    // Plays WPNCoverRifleIn (000A0F23) — call when the weapon settles back to the raised position.
+    // WPNCoverRifleIn (000A0F23).
     void PlayRaiseSound();
 
-    // Sends the "fidgetStart" animation event to the player.
+    // Sends the "fidgetStart" animation event.
     void TriggerFidget();
 
-    // Latches for UpdateLowerRaiseFidget below; owned by the calling feature.
+    // Arm/fire latch shared by the settle triggers below. See ARCHITECTURE.md#FidgetSound.
+    struct SettleFidgetState
+    {
+        bool wasMoving = false;
+    };
+
+    // Fires TriggerFidget() once a_speed settles at/below a_threshold; rolls
+    // SharedTuning::kFidgetChance. See ARCHITECTURE.md#FidgetSound.
+    bool TryTriggerSettleFidget(SettleFidgetState& a_state, float a_speed, float a_threshold);
+
+    // Direction-aware settle latch — see ARCHITECTURE.md#FidgetSound.
     struct FidgetState
     {
+        SettleFidgetState settle{};
         bool lowerFired = false;
         bool raiseFired = false;
     };
 
-    // Fires PlayLowerSound()/PlayRaiseSound() + TriggerFidget() once per crossing of
-    // a_lowerThreshold/a_raiseThreshold.
-    void UpdateLowerRaiseFidget(FidgetState& a_state, bool a_isLowering, float a_factor,
-        float a_lowerThreshold, float a_raiseThreshold);
+    // Plays PlayLowerSound()/PlayRaiseSound() + TriggerFidget() once per settle. See
+    // ARCHITECTURE.md#FidgetSound.
+    void UpdateLowerRaiseFidget(FidgetState& a_state, bool a_isLowering, float a_speed, float a_threshold);
 }

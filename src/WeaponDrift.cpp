@@ -2,6 +2,7 @@
 #include "WeaponDrift.h"
 #include "RaiseSuppression.h"
 #include "MathUtils.h"
+#include "FidgetSound.h"
 #include <random>
 
 namespace
@@ -37,6 +38,12 @@ namespace
 	static float s_adsFade{ 1.f };
 	static float s_adsFadeVel{ 0.f };
 	static bool  s_wasADSActive{ false };
+
+	// Indices match the {X, Y, Z, Roll, Pitch, Yaw} order used below. See ARCHITECTURE.md#FidgetSound.
+	static constexpr int kNumDriftAxes = 6;
+	static MathUtils::NumericVelocityTracker s_fidgetSpeedTrackers[kNumDriftAxes]{};
+	static FidgetSound::SettleFidgetState s_fidgetStates[kNumDriftAxes]{};
+	static float s_fidgetCooldownTimer{ 0.f };
 
 	static std::mt19937 s_rng{ std::random_device{}() };
 
@@ -97,6 +104,10 @@ namespace WeaponDrift
 		s_adsFade = 1.f;
 		s_adsFadeVel = 0.f;
 		s_wasADSActive = false;
+
+		for (auto& tracker : s_fidgetSpeedTrackers) tracker.Reset();
+		for (auto& state : s_fidgetStates) state = {};
+		s_fidgetCooldownTimer = 0.f;
 	}
 
 	void Tick(float a_dt, RE::NiPoint3& a_outTranslate, RE::NiMatrix3& a_outRotate)
@@ -128,15 +139,33 @@ namespace WeaponDrift
 		TickAxis(a_dt, s_cyclePitch, s_freqPitch, s_targetFreqPitch, s_timerPitch);
 		TickAxis(a_dt, s_cycleYaw,   s_freqYaw,   s_targetFreqYaw,   s_timerYaw);
 
-		const float amplitude = s_blendFactor * s_adsFade;
-		a_outTranslate.x = kMaxTransX * amplitude * TrapezoidWave(s_cycleX);
-		a_outTranslate.y = kMaxTransY * amplitude * TrapezoidWave(s_cycleY);
-		a_outTranslate.z = kMaxTransZ * amplitude * TrapezoidWave(s_cycleZ);
+		const float waveX = TrapezoidWave(s_cycleX);
+		const float waveY = TrapezoidWave(s_cycleY);
+		const float waveZ = TrapezoidWave(s_cycleZ);
+		const float waveRoll  = TrapezoidWave(s_cycleRoll);
+		const float wavePitch = TrapezoidWave(s_cyclePitch);
+		const float waveYaw   = TrapezoidWave(s_cycleYaw);
 
-		const float roll  = kMaxRoll  * amplitude * TrapezoidWave(s_cycleRoll);
-		const float pitch = kMaxPitch * amplitude * TrapezoidWave(s_cyclePitch);
-		const float yaw   = kMaxYaw   * amplitude * TrapezoidWave(s_cycleYaw);
+		const float amplitude = s_blendFactor * s_adsFade;
+		a_outTranslate.x = kMaxTransX * amplitude * waveX;
+		a_outTranslate.y = kMaxTransY * amplitude * waveY;
+		a_outTranslate.z = kMaxTransZ * amplitude * waveZ;
+
+		const float roll  = kMaxRoll  * amplitude * waveRoll;
+		const float pitch = kMaxPitch * amplitude * wavePitch;
+		const float yaw   = kMaxYaw   * amplitude * waveYaw;
 		a_outRotate = MathUtils::GetCameraRotationMatrix(roll, pitch, -yaw);
+
+		// See ARCHITECTURE.md#FidgetSound.
+		const float waves[kNumDriftAxes] = { waveX, waveY, waveZ, waveRoll, wavePitch, waveYaw };
+		for (int i = 0; i < kNumDriftAxes; ++i) {
+			const float speed = s_fidgetSpeedTrackers[i].Update(waves[i], a_dt);
+			if (s_fidgetCooldownTimer <= 0.f &&
+				FidgetSound::TryTriggerSettleFidget(s_fidgetStates[i], speed, kFidgetSettleSpeedThreshold)) {
+				s_fidgetCooldownTimer = kFidgetCooldown;
+			}
+		}
+		s_fidgetCooldownTimer = std::max(0.f, s_fidgetCooldownTimer - a_dt);
 	}
 
 	void Reset()
@@ -155,6 +184,10 @@ namespace WeaponDrift
 		s_adsFade = 1.f;
 		s_adsFadeVel = 0.f;
 		s_wasADSActive = false;
+
+		for (auto& tracker : s_fidgetSpeedTrackers) tracker.Reset();
+		for (auto& state : s_fidgetStates) state = {};
+		s_fidgetCooldownTimer = 0.f;
 	}
 
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -213,7 +246,8 @@ namespace WeaponDrift
 			.blendFactor = s_blendFactor,
 			.adsFade = s_adsFade,
 			.adsProgress = s_adsFadeVel,
-			.rampFraction = kRampFraction
+			.rampFraction = kRampFraction,
+			.fidgetCooldownTimer = s_fidgetCooldownTimer
 		};
 	}
 #endif

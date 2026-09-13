@@ -7,6 +7,7 @@
 #include "MathUtils.h"
 #include "RaiseSuppression.h"
 #include "InertiaUpdate.h"
+#include "FidgetSound.h"
 
 namespace
 {
@@ -25,6 +26,10 @@ namespace
 	static float s_factor          = 0.f;  // final output after fades applied
 	static float s_adsFade         = 1.f;  // 1 = fully hip-fire (leaned), 0 = fully ADS (centered)
 	static float s_adsFadeVel      = 0.f;
+
+	static MathUtils::NumericVelocityTracker s_leanSpeedTracker{}; // see ARCHITECTURE.md#FidgetSound
+	static float s_leanSpeed = 0.f;                                // last computed speed, exposed to the overlay
+	static FidgetSound::SettleFidgetState s_fidgetState{};
 
 	// Minimal INI reader: scans for [section] then key=value, returns value string or "".
 	std::string ReadIniValue(const char* path, const char* section, const char* key)
@@ -102,6 +107,9 @@ namespace LeanPositioning
 		const float relaxedFade = 1.f - std::clamp(RelaxedLower::GetLowerFactor(),   0.f, 1.f);
 
 		s_factor = s_springOffset * proxFade * relaxedFade;
+
+		s_leanSpeed = s_leanSpeedTracker.Update(s_factor, dt);
+		FidgetSound::TryTriggerSettleFidget(s_fidgetState, s_leanSpeed, kFidgetSettleSpeedThreshold);
 	}
 
 	void Reset()
@@ -111,6 +119,9 @@ namespace LeanPositioning
 		s_factor         = 0.f;
 		s_adsFade        = 1.f;
 		s_adsFadeVel     = 0.f;
+		s_leanSpeedTracker.Reset();
+		s_leanSpeed      = 0.f;
+		s_fidgetState    = {};
 	}
 
 	void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate)
@@ -170,6 +181,8 @@ namespace LeanPositioning
 			.relaxedFade = relaxedFade,
 			.stiffnessK = springK,
 			.dampingC = springC,
+			.leanSpeed = s_leanSpeed,
+			.fidgetWasMoving = s_fidgetState.wasMoving,
 			.maxTransX = kRightTransX,
 			.maxTransY = kRightTransY,
 			.maxTransZ = kRightTransZ,

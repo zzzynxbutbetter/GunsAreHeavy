@@ -113,6 +113,10 @@ namespace Flinch
 	inline constexpr float kOcclusionThicknessScale  = 15.0f; // game units; larger = less attenuation
 	inline constexpr float kOcclusionMinTransmission = 0.10f; // [0,1] floor through any cover
 
+	// ---- Settle fidget ----
+	// Spring units/sec. See ARCHITECTURE.md#FidgetSound.
+	inline constexpr float kFidgetSettleSpeedThreshold = 0.5f;
+
 	void  Install();
 	void  Tick(float a_dt);
 	float GetCombatPressure();  // [0, 1]; all flinch sources; decays at 0.25/s
@@ -149,6 +153,8 @@ namespace Flinch
 		float sprintBlockTimer = 0.f;
 		float accumRiseMult = 1.f; // last bullet/beam near-miss event's accum-rise multiplier
 		float grenadeADSBlend = 0.f; // 0 = full grenade whoosh, 1 = fully ADS-attenuated
+		float fidgetSpeed = 0.f;
+		bool  fidgetWasMoving = false;
 
 		// Last flinch parameters
 		bool hasLastFlinch = false;

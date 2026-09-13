@@ -86,8 +86,8 @@ namespace CrouchLower
 
         const bool isLowering = target > 0.5f;
 
-        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, s_crouchFactor,
-            kLowerFidgetThreshold, kRaiseFidgetThreshold);
+        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, std::fabs(s_crouchVelocity),
+            kFidgetSettleSpeedThreshold);
 
         // Fast-raise is a suppression-recovery snap (fire/reversal/crouch-entry); with suppression
         // ignored, CrouchLower's own transitions no longer pair with it, so skip it entirely here.

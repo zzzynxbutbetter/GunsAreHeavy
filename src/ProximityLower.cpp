@@ -6,6 +6,7 @@
 #include "RaycastUtils.h"
 #include "WaterRaise.h"
 #include "PitchLeveling.h"
+#include "FidgetSound.h"
 
 namespace
 {
@@ -22,6 +23,8 @@ namespace
     static float s_lowerVelocity = 0.0f;
     static bool  s_fastRaiseActive = false;
     static bool  s_npcDominant     = false;
+
+    static FidgetSound::SettleFidgetState s_fidgetState{}; // see ARCHITECTURE.md#FidgetSound
 
 #ifdef GUNSAREHEAVY_OVERLAY
     static ProximityLower::RayDebugData s_rayDebug{};
@@ -164,6 +167,7 @@ namespace ProximityLower
         s_lowerVelocity   = 0.0f;
         s_fastRaiseActive = false;
         s_npcDominant     = false;
+        s_fidgetState     = {};
     }
 
     void Tick(float dt)
@@ -205,6 +209,8 @@ namespace ProximityLower
         });
 
         s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f);
+
+        FidgetSound::TryTriggerSettleFidget(s_fidgetState, std::fabs(s_lowerVelocity), kFidgetSettleSpeedThreshold);
     }
 
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate)
@@ -292,6 +298,8 @@ namespace ProximityLower
             .stiffnessK = currentK,
             .dampingC = c,
             .powerCurveExponent = kPowerCurveExponent,
+            .fidgetSpeed = std::fabs(s_lowerVelocity),
+            .fidgetWasMoving = s_fidgetState.wasMoving,
             .maxTranslateX = kMaxTranslateX,
             .maxTranslateY = kMaxTranslateY,
             .maxTranslateZ = kMaxTranslateZ,

@@ -324,6 +324,105 @@ the time they were promoted here.
 
 ---
 
+## FidgetSound (`src/FidgetSound.h`, `src/FidgetSound.cpp`)
+
+### `PlayLowerSound`/`PlayRaiseSound` native call
+
+`PlaySoundByFormID` calls `REL::ID(376497)` with a 12-byte `SoundHandle` passed by value
+(`id=0xFFFFFFFF` requests a new handle, `unk04=0`, `flags=1`) — signature confirmed against the
+identical pattern in SimpleImpact-main's `src/main.cpp`.
+
+Every trigger in this file shares the same underlying shape, driven by exactly one threshold per
+site — arm (`wasMoving = true`) while a **speed** value is above `a_threshold`, fire once (latched,
+no repeat until re-armed) the first tick that speed is at/below that *same* `a_threshold` — and both
+entry points end in `TriggerFidget()` (sends the `fidgetStart` anim event). There is deliberately no
+separate "moving" threshold distinct from the "settle" one: rising above the threshold never fires
+anything by itself, it only arms the latch; only a drop back to/below it fires, and firing always
+clears the latch, so the very next frame at the same speed can't re-fire — it has to climb back
+above threshold first. An earlier draft used two thresholds (a higher "moving" one to arm, a lower
+"settle" one to fire) for extra hysteresis margin; the user pointed out that's unnecessary — the
+arm/fire edge itself already prevents re-fire chatter, so a second threshold was just redundant
+tuning surface. Every site now has one `kFidgetSettleSpeedThreshold` constant, not a pair.
+
+- `UpdateLowerRaiseFidget`/`FidgetState` — direction-aware: `a_isLowering` selects which of
+  `PlayLowerSound()`/`PlayRaiseSound()` accompanies `TriggerFidget()` and which of
+  `lowerFired`/`raiseFired` latches the fire, but the fire condition itself is the velocity-settle
+  check above. Used by `CrouchLower`, `SpeedLower`, and `RelaxedLower`'s lower/raise cue (each has
+  its own independently-tunable `kFidgetSettleSpeedThreshold` — do not re-merge them into
+  `SharedTuning`, see that file's own "what belongs here" note). **Which velocity to feed it is not
+  the same choice for all three** — see "Which speed drives the lower/raise cue" below;
+  `RelaxedLower` is the one exception that does NOT use its own lowering-factor velocity.
+- `TryTriggerSettleFidget`/`SettleFidgetState` — the direction-agnostic version, for the five sites
+  that don't need a lower/raise-specific sound: `LeanPositioning`, `WeaponDrift`, `Flinch`,
+  `LookInertia`, `ProximityLower`.
+
+Originally `UpdateLowerRaiseFidget` crossed a fixed *factor* percentage (e.g. "75% lowered") instead
+of a speed-settle, and each of these five newer sites used its own different trigger shape (an
+offset-percentage crossing for one, a magnitude-below-threshold for others). The user asked for one
+consistent method across all of it: "settling" is more precisely defined as *speed dropping near
+zero* than as any one system's offset/magnitude/factor convention, so `UpdateLowerRaiseFidget` was
+ported to the same speed-settle condition as `TryTriggerSettleFidget` rather than staying a separate
+threshold shape — the direction-awareness (which sound plays, which latch fires) is now the only
+thing distinguishing the two entry points from each other.
+
+### Which speed drives the lower/raise cue
+
+`CrouchLower` and `SpeedLower` each have exactly one lowering spring (`s_crouchFactor`/
+`s_crouchVelocity`, `s_lowerFactor`/`s_lowerVelocity`), and `GetNodeContribution` applies it as a
+direct proportional pose (`factor * maxAngle`, etc.) — that spring's velocity **is** the weapon's
+actual on-screen rate of motion, so feeding it straight into `UpdateLowerRaiseFidget` is correct.
+
+`RelaxedLower` is structured differently and does NOT follow that pattern. It has a *second* spring
+— `s_transOffset`/`s_rotOffset` (`s_transVelocity`/`s_rotVelocity`) — that `Update()` builds by
+reprojecting the weapon's actual rendered screen-space pose against a snapshot taken when the
+lower/raise transition started (see `RelaxedLower` section below for the reprojection mechanics).
+Because that reprojection captures the real, visible motion of the weapon during the transition —
+GunDown/GunUp's own animation movement included — `s_lowerFactor`/`s_lowerVelocity` is redundant as
+a fidget trigger for this feature: it's just the internal 0→1 blend ramp, not a second independent
+motion. The pose-lock spring settling back to zero after the transition ends is the real "has the
+weapon finished visibly coming to rest" signal, so `RelaxedLower`'s `UpdateLowerRaiseFidget` call is
+fed `std::sqrt(LenSq(s_transVelocity) + LenSq(s_rotVelocity))` instead of `s_lowerVelocity` — one
+settle detector, not two. (An earlier pass wired up a *second*, separate `TryTriggerSettleFidget` on
+this same pose spring alongside a `s_lowerVelocity`-driven `UpdateLowerRaiseFidget` — that was
+wrong: it fired the fidget/anim event off the wrong signal and double-counted the same underlying
+motion. Fixed to the single call described above.)
+
+### Real velocity vs. numeric-diff pseudo-velocity
+
+`TryTriggerSettleFidget` is agnostic to where the speed value comes from — two sites feed it real
+integrated spring velocity they already track, three don't have one reachable at the call site and
+locally compute `(value - lastValue) / dt` each tick instead (`UpdateLowerRaiseFidget`'s callers are
+covered separately above, in "Which speed drives the lower/raise cue"):
+
+| Site | Speed source |
+|---|---|
+| `LookInertia` | Real spring velocity (`s_turnRot.velocity`/`s_pitchRot.velocity` in Conventional). **Bodycam is the one exception**: its hold-envelope's `.velocity` field is force-zeroed during the fast EMA "attack" phase (see this file's own `ApplyEnvelope`/hold-envelope section above), so reading it directly would misreport "settled" mid-attack — Bodycam instead numeric-diffs the combined yaw/pitch envelope magnitude. |
+| `ProximityLower` | Real spring velocity (`s_lowerVelocity`) — already exactly what was asked for ("some velocity threshold... so it can happen when lowering or raising"), since it's magnitude-based and direction-agnostic. |
+| `LeanPositioning` | Numeric-diff of `s_factor` — `s_springVelocity` is force-zeroed by design (direct proportional readout of `GetSmoothedLeanRollRad()`, not an integrated spring — see this file's own Tick() comment), so there's no real velocity to read. |
+| `Flinch` | Numeric-diff of `InertiaUpdate::GetFlinchContribution`'s rotational magnitude — the `kFlinch_Rot`/`kFlinch_Trans` springs live inside `InertiaUpdate`, which exposes offset but not velocity. |
+| `WeaponDrift` | Numeric-diff of each axis's raw `TrapezoidWave` output, **before** the `s_blendFactor`/`s_adsFade` amplitude multiplier — diffing the post-amplitude output would read every ADS-fade/blend-in transition as "movement" on all six axes simultaneously, which isn't a real settle event. |
+
+### Why `WeaponDrift` alone needs a shared cooldown
+
+It's the only one of the six with more than one concurrent oscillator (six independent axes) that
+can cross settle-threshold within the same short window and each independently roll a fidget. A
+single `s_fidgetCooldownTimer` (`kFidgetCooldown`, `WeaponDrift.h`) gates all six axes' calls: once
+any axis is allowed to fire, the timer resets and every other axis's call is skipped (not evaluated,
+so its own arm/settle latch doesn't advance) until the cooldown elapses — collapsing a burst into a
+single fidget instead of several in quick succession. No other site has this problem since each has
+only one settle condition per tick.
+
+### `SharedTuning::kFidgetChance`
+
+`TryTriggerSettleFidget` rolls this (a flat 0-1 probability) internally on every settle edge, across
+all five of its sites — the single dial for how often any of these fidgets actually fire, independent
+of how easy/hard each site's own `kFidgetSettleSpeedThreshold` is to cross. A failed roll still
+consumes the edge (the state disarms either way) so it doesn't re-roll every frame until speed rises
+back above the threshold. `UpdateLowerRaiseFidget`'s three sites do not roll this — see that
+function's own doc comment for why (a functional transition cue, not a decorative fidget).
+
+---
+
 ## ProcRecoil (`src/ProcRecoil.h`, `src/ProcRecoil.cpp`)
 
 Per-shot procedural recoil: a spring impulse (`kRecoil_Rot`/`kRecoil_Trans`) kicked on every

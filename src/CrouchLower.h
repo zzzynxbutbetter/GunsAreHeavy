@@ -31,9 +31,8 @@ namespace CrouchLower
     // Only this feature opts out for now — do NOT apply broadly.
     inline constexpr bool kIgnoreRaiseSuppression = true;
 
-    // Independent per-feature knobs (RelaxedLower/SpeedLower have their own) — do NOT re-merge.
-    inline constexpr float kLowerFidgetThreshold = 0.75f;
-    inline constexpr float kRaiseFidgetThreshold = 0.25f;
+    // Settle-fidget threshold, crouchFactor-units/sec. See ARCHITECTURE.md#FidgetSound.
+    inline constexpr float kFidgetSettleSpeedThreshold = 0.15f;
 
     void Install();
     void Tick(float dt);

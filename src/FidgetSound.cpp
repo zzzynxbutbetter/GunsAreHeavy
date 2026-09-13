@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "FidgetSound.h"
+#include "SharedTuning.h"
+#include <random>
 
 namespace
 {
@@ -7,9 +9,7 @@ namespace
     static constexpr std::uint32_t kLowerSoundID = 0x000A0F24; // WPNCoverRifleOut
     static constexpr std::uint32_t kRaiseSoundID = 0x000A0F23; // WPNCoverRifleIn
 
-    // Matches the pattern confirmed in SimpleImpact-main/src/main.cpp (REL::ID 376497).
-    // The Unk struct is a 12-byte sound handle passed by value: unk00=0xFFFFFFFF (new handle),
-    // unk04=0, unk08=1 (flags). Signature: bool(Unk, BGSSoundDescriptorForm*, NiPoint3, NiAVObject*).
+    // 12-byte sound handle passed by value to REL::ID 376497 — see ARCHITECTURE.md#FidgetSound.
     struct SoundHandle
     {
         std::uint32_t id    = 0xFFFFFFFF;
@@ -35,6 +35,28 @@ namespace
         REL::Relocation<PlaySound_t> playFn{ REL::ID(376497) };
         playFn(SoundHandle{}, form, pos, node);
     }
+
+    static std::mt19937 s_rng{ std::random_device{}() };
+
+    bool RollFidgetChance()
+    {
+        return std::uniform_real_distribution<float>(0.0f, 1.0f)(s_rng) < SharedTuning::kFidgetChance;
+    }
+
+    // Shared arm/fire edge for both public functions below — see ARCHITECTURE.md#FidgetSound.
+    bool CheckSettleEdge(FidgetSound::SettleFidgetState& a_state, float a_speed, float a_threshold)
+    {
+        if (a_speed > a_threshold) {
+            a_state.wasMoving = true;
+            return false;
+        }
+
+        if (a_state.wasMoving) {
+            a_state.wasMoving = false;
+            return true;
+        }
+        return false;
+    }
 }
 
 namespace FidgetSound
@@ -59,23 +81,42 @@ namespace FidgetSound
         }
     }
 
-    void UpdateLowerRaiseFidget(FidgetState& a_state, bool a_isLowering, float a_factor,
-        float a_lowerThreshold, float a_raiseThreshold)
+    void UpdateLowerRaiseFidget(FidgetState& a_state, bool a_isLowering, float a_speed, float a_threshold)
     {
         if (a_isLowering) {
             a_state.raiseFired = false;
-            if (!a_state.lowerFired && a_factor >= a_lowerThreshold) {
+        } else {
+            a_state.lowerFired = false;
+        }
+
+        if (!CheckSettleEdge(a_state.settle, a_speed, a_threshold)) {
+            return;
+        }
+
+        if (a_isLowering) {
+            if (!a_state.lowerFired) {
                 PlayLowerSound();
                 TriggerFidget();
                 a_state.lowerFired = true;
             }
         } else {
-            a_state.lowerFired = false;
-            if (!a_state.raiseFired && a_factor <= a_raiseThreshold) {
+            if (!a_state.raiseFired) {
                 PlayRaiseSound();
                 TriggerFidget();
                 a_state.raiseFired = true;
             }
         }
+    }
+
+    bool TryTriggerSettleFidget(SettleFidgetState& a_state, float a_speed, float a_threshold)
+    {
+        if (!CheckSettleEdge(a_state, a_speed, a_threshold)) {
+            return false;
+        }
+        if (RollFidgetChance()) {
+            TriggerFidget();
+            return true;
+        }
+        return false;
     }
 }

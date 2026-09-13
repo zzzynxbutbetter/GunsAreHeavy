@@ -283,6 +283,21 @@ namespace MathUtils
 		return compileIndex | a_localID;
 	}
 
+	// |value - lastValue| / dt, updated each tick. See ARCHITECTURE.md#FidgetSound.
+	struct NumericVelocityTracker
+	{
+		float lastValue = 0.f;
+
+		float Update(float value, float dt) noexcept
+		{
+			const float speed = dt > 1e-5f ? std::fabs(value - lastValue) / dt : 0.f;
+			lastValue = value;
+			return speed;
+		}
+
+		void Reset(float value = 0.f) noexcept { lastValue = value; }
+	};
+
 	// Orbits a camera around a world-space pivot so a fixed world point spins about itself instead
 	// of arcing across the screen. Full derivation: ARCHITECTURE.md#MathUtils.
 	// LOAD-BEARING: rotDelta is untransposed for the rotation term but transposed for the position

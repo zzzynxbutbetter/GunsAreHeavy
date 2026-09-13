@@ -12,6 +12,7 @@
 #include "RaycastUtils.h"
 #include "FatigueSystem.h"
 #include "RaiseSuppression.h"
+#include "FidgetSound.h"
 #include <mutex>
 #include <unordered_map>
 #include <cmath>
@@ -27,6 +28,12 @@ namespace
 
 	static float s_grenadeADSBlend    = 0.0f; // eases toward RaiseSuppression::IsADSActive() — see kGrenadeWhooshADSBlendSpringK
 	static float s_grenadeADSBlendVel = 0.0f;
+
+	// Settle-fidget: numeric-diff pseudo-velocity of the flinch spring's rotational magnitude — see
+	// ARCHITECTURE.md#FidgetSound.
+	static MathUtils::NumericVelocityTracker s_fidgetSpeedTracker{};
+	static float s_fidgetSpeed = 0.0f;
+	static FidgetSound::SettleFidgetState s_fidgetState{};
 
 	// Returns [0, 1]: 1.0 = fully open LOS, lower = attenuated by geometry.
 	float ComputeExplosionOcclusion(const RE::NiPoint3& a_eyePos, const RE::NiPoint3& a_blastCenter, float& a_outCoveredDist)
@@ -703,6 +710,14 @@ namespace Flinch
 			s_grenadeADSBlend = std::clamp(s_grenadeADSBlend, 0.0f, 1.0f);
 		}
 
+		{
+			RE::NiPoint3 flinchTrans, flinchRot;
+			InertiaUpdate::GetFlinchContribution(flinchTrans, flinchRot);
+			const float mag = std::sqrt(MathUtils::LenSq(flinchRot));
+			s_fidgetSpeed = s_fidgetSpeedTracker.Update(mag, a_dt);
+			FidgetSound::TryTriggerSettleFidget(s_fidgetState, s_fidgetSpeed, kFidgetSettleSpeedThreshold);
+		}
+
 		if (s_flinchAccumulation > 0.0f)
 			s_flinchAccumulation = std::max(0.0f, s_flinchAccumulation - kFlinchAccumDecayRate * a_dt);
 
@@ -763,6 +778,8 @@ namespace Flinch
 		pd.sprintBlockTimer = s_sprintBlockTimer;
 		pd.accumRiseMult = s_accumRiseMult;
 		pd.grenadeADSBlend = s_grenadeADSBlend;
+		pd.fidgetSpeed = s_fidgetSpeed;
+		pd.fidgetWasMoving = s_fidgetState.wasMoving;
 
 		pd.hasLastFlinch = s_hasLastFlinch;
 		pd.lastFlinchVector = s_lastFlinchVector;

@@ -84,6 +84,9 @@ namespace LookInertia
 	// lag offset. Lower = smoother/more lag; higher = snappier/more jitter. See ARCHITECTURE.md#LookInertia.
 	inline constexpr float kBodycamViewmodelSmoothingK = 1500.f;
 
+	// Settle-fidget threshold, rad/s. See ARCHITECTURE.md#FidgetSound.
+	inline constexpr float kFidgetSettleSpeedThreshold = 0.10f;
+
 	// Runtime-tunable constants, editable live via the debug overlay. Defaults ARE kConventionalDefaults{}.
 	struct Params
 	{
@@ -258,6 +261,9 @@ namespace LookInertia
 		float adsBodycamYawOffset   = 0.f;
 		float adsBodycamPitchOffset = 0.f;
 		float adsBodycamRollOffset  = 0.f;
+
+		float fidgetSpeed = 0.f;
+		bool  fidgetWasMoving = false;
 	};
 
 	DebugData GetDebugData();

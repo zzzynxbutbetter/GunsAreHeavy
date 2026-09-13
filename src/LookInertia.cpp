@@ -7,6 +7,7 @@
 #include "RaiseSuppression.h"
 #include "MovementScaling.h"
 #include "Flinch.h"
+#include "FidgetSound.h"
 
 #include <deque>
 
@@ -93,6 +94,11 @@ namespace
 	static float s_bodycamBlendWeight    = 0.f;
 	static float s_bodycamBlendWeightVel = 0.f;
 	static constexpr float kBodycamBlendSpringK = 180.f; // matches kAdsFadeSpringK
+
+	// Settle fidget — see ARCHITECTURE.md#FidgetSound.
+	static MathUtils::NumericVelocityTracker s_bodycamFidgetTracker{};
+	static float s_fidgetSpeed = 0.f;
+	static FidgetSound::SettleFidgetState s_fidgetState{};
 
 	// Bodycam uses Agility, Conventional uses Strength — see ARCHITECTURE.md#LookInertia.
 	float GetStatLerp(bool isBodycamBranch)
@@ -394,6 +400,17 @@ namespace LookInertia
 				IntegrateAxis(s_pitchRot, pitchRotTarget, effectivePitchK, effectivePitchC, effectiveMaxAngle, stepDt);
 			});
 		}
+
+		// Settle fidget — see ARCHITECTURE.md#FidgetSound.
+		if (s_mode == Mode::kBodycam) {
+			const float bodycamYaw   = s_turnRotPos.offset  - s_turnRotNeg.offset;
+			const float bodycamPitch = s_pitchRotPos.offset - s_pitchRotNeg.offset;
+			const float mag = std::hypot(bodycamYaw, bodycamPitch);
+			s_fidgetSpeed = s_bodycamFidgetTracker.Update(mag, dt);
+		} else {
+			s_fidgetSpeed = std::hypot(s_turnRot.velocity, s_pitchRot.velocity);
+		}
+		FidgetSound::TryTriggerSettleFidget(s_fidgetState, s_fidgetSpeed, kFidgetSettleSpeedThreshold);
 	}
 
 	void Reset()
@@ -425,6 +442,10 @@ namespace LookInertia
 		// s_bodycamInADSEnabled deliberately not reset here — user/overlay toggle, survives SetMode().
 		s_bodycamBlendWeight    = 0.f;
 		s_bodycamBlendWeightVel = 0.f;
+
+		s_bodycamFidgetTracker.Reset();
+		s_fidgetSpeed = 0.f;
+		s_fidgetState = {};
 	}
 
 	void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate)
@@ -577,7 +598,10 @@ namespace LookInertia
 
 			.adsBodycamYawOffset   = bodycamYaw,
 			.adsBodycamPitchOffset = bodycamPitch,
-			.adsBodycamRollOffset  = s_rollRot.offset
+			.adsBodycamRollOffset  = s_rollRot.offset,
+
+			.fidgetSpeed = s_fidgetSpeed,
+			.fidgetWasMoving = s_fidgetState.wasMoving
 		};
 	}
 #endif

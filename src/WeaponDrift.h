@@ -28,6 +28,11 @@ namespace WeaponDrift
 	// Fraction of the full cycle used for each ramp (rise/fall); remainder split between plateaus.
 	inline constexpr float kRampFraction = 0.05f;
 
+	// Per-axis raw-wave (pre-amplitude) units/sec; kFidgetCooldown shared across all 6 axes. See
+	// ARCHITECTURE.md#FidgetSound.
+	inline constexpr float kFidgetSettleSpeedThreshold = 0.10f;
+	inline constexpr float kFidgetCooldown = 2.5f;
+
 	void Install();
 	void Tick(float a_dt, RE::NiPoint3& a_outTranslate, RE::NiMatrix3& a_outRotate);
 	void Reset();
@@ -56,6 +61,7 @@ namespace WeaponDrift
 		float adsFade = 1.f;
 		float adsProgress = 0.f;
 		float rampFraction = 0.05f;
+		float fidgetCooldownTimer = 0.f;
 	};
 
 	DebugData GetDebugData();

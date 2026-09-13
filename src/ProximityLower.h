@@ -30,6 +30,9 @@ namespace ProximityLower {
     inline constexpr float kInputBlockThreshold = 0.30f; // fraction of lowering required to block input
     inline constexpr float kPowerCurveExponent  = 4.0f;  // >1 convex (soft onset, sharp near maxDist)
 
+    // Settle-fidget threshold, lowerFactor-units/sec. See ARCHITECTURE.md#FidgetSound.
+    inline constexpr float kFidgetSettleSpeedThreshold = 0.3f;
+
     // Alternate pose blended toward as WaterRaise's raise factor rises, so being near both a
     // wall/NPC and water doesn't shove the weapon into the water. No Z here — WaterRaise's own
     // clearance-tracking Z addition (InertiaUpdate.cpp) already handles that independently.
@@ -83,6 +86,10 @@ namespace ProximityLower {
         
         // Power curve
         float powerCurveExponent = 4.0f;
+
+        // Settle fidget
+        float fidgetSpeed = 0.f;
+        bool  fidgetWasMoving = false;
 
         // Applied value = lowerFactor * maxXxx (see GetNodeContribution)
         float maxTranslateX = 0.f;

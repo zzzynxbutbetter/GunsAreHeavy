@@ -1426,6 +1426,7 @@ namespace
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Spring Physics & deflection offsets:");
                 ImGui::Text("  Stiffness (K):     %.2f | Damping (C): %.2f", pd.stiffnessK, pd.dampingC);
                 ImGui::Text("  Lower Velocity:    %.3f", pd.lowerVelocity);
+                ImGui::Text("  Fidget Speed:      %.3f | Armed: %s", pd.fidgetSpeed, pd.fidgetWasMoving ? "yes" : "no");
                 ImGui::Spacing();
 
                 auto DrawDeflectionBarLocal = [](const char* label, float offset, float maxOffset) {
@@ -1740,6 +1741,7 @@ namespace
                 ImGui::Text("  Trans Vel:         (%.2f, %.2f, %.2f) | Rot Vel: (%.2f, %.2f, %.2f)",
                     rl.transVelocity.x, rl.transVelocity.y, rl.transVelocity.z,
                     rl.rotVelocity.x, rl.rotVelocity.y, rl.rotVelocity.z);
+                ImGui::Text("  Fidget Speed:      %.3f | Armed: %s", rl.fidgetSpeed, rl.fidgetWasMoving ? "yes" : "no");
                 ImGui::Spacing();
 
                 auto DrawDeflectionBarLocal = [](const char* label, float offset, float maxOffset) {
@@ -2338,6 +2340,7 @@ namespace
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Spring Physics & deflection offsets:");
                 ImGui::Text("  Stiffness (K):     %.2f | Damping (C): %.2f", lp.stiffnessK, lp.dampingC);
                 ImGui::Text("  Lean Velocity:     %.3f", lp.springVelocity);
+                ImGui::Text("  Fidget Speed:      %.3f | Armed: %s", lp.leanSpeed, lp.fidgetWasMoving ? "yes" : "no");
                 ImGui::Spacing();
 
                 auto DrawDeflectionBarLocal = [](const char* label, float offset, float maxOffset) {
@@ -2422,6 +2425,7 @@ namespace
                 ImGui::Text("    Crouch:          %.3fx", li.stiffnessCrouchMult);
                 ImGui::Text("    Combat Pressure: %.3fx", li.stiffnessCombatPressureMult);
                 ImGui::Text("    Power Armor:     %.3fx", li.stiffnessPowerArmorMult);
+                ImGui::Text("  Fidget Speed:      %.3f rad/s | Armed: %s", li.fidgetSpeed, li.fidgetWasMoving ? "yes" : "no");
                 ImGui::Spacing();
 
                 auto DrawDeflectionBarLocal = [](const char* label, float offset, float maxOffset) {
@@ -2698,6 +2702,7 @@ namespace
                 ImGui::Text("  ADS Fade Recovery: %.3f / 1.000 (Timer: %.2fs)", wd.adsFade, wd.adsProgress * 1.5f);
                 ImGui::ProgressBar(wd.adsFade, ImVec2(-1.f, 12.f));
                 ImGui::Text("  Ramp Fraction:     %.2f%% (Trapezoid ramp width)", wd.rampFraction * 100.f);
+                ImGui::Text("  Fidget Cooldown:   %.2fs remaining (shared across all 6 axes)", wd.fidgetCooldownTimer);
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::Spacing();
@@ -3330,6 +3335,7 @@ namespace
                 ImGui::ProgressBar(pd.flinchAccumulation, ImVec2(-1.f, 12.f));
                 ImGui::Text("  Accum Rise Mult:   %.3fx (last near-miss event)", pd.accumRiseMult);
                 ImGui::Text("  Grenade ADS Blend: %.3f (0=hipfire whoosh, 1=fully ADS-attenuated)", pd.grenadeADSBlend);
+                ImGui::Text("  Fidget Speed:      %.3f | Armed: %s", pd.fidgetSpeed, pd.fidgetWasMoving ? "yes" : "no");
 
                 ImGui::Text("  Sprint Block Time: %.2fs remaining", pd.sprintBlockTimer);
                 ImGui::Text("  Flinch Direct Hit: %s (Direct Hit processed? %s)",

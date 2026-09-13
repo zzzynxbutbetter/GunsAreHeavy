@@ -41,10 +41,9 @@ namespace RelaxedLower
     inline constexpr float kFastRaise_BaseK        = 400.0f;
     inline constexpr float kFastRaise_DampingRatio = 1.1f;
 
-    // Fidget / sound settle thresholds. Independent per-feature knobs (CrouchLower/SpeedLower have
-    // their own); the default value coincides but each is tunable separately — do NOT re-merge.
-    inline constexpr float kLowerFidgetThreshold = 0.75f;
-    inline constexpr float kRaiseFidgetThreshold = 0.25f;
+    // Pose-lock spring's combined trans+rot speed, NOT s_lowerVelocity — do NOT re-merge with
+    // CrouchLower/SpeedLower's own knob. See ARCHITECTURE.md#FidgetSound.
+    inline constexpr float kFidgetSettleSpeedThreshold = 0.15f;
 
     // ---- Transition tracking ----
     inline constexpr float kTransitionDuration      = 0.4f;
@@ -104,6 +103,10 @@ namespace RelaxedLower
 		// scale against the real clamps instead of an arbitrary/hardcoded display range.
 		float maxTransLen = 0.f;
 		float maxRotLen   = 0.f;
+
+		// Settle fidget (driven by the pose-lock spring's speed — see kFidgetSettleSpeedThreshold)
+		float fidgetSpeed = 0.f;
+		bool  fidgetWasMoving = false;
 	};
 
 	DebugData GetDebugData();

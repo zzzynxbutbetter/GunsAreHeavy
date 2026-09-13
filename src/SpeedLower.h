@@ -31,9 +31,8 @@ namespace SpeedLower
     inline constexpr float kCombatPressureBonusFrac   = 0.60f; // stiffness bonus at 100% combat pressure
     inline constexpr float kPowerArmorBonusFrac       = 0.50f; // stiffness bonus in power armor
 
-    // Independent per-feature knobs (CrouchLower/RelaxedLower have their own) — do NOT re-merge.
-    inline constexpr float kLowerFidgetThreshold = 0.75f;
-    inline constexpr float kRaiseFidgetThreshold = 0.25f;
+    // Settle-fidget threshold, lowerFactor-units/sec. See ARCHITECTURE.md#FidgetSound.
+    inline constexpr float kFidgetSettleSpeedThreshold = 0.2f;
 
     void Install();
     void Tick(float dt);

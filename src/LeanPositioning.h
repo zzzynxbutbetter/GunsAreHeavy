@@ -28,6 +28,10 @@ namespace LeanPositioning
 	inline constexpr float kAdsFadeSpringK      = 30.0f;
 	inline constexpr float kAdsFadeDampingRatio = 1.0f;
 
+	// Settle-fidget threshold, in s_factor units/sec (s_factor is normalized [-1,1] — see
+	// ARCHITECTURE.md#FidgetSound). Fires once the player has been actively leaning and then holds.
+	inline constexpr float kFidgetSettleSpeedThreshold  = 0.15f;
+
 	void Install();
 	void Tick(float dt);
 	void Reset();
@@ -50,6 +54,10 @@ namespace LeanPositioning
 		// Active spring physics
 		float stiffnessK = 0.f;
 		float dampingC = 0.f;
+
+		// Settle fidget
+		float leanSpeed = 0.f;
+		bool  fidgetWasMoving = false;
 
 		// Live max constants — exposed so the overlay's deflection bars scale against the real
 		// tuning constants instead of a hardcoded duplicate. Right/Left are exact negatives of each

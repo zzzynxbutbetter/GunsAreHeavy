@@ -49,4 +49,8 @@ namespace SharedTuning
     // SpecialScaling::GetFatigueCurveModifier (FatigueSystem + FatigueOscillator):
     // result = max(kStatMinMultFloor, 1.0f - frac * endLerp). Higher END delays fatigue-sway onset.
     inline constexpr float kEndCurveBonusFrac_Max = 0.35f;
+
+    // ---- FidgetSound intrinsics (global gate for velocity-settle fidget triggers) ----
+    // See ARCHITECTURE.md#FidgetSound.
+    inline constexpr float kFidgetChance = 0.35f;
 }

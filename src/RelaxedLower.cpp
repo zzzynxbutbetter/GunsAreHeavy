@@ -22,7 +22,7 @@ namespace
     static float s_lowerVelocity   = 0.0f;
     static bool  s_fastRaiseActive = false;
 
-    static FidgetSound::FidgetState s_fidgetState{};
+    static FidgetSound::FidgetState s_fidgetState{}; // driven by the pose-lock spring's settle — see Tick()
 
     static float s_transitionTimer  = 0.0f;
 
@@ -234,9 +234,6 @@ namespace RelaxedLower
         float target = s_active ? 1.0f : 0.0f;
         const bool isLowering = target > 0.5f;
 
-        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, s_lowerFactor,
-            kLowerFidgetThreshold, kRaiseFidgetThreshold);
-
         if (s_lowerFactor <= 0.01f)
         {
             s_fastRaiseActive = false;
@@ -301,6 +298,10 @@ namespace RelaxedLower
         });
 
         s_lowerFactor = std::clamp(s_lowerFactor, 0.0f, 1.0f);
+
+        // Pose-lock spring's speed, not s_lowerVelocity's — see ARCHITECTURE.md#FidgetSound.
+        const float poseSpeed = std::sqrt(MathUtils::LenSq(s_transVelocity) + MathUtils::LenSq(s_rotVelocity));
+        FidgetSound::UpdateLowerRaiseFidget(s_fidgetState, isLowering, poseSpeed, kFidgetSettleSpeedThreshold);
     }
 
     void Toggle()
@@ -489,7 +490,9 @@ namespace RelaxedLower
 			.powerArmorMult = b.powerArmorMult,
 			.combatPressureMult = b.combatPressureMult,
 			.maxTransLen = kPoseSpring_MaxTransLen,
-			.maxRotLen = kPoseSpring_MaxRotLen
+			.maxRotLen = kPoseSpring_MaxRotLen,
+			.fidgetSpeed = std::sqrt(MathUtils::LenSq(s_transVelocity) + MathUtils::LenSq(s_rotVelocity)),
+			.fidgetWasMoving = s_fidgetState.settle.wasMoving
 		};
 	}
 #endif
