@@ -1,14 +1,6 @@
-// Min/max depth reduction passes for ViewmodelDoFShader's depth-fade range — see
-// ARCHITECTURE.md#ViewmodelDoFShader for why this replaced every earlier depth-range approach.
-//
-// PSMain_First reads full-res SceneDepth, classifying against the viewmodel/world threshold; a
-// "world" sample gets sentinel values (+-FLT_MAX) that never win a min()/max() against a real depth,
-// so an all-world 2x2 block correctly propagates "no data" instead of a fake range.
-//
-// PSMain_Reduce combines 2x2 blocks of the previous level down to 1x1 — sentinels combine correctly
-// with no special case past the first pass. The final 1x1 level holds this frame's (minDepth,maxDepth).
-//
-// Reuses ViewmodelDoF.hlsl's VSMain — both PS entry points only care about SV_Position.
+// Min/max depth reduction for ViewmodelDoFShader's depth-fade range — PSMain_First classifies
+// full-res SceneDepth (world samples get +-FLT_MAX sentinels), PSMain_Reduce halves 2x2 blocks down
+// to the final 1x1 (minDepth,maxDepth). Reuses ViewmodelDoF.hlsl's VSMain.
 
 cbuffer Params : register(b0)
 {

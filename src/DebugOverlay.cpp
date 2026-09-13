@@ -3265,8 +3265,7 @@ namespace
                 ShowFlag("Viewmodel camera frustum valid", sd.frustumValid);
                 ShowFlag("HUD menu UI capture this frame", sd.hudMenuCaptured);
                 ShowFlag("Reticle node found", sd.reticleNodeFound);
-                ShowFlag("Reticle diff mask captured", sd.reticleMaskCaptured);
-                ShowFlag("MagnaScopes redirect composite draw found", sd.reticleComposeDrawFound);
+                ShowFlag("Reticle mask captured", sd.reticleMaskCaptured);
 
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Computed:");

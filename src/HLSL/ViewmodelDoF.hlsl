@@ -1,19 +1,11 @@
 // Final composite pass for ViewmodelDoFShader's near-field viewmodel DoF (CPU-side pipeline in
-// src/ViewmodelDoFShader.cpp). Compiled offline via fxc, no runtime compilation.
-// See ARCHITECTURE.md#ViewmodelDoFShader for full rationale and rejected-approach history.
-//
-// ComputeCoC here is a trimmed copy for this pass's own debug visualizations only — the real blur
-// radius comes from VerticalTex's alpha. ViewmodelDoFPrep.hlsl has its own differently-shaped copy
-// (no shared #include convention between shaders).
-//
-// UI/HUD exclusion: diffs HUDMenuPre/Post (captured around UI::ImageSpace_RenderMenus, see
-// HookedImageSpaceRenderMenus) — wherever they differ, real UI drew there, so that pixel shows raw SceneColor.
+// src/ViewmodelDoFShader.cpp). See ARCHITECTURE.md#ViewmodelDoFShader for full rationale.
 
 cbuffer Params : register(b0)
 {
     float4 g_params;        // x=depthThreshold, y=blurStrength, z=blurRadiusUV, w=debug mode (0=off,1=mask,2=fade,3=UI diff,4=reticle diff)
     float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured this frame, w unused
-    float4 g_reticleParams; // x=1.0 if ReticlePre/Post captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
+    float4 g_reticleParams; // x=1.0 if ReticleMaskBlack/White captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
     float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw=SceneDepth uv scale
                              // (FO4's native DRS ratio, top-left-anchored — see
                              // ARCHITECTURE.md#ViewmodelDoFShader); (1,1) when DRS isn't active.
@@ -26,8 +18,10 @@ Texture2D VerticalTex : register(t3);  // hex blur MRT target 0 — rgb=90-degre
 Texture2D DiagonalTex : register(t4);  // hex blur MRT target 1 — rgb=blurred at -30 degrees
 Texture2D HUDMenuPre : register(t5);   // render target before this frame's real gameplay-UI compositing began
 Texture2D HUDMenuPost : register(t6);  // same target, after — diffed against HUDMenuPre below
-Texture2D ReticlePre : register(t7);   // render target before the reticle's draw call this frame
-Texture2D ReticlePost : register(t8);  // same target, after — diffed against ReticlePre to find touched pixels
+// Isolated redirect capture of the reticle's own draw against solid black/white backgrounds —
+// see ARCHITECTURE.md#ViewmodelDoFShader (ported from DCCStudios/MagnaScopes).
+Texture2D ReticleMaskBlack : register(t7);
+Texture2D ReticleMaskWhite : register(t8);
 SamplerState PointClamp : register(s0);
 SamplerState LinearClamp : register(s1);
 
@@ -51,6 +45,8 @@ struct CoCResult
     float fadeFactor;
 };
 
+// Only used for this pass's own debug-vis modes below — the real blur radius comes from
+// VerticalTex's alpha (computed once in ViewmodelDoFPrep.hlsl).
 CoCResult ComputeCoC(float2 uv, float depth, float2 minMax, float4 g_p, float4 g_fade)
 {
     CoCResult r;
@@ -99,21 +95,31 @@ float3 HexDirectionalAvg(Texture2D tex, SamplerState samp, float2 uv, float2 inv
 
 // Caps how far ReticleTouched's dilation loop searches (bounds worst-case per-pixel cost).
 static const int RETICLE_PADDING_MAX_STEPS = 12;
-static const float RETICLE_DIFF_THRESHOLD = 1e-5;
+static const float RETICLE_MASK_THRESHOLD = 1e-5;
 
-bool RawReticleDiff(float2 uv)
+// DRS sub-rect remap, same as SceneDepth's. ORs two coverage signals (additive-blend and
+// reconstructed-alpha) — see ARCHITECTURE.md#ViewmodelDoFShader for why both are needed.
+bool RawReticleTouchedAny(float2 uv)
 {
-    float3 pre = ReticlePre.SampleLevel(PointClamp, uv, 0).rgb;
-    float3 post = ReticlePost.SampleLevel(PointClamp, uv, 0).rgb;
-    return length(post - pre) > RETICLE_DIFF_THRESHOLD;
+    if (g_reticleParams.x <= 0.5) return false;
+
+    float2 rUV = uv * g_viewParams.zw;
+    float3 blackColor = ReticleMaskBlack.SampleLevel(PointClamp, rUV, 0).rgb;
+    float3 whiteColor = ReticleMaskWhite.SampleLevel(PointClamp, rUV, 0).rgb;
+
+    bool touched = false;
+    touched = touched || length(blackColor) > RETICLE_MASK_THRESHOLD;
+    float alphaEst = 1.0 - dot(whiteColor - blackColor, float3(1.0, 1.0, 1.0) / 3.0);
+    touched = touched || alphaEst > RETICLE_MASK_THRESHOLD;
+    return touched;
 }
 
 // Is uv within g_reticleParams.y pixels of a reticle-touched pixel? Radius 0 is just the exact
-// per-pixel diff; a nonzero radius grows the footprint so bloom/AA fringe past the hard edge is excluded too.
+// per-pixel test; a nonzero radius grows the footprint so bloom/AA fringe past the hard edge is excluded too.
 bool ReticleTouched(float2 uv)
 {
     if (g_reticleParams.x <= 0.5) return false;
-    if (RawReticleDiff(uv)) return true;
+    if (RawReticleTouchedAny(uv)) return true;
 
     float radiusPx = g_reticleParams.y;
     if (radiusPx <= 0.05) return false;
@@ -126,7 +132,7 @@ bool ReticleTouched(float2 uv)
         for (int x = -steps; x <= steps; ++x) {
             if (x == 0 && y == 0) continue; // already checked above
             if ((float)(x * x + y * y) > radiusSq) continue;
-            if (RawReticleDiff(uv + float2(x, y) * texel)) return true;
+            if (RawReticleTouchedAny(uv + float2(x, y) * texel)) return true;
         }
     }
     return false;

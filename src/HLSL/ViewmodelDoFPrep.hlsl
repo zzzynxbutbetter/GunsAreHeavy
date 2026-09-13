@@ -1,31 +1,28 @@
-// Prep pass for ViewmodelDoFShader's hexagonal bokeh blur — see ARCHITECTURE.md#ViewmodelDoFShader.
-// Classifies each pixel and packs a per-pixel blur radius (px) into alpha alongside scene color.
-// Does NOT special-case the silhouette edge band — ViewmodelDoFDilate.hlsl's DilateVPS owns that.
+// Prep pass for ViewmodelDoFShader's hexagonal bokeh blur — classifies each pixel and packs a
+// per-pixel blur radius (px) into alpha alongside scene color. See ARCHITECTURE.md#ViewmodelDoFShader.
 //
-// DOES special-case UI/reticle: forces radiusPixels to 0 for touched pixels here (not just at
-// composite time), since every downstream blur convolution weights neighbors by their own radius —
-// without this, raw UI/reticle color visibly bled into the surrounding blur (confirmed in-game bug).
-//
-// HUDMenuPre/Post are a diff signal only, never a color source — sourcing SceneColor from
-// HUDMenuPre produced solid-black output in an earlier version (capture point isn't displayable scene color).
+// Forces radiusPixels to 0 for UI/reticle pixels HERE (not just at composite time) so downstream
+// blur convolutions, which weight neighbors by their own radius, don't bleed raw UI/reticle color.
 
 cbuffer Params : register(b0)
 {
     float4 g_params;        // x=depthThreshold, y=blurStrength, z=blurRadiusUV, w=debug mode
     float4 g_fadeParams;    // x=fadeWindowCenterFraction, y=fadeWindowWidthFraction, z=1.0 if HUDMenuPre/Post captured this frame, w unused
-    float4 g_reticleParams; // x=1.0 if ReticlePre/Post captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
+    float4 g_reticleParams; // x=1.0 if ReticleMaskBlack/White captured this frame, y=extra dilation radius px, z=reveal fraction (1=protected,0=withdrawn), w unused
     float4 g_viewParams;    // x=viewport width px, y=viewport height px, zw=SceneDepth uv scale
                              // (FO4's native DRS ratio, top-left-anchored — see
                              // ARCHITECTURE.md#ViewmodelDoFShader); (1,1) when DRS isn't active.
 };
 
-Texture2D SceneColor : register(t0); // real Present-quality backbuffer, not HUDMenuPre — see header comment
+Texture2D SceneColor : register(t0); // real Present-quality backbuffer — HUDMenuPre/Post are a diff signal only, not a usable color source
 Texture2D SceneDepth : register(t1);
 Texture2D<float2> MinMaxDepth : register(t2);
-Texture2D ReticlePre : register(t3);
-Texture2D ReticlePost : register(t4);
-Texture2D HUDMenuPre : register(t5);   // captured before this frame's real gameplay-UI compositing began
-Texture2D HUDMenuPost : register(t6);  // same target, after — diffed against HUDMenuPre below
+// Isolated redirect capture of the reticle's own draw against solid black/white backgrounds —
+// see ARCHITECTURE.md#ViewmodelDoFShader (ported from DCCStudios/MagnaScopes).
+Texture2D ReticleMaskBlack : register(t3);
+Texture2D HUDMenuPre : register(t4);   // captured before this frame's real gameplay-UI compositing began
+Texture2D HUDMenuPost : register(t5);  // same target, after — diffed against HUDMenuPre below
+Texture2D ReticleMaskWhite : register(t6);
 SamplerState PointClamp : register(s0);
 
 struct VSOut
@@ -48,19 +45,29 @@ float ComputeInteriorRadiusUV(float depth, float2 minMax, float4 g_p, float4 g_f
 
 // Duplicated from ViewmodelDoF.hlsl (no shader-to-shader #include convention) — keep in sync.
 static const int RETICLE_PADDING_MAX_STEPS = 12;
-static const float RETICLE_DIFF_THRESHOLD = 1e-5;
+static const float RETICLE_MASK_THRESHOLD = 1e-5;
 
-bool RawReticleDiff(float2 uv)
+// DRS sub-rect remap, same as SceneDepth's. ORs two coverage signals (additive-blend and
+// reconstructed-alpha) — see ARCHITECTURE.md#ViewmodelDoFShader for why both are needed.
+bool RawReticleTouchedAny(float2 uv)
 {
-    float3 pre = ReticlePre.SampleLevel(PointClamp, uv, 0).rgb;
-    float3 post = ReticlePost.SampleLevel(PointClamp, uv, 0).rgb;
-    return length(post - pre) > RETICLE_DIFF_THRESHOLD;
+    if (g_reticleParams.x <= 0.5) return false;
+
+    float2 rUV = uv * g_viewParams.zw;
+    float3 blackColor = ReticleMaskBlack.SampleLevel(PointClamp, rUV, 0).rgb;
+    float3 whiteColor = ReticleMaskWhite.SampleLevel(PointClamp, rUV, 0).rgb;
+
+    bool touched = false;
+    touched = touched || length(blackColor) > RETICLE_MASK_THRESHOLD;
+    float alphaEst = 1.0 - dot(whiteColor - blackColor, float3(1.0, 1.0, 1.0) / 3.0);
+    touched = touched || alphaEst > RETICLE_MASK_THRESHOLD;
+    return touched;
 }
 
 bool ReticleTouched(float2 uv)
 {
     if (g_reticleParams.x <= 0.5) return false;
-    if (RawReticleDiff(uv)) return true;
+    if (RawReticleTouchedAny(uv)) return true;
 
     float radiusPx = g_reticleParams.y;
     if (radiusPx <= 0.05) return false;
@@ -73,7 +80,7 @@ bool ReticleTouched(float2 uv)
         for (int x = -steps; x <= steps; ++x) {
             if (x == 0 && y == 0) continue; // already checked above
             if ((float)(x * x + y * y) > radiusSq) continue;
-            if (RawReticleDiff(uv + float2(x, y) * texel)) return true;
+            if (RawReticleTouchedAny(uv + float2(x, y) * texel)) return true;
         }
     }
     return false;

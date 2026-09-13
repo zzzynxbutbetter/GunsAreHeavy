@@ -78,7 +78,6 @@ namespace ViewmodelDoFShader
 
 		bool reticleNodeFound   = false;
 		bool reticleMaskCaptured = false;
-		bool reticleComposeDrawFound = false;
 
 		bool  persistentActive   = false;
 		float rampFactor         = 0.f;

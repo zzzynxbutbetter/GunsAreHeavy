@@ -134,22 +134,13 @@ namespace
 	static ComPtr<ID3D11ShaderResourceView> s_hudMenuPostSRV;
 	static bool                             s_hudMenuSeenThisFrame = false;
 
-	// Reticle exclusion via GPU buffer-identity diff (HookedDrawIndexed) — see
-	// ARCHITECTURE.md#ViewmodelDoFShader. Format/resolution queried fresh; likely differs from s_sceneColorTex.
-	static ComPtr<ID3D11Texture2D>          s_reticlePreTex, s_reticlePostTex;
-	static ComPtr<ID3D11ShaderResourceView> s_reticlePreSRV, s_reticlePostSRV;
-	static UINT                             s_reticleTexW = 0, s_reticleTexH = 0;
-	static DXGI_FORMAT                      s_reticleTexFormat = DXGI_FORMAT_UNKNOWN;
-
-	// MagnaScopes "Automatic STS Scopes" fix — see ARCHITECTURE.md#ViewmodelDoFShader.
-	// Remembers which resource our redirected capture wrote to, so a later draw reading it back can be caught.
-	static ComPtr<ID3D11Resource>           s_reticleRedirectResource;
-	static bool                             s_reticleComposePending = false;
-	static bool                             s_reticleComposeFoundThisFrame = false;
-	static ComPtr<ID3D11Texture2D>          s_reticleComposePreTex, s_reticleComposePostTex;
-	static ComPtr<ID3D11ShaderResourceView> s_reticleComposePreSRV, s_reticleComposePostSRV;
-	static UINT                             s_reticleComposeTexW = 0, s_reticleComposeTexH = 0;
-	static DXGI_FORMAT                      s_reticleComposeTexFormat = DXGI_FORMAT_UNKNOWN;
+	// Isolated black+white redirect-capture pair for reticle exclusion (HookedDrawIndexed). See
+	// ARCHITECTURE.md#ViewmodelDoFShader for why both are needed.
+	static ComPtr<ID3D11Texture2D>          s_reticleIsolatedBlackTex, s_reticleIsolatedWhiteTex;
+	static ComPtr<ID3D11RenderTargetView>   s_reticleIsolatedBlackRTV, s_reticleIsolatedWhiteRTV;
+	static ComPtr<ID3D11ShaderResourceView> s_reticleIsolatedBlackSRV, s_reticleIsolatedWhiteSRV;
+	static UINT                             s_reticleIsolatedW = 0, s_reticleIsolatedH = 0;
+	static DXGI_FORMAT                      s_reticleIsolatedFormat = DXGI_FORMAT_UNKNOWN;
 
 	// Set once per frame by HookedRenderPreUI, before the reticle draws — nullptr when no
 	// ReticleNode/Reticle:0 resolves, so HookedDrawIndexed's hot path is just an empty-vector check.
@@ -168,8 +159,8 @@ namespace
 	};
 	static std::vector<ReticleBufferIdentity> s_reticleBufferIdentities;
 
-	// Reset at the top of HookedRenderPreUI, read back later the same frame by RenderFrame() (Present
-	// hook, always runs after Render_PreUI). s_hudMenuSeenThisFrame reuses the same reset site.
+	// Reset at the top of HookedRenderPreUI, read back later by RenderFrame(). Also gates the
+	// once-per-frame black/white clear — see ARCHITECTURE.md#ViewmodelDoFShader.
 	static bool s_reticleDrawSeenThisFrame = false;
 
 	// Min/max reduction chain: level 0 is ~half SceneDepth resolution, each subsequent level a
@@ -434,16 +425,16 @@ namespace
 		return true;
 	}
 
-	// Builds/resizes the reticle pre/post capture textures — format/resolution queried fresh since
-	// the reticle draw's bound target isn't known ahead of time.
-	bool EnsureReticleCaptureTextures(UINT a_width, UINT a_height, DXGI_FORMAT a_format)
+	// Builds/resizes the isolated black+white reticle redirect-capture textures — format/resolution
+	// queried fresh since the reticle draw's bound target isn't known ahead of time.
+	bool EnsureReticleIsolatedTextures(UINT a_width, UINT a_height, DXGI_FORMAT a_format)
 	{
-		if (s_reticlePreTex && s_reticleTexW == a_width && s_reticleTexH == a_height && s_reticleTexFormat == a_format) {
+		if (s_reticleIsolatedBlackTex && s_reticleIsolatedW == a_width && s_reticleIsolatedH == a_height && s_reticleIsolatedFormat == a_format) {
 			return true;
 		}
 
-		s_reticlePreTex.Reset(); s_reticlePreSRV.Reset();
-		s_reticlePostTex.Reset(); s_reticlePostSRV.Reset();
+		s_reticleIsolatedBlackTex.Reset(); s_reticleIsolatedBlackRTV.Reset(); s_reticleIsolatedBlackSRV.Reset();
+		s_reticleIsolatedWhiteTex.Reset(); s_reticleIsolatedWhiteRTV.Reset(); s_reticleIsolatedWhiteSRV.Reset();
 
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = a_width; desc.Height = a_height;
@@ -451,40 +442,15 @@ namespace
 		desc.Format = a_format;
 		desc.SampleDesc.Count = 1;
 		desc.Usage = D3D11_USAGE_DEFAULT;
-		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		if (FAILED(s_device->CreateTexture2D(&desc, nullptr, &s_reticlePreTex))) return false;
-		if (FAILED(s_device->CreateShaderResourceView(s_reticlePreTex.Get(), nullptr, &s_reticlePreSRV))) return false;
-		if (FAILED(s_device->CreateTexture2D(&desc, nullptr, &s_reticlePostTex))) return false;
-		if (FAILED(s_device->CreateShaderResourceView(s_reticlePostTex.Get(), nullptr, &s_reticlePostSRV))) return false;
+		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		if (FAILED(s_device->CreateTexture2D(&desc, nullptr, &s_reticleIsolatedBlackTex))) return false;
+		if (FAILED(s_device->CreateRenderTargetView(s_reticleIsolatedBlackTex.Get(), nullptr, &s_reticleIsolatedBlackRTV))) return false;
+		if (FAILED(s_device->CreateShaderResourceView(s_reticleIsolatedBlackTex.Get(), nullptr, &s_reticleIsolatedBlackSRV))) return false;
+		if (FAILED(s_device->CreateTexture2D(&desc, nullptr, &s_reticleIsolatedWhiteTex))) return false;
+		if (FAILED(s_device->CreateRenderTargetView(s_reticleIsolatedWhiteTex.Get(), nullptr, &s_reticleIsolatedWhiteRTV))) return false;
+		if (FAILED(s_device->CreateShaderResourceView(s_reticleIsolatedWhiteTex.Get(), nullptr, &s_reticleIsolatedWhiteSRV))) return false;
 
-		s_reticleTexW = a_width; s_reticleTexH = a_height; s_reticleTexFormat = a_format;
-		return true;
-	}
-
-	// Same shape as EnsureReticleCaptureTextures, for the MagnaScopes composite-draw capture (a
-	// separate texture pair — different draw, possibly different size/format).
-	bool EnsureReticleComposeCaptureTextures(UINT a_width, UINT a_height, DXGI_FORMAT a_format)
-	{
-		if (s_reticleComposePreTex && s_reticleComposeTexW == a_width && s_reticleComposeTexH == a_height && s_reticleComposeTexFormat == a_format) {
-			return true;
-		}
-
-		s_reticleComposePreTex.Reset(); s_reticleComposePreSRV.Reset();
-		s_reticleComposePostTex.Reset(); s_reticleComposePostSRV.Reset();
-
-		D3D11_TEXTURE2D_DESC desc{};
-		desc.Width = a_width; desc.Height = a_height;
-		desc.MipLevels = 1; desc.ArraySize = 1;
-		desc.Format = a_format;
-		desc.SampleDesc.Count = 1;
-		desc.Usage = D3D11_USAGE_DEFAULT;
-		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		if (FAILED(s_device->CreateTexture2D(&desc, nullptr, &s_reticleComposePreTex))) return false;
-		if (FAILED(s_device->CreateShaderResourceView(s_reticleComposePreTex.Get(), nullptr, &s_reticleComposePreSRV))) return false;
-		if (FAILED(s_device->CreateTexture2D(&desc, nullptr, &s_reticleComposePostTex))) return false;
-		if (FAILED(s_device->CreateShaderResourceView(s_reticleComposePostTex.Get(), nullptr, &s_reticleComposePostSRV))) return false;
-
-		s_reticleComposeTexW = a_width; s_reticleComposeTexH = a_height; s_reticleComposeTexFormat = a_format;
+		s_reticleIsolatedW = a_width; s_reticleIsolatedH = a_height; s_reticleIsolatedFormat = a_format;
 		return true;
 	}
 
@@ -725,51 +691,54 @@ namespace
 	static FnDrawIndexed s_origDrawIndexed{ nullptr };
 	static bool          s_drawIndexedHooked{ false };
 
-	void __stdcall HookedDrawIndexed(ID3D11DeviceContext* a_context, UINT a_indexCount, UINT a_startIndexLocation, INT a_baseVertexLocation)
+	// Redirects the CURRENTLY bound draw into BOTH a_blackRTV and a_whiteRTV, restores whatever was
+	// originally bound, then performs the real, unmodified draw exactly once. See ARCHITECTURE.md#ViewmodelDoFShader.
+	bool RedirectDrawIntoIsolatedTargets(ID3D11DeviceContext* a_context, UINT a_indexCount, UINT a_startIndexLocation,
+		INT a_baseVertexLocation, ID3D11RenderTargetView* a_blackRTV, ID3D11RenderTargetView* a_whiteRTV, bool a_clearFirst)
 	{
-		// HookedPSSetShaderResources flagged this as MagnaScopes' real on-screen composite draw — see
-		// ARCHITECTURE.md#ViewmodelDoFShader. Capture ITS render target before/after instead.
-		if (s_reticleComposePending) {
-			s_reticleComposePending = false;
-			if (s_deviceAttached && s_context) {
-				ComPtr<ID3D11RenderTargetView> composeRtv;
-				s_context->OMGetRenderTargets(1, &composeRtv, nullptr);
-				ComPtr<ID3D11Resource> composeRes;
-				ComPtr<ID3D11Texture2D> composeTex;
-				D3D11_TEXTURE2D_DESC composeDesc{};
-				if (composeRtv) composeRtv->GetResource(&composeRes);
-				if (composeRes && SUCCEEDED(composeRes.As(&composeTex))) {
-					composeTex->GetDesc(&composeDesc);
-				}
+		ID3D11RenderTargetView* origRTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+		ComPtr<ID3D11DepthStencilView> origDSV;
+		a_context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, origRTVs, &origDSV);
+		// OMGetRenderTargets returns owning references — release the extra ones this ComPtr array
+		// doesn't manage once they've been restored below.
+		ComPtr<ID3D11RenderTargetView> origRTV0;
+		origRTV0.Attach(origRTVs[0]);
 
-				// Require the target to be literally the swapchain backbuffer — other systems (SSR,
-				// glass/water refraction) can also sample scene color, causing a false-positive
-				// (confirmed in-game — see ARCHITECTURE.md#ViewmodelDoFShader).
-				ComPtr<ID3D11Texture2D> backbufferTex;
-				bool isBackbuffer = false;
-				if (composeRes && s_swapChain &&
-					SUCCEEDED(s_swapChain->GetBuffer(0, IID_PPV_ARGS(&backbufferTex)))) {
-					ComPtr<ID3D11Resource> backbufferRes;
-					backbufferTex.As(&backbufferRes);
-					isBackbuffer = backbufferRes.Get() == composeRes.Get();
-				}
-
-				if (isBackbuffer && composeDesc.Width != 0 && composeDesc.Height != 0 &&
-					EnsureReticleComposeCaptureTextures(composeDesc.Width, composeDesc.Height, composeDesc.Format)) {
-					s_context->CopyResource(s_reticleComposePreTex.Get(), composeTex.Get());
-					s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
-					s_context->CopyResource(s_reticleComposePostTex.Get(), composeTex.Get());
-					s_reticleComposeFoundThisFrame = true;
-					return;
-				}
+		bool captured = false;
+		if (origRTV0 && a_blackRTV && a_whiteRTV) {
+			if (a_clearFirst) {
+				constexpr float black[4] = { 0.f, 0.f, 0.f, 0.f };
+				constexpr float white[4] = { 1.f, 1.f, 1.f, 1.f };
+				a_context->ClearRenderTargetView(a_blackRTV, black);
+				a_context->ClearRenderTargetView(a_whiteRTV, white);
 			}
-			// Not a match or capture setup failed — fall through to the ordinary path; the draw
-			// still happens. s_reticleComposeFoundThisFrame stays false so scanning continues.
+			// No depth-stencil bound: these draws have nothing else in the isolated buffer to
+			// occlude or be occluded by, and D3D11 skips depth/stencil testing entirely when no DSV
+			// is bound, regardless of the currently-set depth-stencil state.
+			ID3D11RenderTargetView* blackRTVs[1] = { a_blackRTV };
+			a_context->OMSetRenderTargets(1, blackRTVs, nullptr);
+			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
+			ID3D11RenderTargetView* whiteRTVs[1] = { a_whiteRTV };
+			a_context->OMSetRenderTargets(1, whiteRTVs, nullptr);
+			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
+			captured = true;
 		}
 
+		// Restore exactly what was bound before, then perform the real, authored draw — completely
+		// unmodified — so whatever this draw renders still shows up on screen normally either way.
+		a_context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, origRTVs, origDSV.Get());
+		for (UINT i = 1; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
+			if (origRTVs[i]) origRTVs[i]->Release();
+		}
+		s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
+		return captured;
+	}
+
+	void __stdcall HookedDrawIndexed(ID3D11DeviceContext* a_context, UINT a_indexCount, UINT a_startIndexLocation, INT a_baseVertexLocation)
+	{
 		// Cheap bail for the common case: no reticle identities resolved this frame (not ADS'd, or
 		// no ReticleNode/Reticle:0) — just an empty-vector check.
-		if (s_reticleBufferIdentities.empty() || !a_context) {
+		if (s_reticleBufferIdentities.empty() || !a_context || !s_deviceAttached) {
 			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
 			return;
 		}
@@ -803,50 +772,39 @@ namespace
 			}
 		}
 
-		if (!isReticle || !s_deviceAttached || !s_context) {
+		if (!isReticle) {
 			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
 			return;
 		}
 
-		// This draw renders the reticle — snapshot the currently-bound render target before/after
-		// (same before/after-diff technique HookedImageSpaceRenderMenus uses for UI).
-		ComPtr<ID3D11RenderTargetView> rtv;
-		s_context->OMGetRenderTargets(1, &rtv, nullptr);
-		if (!rtv) {
-			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
-			return;
+		// This draw renders the reticle — replay it twice more into our own isolated black+white
+		// target pair instead of diffing the live scene buffer. See ARCHITECTURE.md#ViewmodelDoFShader.
+		ID3D11RenderTargetView* peekRTV[1]{};
+		a_context->OMGetRenderTargets(1, peekRTV, nullptr);
+		ComPtr<ID3D11RenderTargetView> peek;
+		peek.Attach(peekRTV[0]);
+		bool ensuredIsolated = false;
+		if (peek) {
+			ComPtr<ID3D11Resource> res;
+			peek->GetResource(&res);
+			ComPtr<ID3D11Texture2D> tex;
+			if (res && SUCCEEDED(res.As(&tex))) {
+				D3D11_TEXTURE2D_DESC desc{};
+				tex->GetDesc(&desc);
+				ensuredIsolated = desc.Width != 0 && desc.Height != 0 &&
+					EnsureReticleIsolatedTextures(desc.Width, desc.Height, desc.Format);
+			}
 		}
 
-		ComPtr<ID3D11Resource> res;
-		rtv->GetResource(&res);
-		ComPtr<ID3D11Texture2D> tex;
-		if (!res || FAILED(res.As(&tex))) {
-			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
-			return;
+		// Only the first matching draw this frame clears to black/white — later draws accumulate
+		// into the same isolated buffers, unioning multiple reticle sub-meshes via ordinary blending.
+		const bool clearFirst = ensuredIsolated && !s_reticleDrawSeenThisFrame;
+		const bool captured = RedirectDrawIntoIsolatedTargets(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation,
+			ensuredIsolated ? s_reticleIsolatedBlackRTV.Get() : nullptr, ensuredIsolated ? s_reticleIsolatedWhiteRTV.Get() : nullptr, clearFirst);
+		if (captured) {
+			s_reticleDrawSeenThisFrame = true;
 		}
-
-		D3D11_TEXTURE2D_DESC desc{};
-		tex->GetDesc(&desc);
-		if (desc.Width == 0 || desc.Height == 0 || !EnsureReticleCaptureTextures(desc.Width, desc.Height, desc.Format)) {
-			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
-			return;
-		}
-
-		// Only the first reticle draw this frame captures "pre" — later draws would shrink the
-		// diffed region. "post" recaptures every time — last write wins.
-		if (!s_reticleDrawSeenThisFrame) {
-			s_context->CopyResource(s_reticlePreTex.Get(), tex.Get());
-			// Remember this resource — the real scene target normally, or MagnaScopes' private
-			// redirect capture texture when that feature is active.
-			s_reticleRedirectResource = res;
-		}
-		s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
-		s_context->CopyResource(s_reticlePostTex.Get(), tex.Get());
-		s_reticleDrawSeenThisFrame = true;
 	}
-
-	// KNOWN LIMITATION (see ARCHITECTURE.md#ViewmodelDoFShader for the failed-attempt history before
-	// trying again): MagnaScopes' "Automatic STS Scopes" can still leave the reticle unprotected.
 
 	// MinHook inline patch, not a persistent vtable-slot overwrite — forced by a confirmed field
 	// failure where a vtable-slot write got silently reverted. See ARCHITECTURE.md#ViewmodelDoFShader
@@ -884,66 +842,6 @@ namespace
 			reinterpret_cast<std::uintptr_t>(target));
 	}
 
-	// ID3D11DeviceContext::PSSetShaderResources — watches for a later draw reading back our
-	// redirected reticle capture; HookedDrawIndexed's s_reticleComposePending branch is the other half.
-	using FnPSSetShaderResources = void(__stdcall*)(ID3D11DeviceContext*, UINT, UINT, ID3D11ShaderResourceView* const*);
-	static FnPSSetShaderResources s_origPSSetShaderResources{ nullptr };
-	static bool                   s_psSetShaderResourcesHooked{ false };
-
-	void __stdcall HookedPSSetShaderResources(ID3D11DeviceContext* a_context, UINT a_startSlot, UINT a_numViews, ID3D11ShaderResourceView* const* a_views)
-	{
-		if (!s_reticleRedirectResource || s_reticleComposeFoundThisFrame || !a_context || !a_views) {
-			s_origPSSetShaderResources(a_context, a_startSlot, a_numViews, a_views);
-			return;
-		}
-
-		for (UINT i = 0; i < a_numViews; ++i) {
-			if (!a_views[i]) continue;
-			ComPtr<ID3D11Resource> res;
-			a_views[i]->GetResource(&res);
-			if (res.Get() == s_reticleRedirectResource.Get()) {
-				s_reticleComposePending = true;
-				break;
-			}
-		}
-
-		s_origPSSetShaderResources(a_context, a_startSlot, a_numViews, a_views);
-	}
-
-	// MinHook, matching InstallDrawIndexedHook's reasoning. Vtable slot 8 (standard COM layout).
-	void InstallPSSetShaderResourcesHook()
-	{
-		if (s_psSetShaderResourcesHooked || !s_context) return;
-
-		void** ctxVtbl = *reinterpret_cast<void***>(s_context.Get());
-		void*  target   = ctxVtbl[8];
-
-		const MH_STATUS initStatus = MH_Initialize();
-		if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED) {
-			F4SE::log::error("ViewmodelDoFShader: MH_Initialize failed ({}); MagnaScopes reticle-composite detection will not run", MH_StatusToString(initStatus));
-			return;
-		}
-
-		const MH_STATUS createStatus = MH_CreateHook(
-			target,
-			reinterpret_cast<LPVOID>(&HookedPSSetShaderResources),
-			reinterpret_cast<LPVOID*>(&s_origPSSetShaderResources));
-		if (createStatus != MH_OK) {
-			F4SE::log::error("ViewmodelDoFShader: MH_CreateHook(PSSetShaderResources) failed ({})", MH_StatusToString(createStatus));
-			return;
-		}
-
-		const MH_STATUS enableStatus = MH_EnableHook(target);
-		if (enableStatus != MH_OK) {
-			F4SE::log::error("ViewmodelDoFShader: MH_EnableHook(PSSetShaderResources) failed ({})", MH_StatusToString(enableStatus));
-			return;
-		}
-
-		s_psSetShaderResourcesHooked = true;
-		F4SE::log::info("ViewmodelDoFShader: ID3D11DeviceContext::PSSetShaderResources hooked via MinHook at {:016X} (MagnaScopes reticle-composite detection)",
-			reinterpret_cast<std::uintptr_t>(target));
-	}
-
 	// DrawWorld::Render_PreUI (REL::ID 984743) — runs the alpha-geometry pass that draws the reticle;
 	// used only for timing (HookedDrawIndexed does identification). Hooked at entry since the pass runs inside the original call.
 	using RenderPreUIFn_t = void (*)();
@@ -959,9 +857,6 @@ namespace
 		}
 		s_reticleDrawSeenThisFrame = false;
 		s_hudMenuSeenThisFrame = false;
-		s_reticleRedirectResource.Reset();
-		s_reticleComposePending = false;
-		s_reticleComposeFoundThisFrame = false;
 		s_origRenderPreUI();
 	}
 
@@ -1123,7 +1018,6 @@ namespace
 
 			InstallOMSetRenderTargetsHook();
 			InstallDrawIndexedHook();
-			InstallPSSetShaderResourcesHook();
 			InstallImageSpaceRenderMenusHook();
 
 			F4SE::log::info("ViewmodelDoFShader: D3D11 device acquired, Present hooked");
@@ -1164,7 +1058,6 @@ namespace ViewmodelDoFShader
 		s_deviceAttached = true;
 		InstallOMSetRenderTargetsHook();
 		InstallDrawIndexedHook();
-		InstallPSSetShaderResourcesHook();
 		InstallImageSpaceRenderMenusHook();
 
 		F4SE::log::info("ViewmodelDoFShader: external device attached (overlay build)");
@@ -1403,17 +1296,12 @@ namespace ViewmodelDoFShader
 			}
 		}
 
-		// Prefer the MagnaScopes composite-draw capture when found (the real on-screen reticle
-		// location); falls back to the identity-matched capture otherwise.
-		const bool reticleMaskValid = s_reticleComposeFoundThisFrame || s_reticleDrawSeenThisFrame;
-		ID3D11ShaderResourceView* const reticlePreSRV  = s_reticleComposeFoundThisFrame ? s_reticleComposePreSRV.Get()
-			: s_reticleDrawSeenThisFrame ? s_reticlePreSRV.Get() : nullptr;
-		ID3D11ShaderResourceView* const reticlePostSRV = s_reticleComposeFoundThisFrame ? s_reticleComposePostSRV.Get()
-			: s_reticleDrawSeenThisFrame ? s_reticlePostSRV.Get() : nullptr;
+		const bool reticleMaskValid = s_reticleDrawSeenThisFrame;
+		ID3D11ShaderResourceView* const reticleIsolatedBlackSRV = reticleMaskValid ? s_reticleIsolatedBlackSRV.Get() : nullptr;
+		ID3D11ShaderResourceView* const reticleIsolatedWhiteSRV = reticleMaskValid ? s_reticleIsolatedWhiteSRV.Get() : nullptr;
 #ifdef GUNSAREHEAVY_OVERLAY
 		dd.reticleNodeFound = s_cachedReticleNode != nullptr;
 		dd.reticleMaskCaptured = reticleMaskValid;
-		dd.reticleComposeDrawFound = s_reticleComposeFoundThisFrame;
 #endif
 
 		// Falls back to the backbuffer copy (s_sceneColorSRV) for "pre" when unavailable; "post" goes
@@ -1437,7 +1325,7 @@ namespace ViewmodelDoFShader
 		cbData.reticleParams[0] = reticleMaskValid ? 1.f : 0.f;
 		cbData.reticleParams[1] = kReticleMaskPaddingPx;
 		cbData.reticleParams[2] = reticleRevealFraction;
-		cbData.reticleParams[3] = 0.f;
+		cbData.reticleParams[3] = 0.f; // unused
 		cbData.viewParams[0] = static_cast<float>(width);
 		cbData.viewParams[1] = static_cast<float>(height);
 		cbData.viewParams[2] = depthUVScaleX;
@@ -1480,7 +1368,7 @@ namespace ViewmodelDoFShader
 			// signal only, not blur color; see ViewmodelDoFPrep.hlsl.
 			ID3D11ShaderResourceView* srvs[] = {
 				s_sceneColorSRV.Get(), s_sceneDepthSRV.Get(), s_minMaxSRV.back().Get(),
-				reticlePreSRV, reticlePostSRV, hudMenuPreSRV, hudMenuPostSRV
+				reticleIsolatedBlackSRV, hudMenuPreSRV, hudMenuPostSRV, reticleIsolatedWhiteSRV
 			};
 			s_context->PSSetShaderResources(0, 7, srvs);
 			s_context->Draw(3, 0);
@@ -1532,7 +1420,7 @@ namespace ViewmodelDoFShader
 			ID3D11ShaderResourceView* srvs[] = {
 				s_sceneColorSRV.Get(), s_sceneDepthSRV.Get(), s_minMaxSRV.back().Get(),
 				s_hexVerticalSRV.Get(), s_hexDiagonalSRV.Get(), hudMenuPreSRV,
-				hudMenuPostSRV, reticlePreSRV, reticlePostSRV
+				hudMenuPostSRV, reticleIsolatedBlackSRV, reticleIsolatedWhiteSRV
 			};
 			s_context->PSSetShaderResources(0, 9, srvs);
 			ID3D11SamplerState* samplers[] = { s_sampler.Get(), s_linearSampler.Get() };

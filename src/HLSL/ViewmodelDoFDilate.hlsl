@@ -1,15 +1,7 @@
-// CoC dilation passes for ViewmodelDoFShader's hexagonal bokeh blur — standard real-time DoF
-// technique (GPU Gems 3 ch. 28, also used by Unreal/Unity) for bleeding a blurred foreground's
-// radius into the sharp background at the silhouette boundary. See ARCHITECTURE.md#ViewmodelDoFShader
-// for why this replaced the earlier depth-proximity "edge band" approach.
+// CoC dilation passes (separable MAX filter, distance-attenuated) bleeding a blurred foreground's
+// radius into the sharp background at silhouette edges. See ARCHITECTURE.md#ViewmodelDoFShader.
 //
-// Separable MAX filter (horizontal DilateHPS, then vertical DilateVPS) over Prep's raw CoC radius,
-// distance-attenuated (`max(tapCoc - distance, 0)`, GPU Gems 3 ch. 28's pseudocode) so a radius-R
-// source ramps linearly to 0 at distance R, no artificial cutoff — see ARCHITECTURE.md#ViewmodelDoFShader
-// for why a flat-max version within a fixed window failed.
-//
-// g_reticleParams is unused here (kept only for shared cbuffer layout) — reticle exclusion is
-// handled entirely by the before/after diff at composite time, independent of this pass.
+// g_reticleParams is unused here — kept only for shared cbuffer layout with the other passes.
 
 cbuffer Params : register(b0)
 {

@@ -1775,6 +1775,69 @@ mesh — the same technique DCCStudios/MagnaScopes uses for its own reticle vert
 feature. The GPU buffer-identity field offsets are cross-confirmed against MagnaScopes' own
 vendored CommonLibF4 fork.
 
+Once identified, the draw is replayed TWICE more — into a pair of isolated off-screen render
+targets, `s_reticleIsolatedBlackTex` (cleared to solid black) and `s_reticleIsolatedWhiteTex`
+(cleared to solid white) — instead of the ORIGINAL "diff the live scene buffer before/after this
+draw" approach (still present in old copies of this file/log history) — see the RESOLVED entries
+below for why that changed and DCCStudios/MagnaScopes' `hooking.cpp`
+(`BeginAutomaticSTSReticleLayerCapture`/`ApplyAutomaticSTSReticleColorSuppression`) for the
+technique this was ported from. A single black-background capture is not enough on its own — see
+the "crosshair/red-dot" RESOLVED entry below — so both HLSL files' `RawReticleTouchedAny` OR two
+signals: non-zero in the black capture (catches additively-blended content, e.g. a bright red-dot
+sight), and reconstructed alpha `1 - (white_result - black_result)` from the black/white pair
+(catches ordinary alpha-blended content of any color, including black — a common scope-crosshair
+color). The real, authored draw is then performed completely unmodified (into whatever render
+target was actually bound, saved/restored verbatim around the two redirected replays) so the
+reticle still renders normally on screen either way. Multiple reticle sub-meshes in one frame are
+unioned for free: only the first matching draw each frame clears the isolated buffers, so later
+matches accumulate into them via ordinary blending.
+
+### RESOLVED: reticle mask broke under a DLAA-style temporal upscaler; before/after diffing replaced entirely
+
+The original mechanism (still described in older revisions of this doc) diffed the *live scene
+color render target* before and after the reticle's draw call, the same before/after-diff
+technique `HookedImageSpaceRenderMenus` uses for UI. That broke specifically under jarari/fo4test's
+"Native AA" (its own DLAA-equivalent) — `kDebugVisualizeMode` 4 showed nearly the entire screen as
+"touched," with only the reticle's own geometry reading as untouched (visually inverted from a
+correct mask, not just imprecise), while every other tested configuration (no upscaler, and
+fo4test's DRS-scaled Quality/Balanced/etc. ratios) worked correctly.
+
+Extensive investigation (GPU timestamp queries around the diffed pre/post copies; hooks on every
+plausible D3D11 read/write of the resource — `CopyResource`, `CopySubresourceRegion`, a plain
+`Draw()`, `CSSetUnorderedAccessViews`, all in both directions; checking the resource's
+`D3D11_RESOURCE_MISC_SHARED*` flags; a 5x5 grid diff readback) found **no** D3D11-visible
+mechanism touching the buffer between the two snapshots, and RenderDoc — the obvious next step —
+turned out to be unusable for this specific bug: loading `renderdoc.dll` in-process (even via the
+"in-application API" technique, which avoids the crash-on-attach that external RenderDoc injection
+causes under Streamline) makes NVIDIA's NGX runtime silently disable DLSS/DLAA entirely, evidently
+via its own separate anti-tamper detection — unrelated to the `AllowUnsupportedVendorExtensions`
+capture option, which only prevents the *device* from being torn down once NvAPI calls route
+through RenderDoc, and confirmed to happen even with zero captures ever triggered.
+
+A screenshot of the broken mask (mode 4, DLAA active) showed the actual smoking gun: thin black
+curves tracing object silhouettes (foliage, terrain edges) against an otherwise white field — the
+signature of an *edge-aware temporal reconstruction* diff (edges stay stable between two temporal
+samples, reading as unchanged/black; flat regions shift more under AI-driven temporal blending,
+reading as changed/white). This points at DLSS's actual neural evaluation running as compute work
+on a separate, independently-scheduled D3D12 command queue inside Streamline's D3D11-D3D12 bridge —
+invisible to any D3D11 hook, explaining every negative result above, and consistent with the bug's
+intermittent character (a race between two asynchronously-scheduled GPU queues, not a deterministic
+ordering issue tied to which draw call gets diffed).
+
+**Fix**: stop diffing the live scene buffer at all. See the "GPU draw-call identification" section
+above for the isolated-redirect-capture mechanism this was replaced with, ported directly from
+DCCStudios/MagnaScopes' own reticle-compositing technique (confirmed by reading MagnaScopes'
+actual source). Since the isolated capture textures are never tagged to or touched by Streamline —
+DLSS has no idea they exist — there is nothing for its temporal reconstruction pass to race
+against, regardless of which upscale mode (or none) is active.
+
+Note this does NOT retire the DRS sub-rect UV remap in `ReticleTouched`/`RawReticleTouchedAny`
+(`uv * g_viewParams.zw` in both HLSL files, the same `RenderTargetManagerShim`-sourced ratio used
+for `SceneDepth`): the isolated textures are still sized to whatever the reticle draw's bound
+target actually was at capture time, which is the DRS-scaled internal resolution under fo4test's
+Quality/Balanced/etc. ratios, while the composite shader samples them at full output resolution.
+The capture *mechanism* changed; the sub-rect risk on its *size* did not.
+
 ### RESOLVED: `DrawIndexed` hook silently reverted on some machines
 
 On at least one machine with neither ENB nor RenderDoc attached, the hook never fired —
@@ -2073,29 +2136,54 @@ explicit blend still matters even at full reveal, since the dilation pass can pu
 CoC back into a reticle pixel from a neighbor despite Prep zeroing its own radius. `reveal = 1`
 (today's always-protected behavior) whenever the toggle is off.
 
-### KNOWN LIMITATION: reticle mask incompatible with MagnaScopes' "Automatic STS Scopes"
+### RESOLVED: reticle mask incompatible with MagnaScopes' "Automatic STS Scopes" — and the crosshair/red-dot bug turned out to be unrelated to MagnaScopes at all
 
-The reticle mask identifies the reticle's draw call by GPU buffer identity and diffs its
-render target before/after. This breaks under MagnaScopes' "Automatic STS Scopes": MagnaScopes'
-own hook intercepts the reticle draw first and rebinds the render target to a private capture
-texture before this mod's hook ever sees the call, so the capture diffs an off-screen texture
-composited to the real screen later via an unrelated draw that never matches the reticle's own
-buffers.
+The original before/after live-scene diffing mechanism broke under MagnaScopes' "Automatic STS
+Scopes": MagnaScopes' own hook intercepted the reticle draw first and rebound the render target to
+a private capture texture before this mod's hook ever saw the call, so the diff compared an
+off-screen texture composited to the real screen later via an unrelated draw that never matched
+the reticle's own buffers. The original fix was a MinHook on `PSSetShaderResources` watching for a
+later draw reading back that redirected resource, gated on the candidate being the swapchain's own
+backbuffer — three earlier variants of that watcher (preferring the temporally-last match; tracking
+render-target-rebind "generations"; classifying against a tracked "confirmed main scene color"
+resource) were tried and rejected first, each breaking a different way.
 
-**Fix**: a MinHook on `PSSetShaderResources` watches for any later draw reading back the
-resource this mod's capture wrote to that frame — MagnaScopes always reads its private texture
-back this way to composite it. When found, that later draw's own render target is snapshotted
-instead, gated on the candidate being the swapchain's own backbuffer (added after an initial,
-ungated version misidentified an unrelated scene-color read — e.g. screen-space reflections —
-as MagnaScopes' redirect, going all-white in the plain case). Three earlier approaches were
-tried and rejected: preferring the temporally-last identity-matched draw (produced a
-full-white mask, since the diff window still spanned from the first draw's start); tracking
-render-target-rebind "generations" with a gap threshold (produced a full-black mask, since the
-real last draw each frame was visually inert); and classifying matches against a tracked
-"confirmed main scene color" resource (broke on real hardware in every variant tried, since
-the engine legitimately rotates between more than one color buffer against the same depth
-buffer even without MagnaScopes present). None of these should be retried without new
-evidence.
+When the before/after diffing was replaced by the single-black-background isolated-redirect-capture
+mechanism (see "GPU draw-call identification" above), a *different*, single-color-background bug
+surfaced: on a hunting rifle whose scope reticle is a crosshair plus a separately-drawn red-dot
+sub-mesh, only the red dot got masked — the crosshair (drawn as ordinary black-and-alpha-blended
+geometry) read back indistinguishable from "nothing drawn" against the black-cleared capture
+background, since alpha-blending black onto black is still black. This was initially
+misdiagnosed as a MagnaScopes-interception problem (the reasoning: MagnaScopes intercepts specific
+reticle sub-meshes it recognizes via its own `hooking.cpp`, redirecting them through its own
+black/white-capture-then-color-suppressed-replay sequence to composite them as a separate sharp
+overlay; since this mod's own redirect replay re-enters MagnaScopes' hook and can't be told apart
+from the original call, the theory was that suppressed sub-meshes were reading back solid black in
+our capture too). A `PSSetShaderResources`-watcher hybrid was built to also redirect-capture
+MagnaScopes' own composite draw and union the two masks — but this REGRESSED the DLAA case back to
+a full-white mask (the watcher's backbuffer-identity gate produced false positives, most likely
+another system also reading the shared scene-color resource via `PSSetShaderResources` on that
+upscale path) and STILL didn't fix the crosshair: it failed identically with MagnaScopes completely
+inactive, disproving the interception theory outright. Removed entirely — see the "GPU draw-call
+identification" section above, which describes the mechanism that replaced it.
+
+**Actual root cause**: a single black-background capture cannot distinguish "nothing was drawn
+here" from "something dark/black was alpha-blended here" — a property of the capture background
+color, with nothing to do with MagnaScopes at all. Confirmed in-game: the crosshair failed to mask
+with and without MagnaScopes active; only its own color (black, a common scope-crosshair color for
+contrast) made it invisible against a black background.
+
+**Fix**: capture the reticle's draw against BOTH a black and a white background (two isolated
+targets, `s_reticleIsolatedBlackTex`/`s_reticleIsolatedWhiteTex`), reconstructing true alpha
+coverage independent of the reticle's own drawn color — for standard OVER alpha blending,
+`alpha = 1 - (white_result - black_result)` (the background cancels out of the difference exactly
+when alpha=1, and the difference is exactly 1 when alpha=0). This alone reads 0 for additively-blended
+content (e.g. a bright red-dot sight, where white-black=1 regardless of coverage), so it's ORed with
+a plain "non-zero in the black capture" check, which correctly catches additive blending instead
+(additive blending leaves an untouched black background pixel exactly black). Both HLSL files'
+`RawReticleTouchedAny` implement this OR of the two signals. No MagnaScopes-specific mechanism is
+needed at all: the black/white pair is captured for every reticle sub-mesh identically regardless
+of whether MagnaScopes intercepts it, and correctly reconstructs coverage either way.
 
 ### RESOLVED: UI mask replaced with `UI::ImageSpace_RenderMenus` before/after diff
 

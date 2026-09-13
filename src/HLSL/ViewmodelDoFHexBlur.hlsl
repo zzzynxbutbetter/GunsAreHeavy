@@ -1,13 +1,7 @@
-// Directional box-average pass for ViewmodelDoFShader's hexagonal bokeh blur — the "scatter as
-// gather" separable technique from John White / Colin Barre-Brisebois (SIGGRAPH 2011, Battlefield
-// 3 / NFS: The Run, "improved 2-pass" Part 2). See ARCHITECTURE.md#ViewmodelDoFShader for why this
-// replaced the earlier Dual Kawase and basic 3-pass approaches.
+// Hexagonal bokeh blur Pass 1 (MRT): vertical (90°) and diagonal (-30°) directional averages off
+// SourceTex (ViewmodelDoFDilate.hlsl's output). Pass 2 lives in ViewmodelDoF.hlsl's PSMain.
 //
-// This MRT pass computes both vertical (90°) and diagonal (-30°) directional averages off SourceTex
-// (Pass 1); ViewmodelDoF.hlsl's PSMain is Pass 2 ("Rhomboid Blur"), re-blurring these into two
-// rhombi and averaging 50/50. SourceTex is ViewmodelDoFDilate.hlsl's dilated output, not Prep's raw CoC.
-//
-// HexDirectionalAvg is duplicated in ViewmodelDoF.hlsl (no shader-to-shader #include) — keep in sync.
+// HexDirectionalAvg is duplicated there too (no shader-to-shader #include) — keep in sync.
 
 cbuffer Params : register(b0)
 {
@@ -35,13 +29,8 @@ struct PSOutMRT
 static const float PI = 3.14159265359;
 static const int HEXBLUR_NUM_SAMPLES = 16;
 
-// Weighted directional average: each tap weighted by its OWN alpha (that pixel's blur radius, not
-// the center's) — the "scatter as gather" trick preventing hard-edge bleed. Radius centered on uv,
-// not one-sided, so the result doesn't shift off the original geometry as radius grows.
-//
-// Half-sample offset (colinbarrebrisebois.com Part 4) avoids a double-brightening artifact from
-// overlapping rhombi. Alpha weighting is plain s.a, matching the reference exactly — see
-// ARCHITECTURE.md#ViewmodelDoFShader for why an earlier floor-clamped variant was reverted.
+// Weighted directional average: each tap weighted by its OWN alpha (that pixel's own blur radius,
+// not the center's) — prevents hard-edge bleed. See ARCHITECTURE.md#ViewmodelDoFShader.
 float3 HexDirectionalAvg(Texture2D tex, SamplerState samp, float2 uv, float2 invViewDims, float angleRad, float radiusPixels)
 {
     // if/else, not an early return — avoids a spurious fxc X4000 warning.
