@@ -82,6 +82,109 @@ Combat pressure is a PENALTY in Conventional (more sway, softer spring — reads
 pressure" for an illusion-only effect) but a BONUS in Bodycam (less swing, stiffer spring — a
 character-driven camera reading as focused/agile under fire instead).
 
+### Why stiffness gets a velocity-driven driver (Bodycam-only)
+
+Bodycam mode's whole premise is a handheld rig reacting to how it's moved, not just to the
+operator's build/loadout — so its spring should settle sluggishly after a slow drift but snap
+back quickly after a fast whip-pan, the same way the rig's stiffness already varies with
+weight/fatigue/Agility/etc. Unlike every other stiffness driver in this file, this one is
+**baseline-at-reference** rather than penalty/bonus-from-1.0: `springK`/`pitchSpringK`/
+`rollSpringK` (and the equivalent live-tuned `Params` fields) are defined to already be the
+correct stiffness at `velocityStiffnessRefSpeed` look-speed, and slower input is what gets
+penalized, not faster input bonused — matching "baseline is a normal turn, and it gets *more*
+sluggish as you slow down" rather than "baseline is a slow turn, and it gets snappier as you
+speed up" (the two read very differently: the former keeps normal-speed play feeling like the
+tuned baseline, the latter would make ordinary play feel undertuned unless the baseline itself
+were re-inflated).
+
+Concretely, `GetStiffnessScale` computes `velocityLerp = InverseLerp(0, velocityStiffnessRefSpeed,
+s_velMagSmoothed)` (`s_velMagSmoothed` — see "Why the stiffness-velocity signal needs its own,
+slower filter" below for why this is a dedicated filtered signal and not a direct read of
+`hypot(s_yawVelSmoothed, s_pitchVelSmoothed)`), then reshapes it with `pow(velocityLerp,
+stiffVelocityCurveExp)` and lerps between `velocityStiffnessFloor` and `1.0` — **not** the
+`LinearPenaltyKMult(x, frac, floor)` shape every other stiffness driver uses (see "Why this
+driver uses a pow-curve, not `LinearPenaltyKMult`" below for why). `velocityStiffnessFloor`
+defaults much lower for Bodycam (`0.02`) than `LinearPenaltyKMult`'s shared `0.1` default, since a
+near-stationary look input is meant to read as noticeably more sluggish than any of the other
+stiffness drivers get on their own. It's Bodycam-only by the same convention as `inputDelay`/
+`rollGain`/`viewmodelSmoothingK`/`rollSpringK`: no `kConventionalX` constant exists for any of
+these fields at all (see `LookInertia.h`'s two labeled constant blocks — SHARED vs. BODYCAM-ONLY)
+— the `Params` field just defaults straight to `0.f`, since a "Conventional value" would be
+meaningless noise (this driver is never applied to Conventional's `effectiveK`/`effectivePitchK`
+regardless, see below).
+
+**Deliberately excluded from `rollSpringK`.** Unlike every other stiffness driver in this file
+(which all fold into the single composite `ScaleBreakdown::total` applied uniformly to yaw,
+pitch, *and* roll), `velocityMult` is held out of `b.total` and instead multiplied into
+`effectiveK`/`effectivePitchK` only, at the two call sites (`Tick()`'s Bodycam branch and
+`GetDebugData`) — `effectiveRollK` never sees it. Roll ("bank into the turn") is a rate-driven
+spring gated on yaw velocity through its own `rollGain`/`maxRollAngle` terms; gating its
+*stiffness* on the same velocity signal would double up on that existing gain relationship
+(soft-and-slow-to-bank at low speed, on top of already-small `rollTarget`) rather than adding
+anything new, so it stays governed purely by the other drivers.
+
+### Why this driver uses a pow-curve, not `LinearPenaltyKMult` (`stiffVelocityCurveExp`)
+
+First implementation reused `LinearPenaltyKMult(x, frac, floor) = max(floor, 1 - frac*x)`, the
+same shape every other stiffness driver in this file uses. That shape has a hard `max()` clamp —
+once `1 - frac*x` dips below `floor`, the result pins flat at exactly `floor` no matter how much
+further `x` grows. With `frac <= 1` the clamp is rarely reached so this is invisible; but reaching
+a genuinely low floor (`0.02`, needed per the "baseline-at-reference" section above) requires
+`frac` on the order of `1.0`, and at that point the clamp engages across *most* of the velocity
+range — stiffness sits pinned at the floor for any input slower than a narrow band just under
+`velocityStiffnessRefSpeed`, then ramps sharply in that narrow band. That reads as an on/off
+switch (was it turning "slow" or "fast" a moment ago) rather than a graduated settle-speed feel,
+independent of — and in addition to — the raw-signal timing issue the filter above fixes.
+
+The fix: drop the clamp entirely. `velocityMult = Lerp(floor, 1.0, pow(velocityLerp,
+stiffVelocityCurveExp))` is continuous and monotonic across the *entire* `[0,1]` range of
+`velocityLerp` — there is no `x` value where the derivative discontinuously drops to zero, so
+there is no floor "plateau" to switch out of. `stiffVelocityCurveExp` (default `2.0` for Bodycam)
+controls how the curve is graded, not whether a big chunk of the range goes flat: `>1` eases in
+(stays closer to the floor through slow/mid speed, then ramps into baseline near `refSpeed`);
+`<1` eases out (rises quickly off the floor, then flattens approaching baseline); `1.0` is a
+straight lerp. Tunable live via the overlay's "Stiff Velocity Curve Exponent" slider.
+
+### Why the stiffness-velocity signal needs its own filter (`s_velMagSmoothed`)
+
+First implementation fed `hypot(s_yawVelSmoothed, s_pitchVelSmoothed)` straight into the
+velocity-stiffness driver — the same signal `Tick()` already computes for the rotation-spring
+*targets*. In practice this produced an "on-off" snap-to-zero feel on the pos/neg hold envelopes
+instead of a smooth settle. Root cause: `velocitySmoothingTau` defaults to `0.001f`, so at a
+typical frame `dt` the one-pole filter's `smoothAlpha ≈ 1 − e^(−dt/0.001) ≈ 1` — `s_yawVelSmoothed`/
+`s_pitchVelSmoothed` are effectively **unfiltered, near-raw** every frame. That's fine as a spring
+*target*: the spring's own integration smooths a jittery target. It is not fine as a *coefficient*
+inside that same integration — `IntegrateAxis`'s `accel = k*(target-offset) - c*velocity` assumes
+`k`/`c` are quasi-static across a step. A brief uptick in raw look speed while a hold envelope is
+mid-release (shrinking side of `ApplyEnvelope`) spiked `K` for a single frame, producing a sudden
+large `accel` that snapped the offset toward zero rather than decaying along the tuned curve.
+
+First fix attempt: `s_velMagSmoothed` filters `hypot(s_yawVelSmoothed, s_pitchVelSmoothed)` a
+second time, on one shared, symmetric `velocityStiffnessSmoothingTau` (`0.15f` — far slower than
+`velocitySmoothingTau`). This traded one problem for another: a single tau slow enough to avoid the
+K-spike issue is also slow enough that a short, genuinely fast look flick (most real mouse input —
+sub-`3*tau` in duration) never lets the filter climb anywhere near the true peak velocity before
+the flick ends, so `effectiveK`/`effectivePitchK` never actually reach the "baseline at ref speed"
+they're supposed to reach on a fast turn. Lowering the tau to fix *that* (tested down to `0.05f`)
+just reintroduces the original K-spike/on-off problem, because a tau fast enough to track a short
+flick is again fast enough to be effectively near-raw relative to frame time. One shared tau cannot
+serve both requirements (attack fast enough to register brief real motion; release slow enough that
+noise/deceleration can't spike `K`) — they pull in opposite directions.
+
+Fix: split into an asymmetric attack/release filter — the same idiom the pos/neg hold envelopes
+above already use (`kHoldAttackTau`'s fast-attack/spring-release split), just applied to this
+filter instead of to an offset. `velocityStiffnessAttackTau` (`0.03f`, fast) is used whenever
+`velMagRaw >= s_velMagSmoothed` (speed rising — let it climb quickly so a real flick reaches near
+its true peak within its own duration); `velocityStiffnessReleaseTau` (`0.15f`, slow) is used
+whenever it's falling (speed dropping — keep this slow so noise or genuine deceleration can't yank
+`K` down abruptly mid-integration). Updated once per `Tick()` inside the Bodycam branch (using
+`bodycamParams`, so the ADS-blend simulation's fixed `kBodycamDefaults` taus are honored too)
+before `GetStiffnessScale` reads it — `GetStiffnessScale` itself no longer computes `velMag`, it
+only reads the already-filtered `s_velMagSmoothed`. This is the same decoupling idiom as
+`viewmodelSmoothingK` above in spirit (a shared near-instant tau is right for one consumer and
+wrong for another with different sensitivity), extended with the asymmetry needed because this
+consumer has two conflicting sensitivities (attack vs. release) rather than just one.
+
 ### Sign conventions
 
 `MathUtils::GetCameraRotationMatrix(roll, pitch, yaw)` takes params in that order, not

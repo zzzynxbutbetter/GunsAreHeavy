@@ -83,6 +83,10 @@ namespace
 	static float s_yawVelRaw = 0.f, s_pitchVelRaw = 0.f;
 	static float s_yawVelSmoothed = 0.f, s_pitchVelSmoothed = 0.f;
 
+	// Bodycam-only: look-speed feeding the stiffness-velocity driver, filtered on its own
+	// asymmetric attack/release tau — see ARCHITECTURE.md#LookInertia.
+	static float s_velMagSmoothed = 0.f;
+
 	// Dedicated ADS fade spring — fixed ~0.35s settle toward s_params.adsMult. See ARCHITECTURE.md#LookInertia.
 	static float s_adsFade    = 1.f;
 	static float s_adsFadeVel = 0.f;
@@ -112,7 +116,8 @@ namespace
 	{
 		float total = 1.f;
 		float weightMult = 1.f, statMult = 1.f, fatigueMult = 1.f, condMult = 1.f,
-		      moveMult = 1.f, crouchMult = 1.f, combatPressureMult = 1.f, powerArmorMult = 1.f;
+		      moveMult = 1.f, crouchMult = 1.f, combatPressureMult = 1.f, powerArmorMult = 1.f,
+		      velocityMult = 1.f, velocityLerp = 0.f;
 	};
 
 	// Scales the TARGET MAGNITUDE (same mechanism as adsMult). Params/isBodycamBranch are explicit
@@ -182,6 +187,12 @@ namespace
 			? 1.0f + params.stiffCombatPressureFrac * combatPressure
 			: MathUtils::LinearPenaltyKMult(combatPressure, params.stiffCombatPressureFrac);
 		b.powerArmorMult = inPowerArmor ? (1.0f + params.stiffPowerArmorBonusFrac) : 1.0f;
+
+		// Bodycam-only, yaw/pitch only (excluded from b.total, so roll never sees it). See
+		// ARCHITECTURE.md#LookInertia for the curve shape and why roll is excluded.
+		b.velocityLerp = MathUtils::InverseLerp(0.f, params.velocityStiffnessRefSpeed, s_velMagSmoothed);
+		const float velocityCurve = std::pow(b.velocityLerp, (std::max)(params.stiffVelocityCurveExp, 0.01f));
+		b.velocityMult = MathUtils::Lerp(params.velocityStiffnessFloor, 1.0f, velocityCurve);
 
 		b.total = b.weightMult * b.statMult * b.fatigueMult * b.condMult
 		        * b.moveMult * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
@@ -310,6 +321,16 @@ namespace LookInertia
 			const bool nativeBodycam = (s_mode == Mode::kBodycam);
 			const LookInertia::Params& bodycamParams = nativeBodycam ? s_params : kBodycamDefaults;
 
+			// Feeds GetStiffnessScale's velocity-stiffness driver. Asymmetric attack/release, same
+			// idiom as kHoldAttackTau's envelopes — see ARCHITECTURE.md#LookInertia.
+			{
+				const float velMagRaw = std::hypot(s_yawVelSmoothed, s_pitchVelSmoothed);
+				const bool  rising = velMagRaw >= s_velMagSmoothed;
+				const float tau = rising ? bodycamParams.velocityStiffnessAttackTau : bodycamParams.velocityStiffnessReleaseTau;
+				const float velStiffAlpha = 1.0f - std::exp(-dt / (std::max)(tau, 0.001f));
+				s_velMagSmoothed = MathUtils::Lerp(s_velMagSmoothed, velMagRaw, velStiffAlpha);
+			}
+
 			const auto mag = GetMagnitudeScale(bodycamParams, true);
 			const float magnitudeMult = mag.total;
 			// s_adsFade only applies in native mode; kBodycamDefaults.adsMult is 1.0f so it'd be a no-op anyway.
@@ -318,9 +339,11 @@ namespace LookInertia
 			const auto stiff = GetStiffnessScale(bodycamParams, true);
 			const float stiffnessScale = stiff.total;
 
-			const float effectiveK      = bodycamParams.springK * stiffnessScale;
+			// Yaw/pitch alone also get the velocity-driven penalty (stiff.velocityMult) — deliberately
+			// not applied to roll's stiffness. See GetStiffnessScale's velocity-driver comment.
+			const float effectiveK      = bodycamParams.springK * stiffnessScale * stiff.velocityMult;
 			const float effectiveC      = 2.0f * bodycamParams.dampingMult * std::sqrt(effectiveK);
-			const float effectivePitchK = bodycamParams.pitchSpringK * stiffnessScale;
+			const float effectivePitchK = bodycamParams.pitchSpringK * stiffnessScale * stiff.velocityMult;
 			const float effectivePitchC = 2.0f * bodycamParams.pitchDampingMult * std::sqrt(effectivePitchK);
 			const float effectiveRollK  = bodycamParams.rollSpringK * stiffnessScale;
 			const float effectiveRollC  = 2.0f * bodycamParams.rollDampingMult * std::sqrt(effectiveRollK);
@@ -435,6 +458,7 @@ namespace LookInertia
 		s_hasLast = false;
 		s_yawVelRaw = s_pitchVelRaw = 0.f;
 		s_yawVelSmoothed = s_pitchVelSmoothed = 0.f;
+		s_velMagSmoothed = 0.f;
 
 		s_adsFade    = 1.f;
 		s_adsFadeVel = 0.f;
@@ -513,9 +537,10 @@ namespace LookInertia
 
 		const auto stiff = GetStiffnessScale(s_params, isBodycam);
 		const float stiffnessScale = stiff.total;
-		const float effectiveK    = s_params.springK * stiffnessScale;
+		// Mirrors Tick()'s Bodycam branch: velocity penalty hits yaw/pitch only, never roll.
+		const float effectiveK    = s_params.springK * stiffnessScale * stiff.velocityMult;
 		const float effectiveC    = 2.0f * s_params.dampingMult * std::sqrt(effectiveK);
-		const float effectivePitchK = s_params.pitchSpringK * stiffnessScale;
+		const float effectivePitchK = s_params.pitchSpringK * stiffnessScale * stiff.velocityMult;
 		const float effectivePitchC = 2.0f * s_params.pitchDampingMult * std::sqrt(effectivePitchK);
 		const float effectiveRollK  = s_params.rollSpringK * stiffnessScale;
 		const float effectiveRollC  = 2.0f * s_params.rollDampingMult * std::sqrt(effectiveRollK);
@@ -585,6 +610,8 @@ namespace LookInertia
 			.stiffnessCrouchMult = stiff.crouchMult,
 			.stiffnessCombatPressureMult = stiff.combatPressureMult,
 			.stiffnessPowerArmorMult = stiff.powerArmorMult,
+			.stiffnessVelocityMult = stiff.velocityMult,
+			.velocityLerp = stiff.velocityLerp,
 
 			.bodycamInADSEnabled = s_bodycamInADSEnabled,
 			.bodycamBlendWeight  = s_bodycamBlendWeight,

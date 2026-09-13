@@ -2425,6 +2425,9 @@ namespace
                 ImGui::Text("    Crouch:          %.3fx", li.stiffnessCrouchMult);
                 ImGui::Text("    Combat Pressure: %.3fx", li.stiffnessCombatPressureMult);
                 ImGui::Text("    Power Armor:     %.3fx", li.stiffnessPowerArmorMult);
+                if (li.mode == LookInertia::Mode::kBodycam) {
+                    ImGui::Text("    Velocity (lerp %.2f): %.3fx  [yaw/pitch only, not roll]", li.velocityLerp, li.stiffnessVelocityMult);
+                }
                 ImGui::Text("  Fidget Speed:      %.3f rad/s | Armed: %s", li.fidgetSpeed, li.fidgetWasMoving ? "yes" : "no");
                 ImGui::Spacing();
 
@@ -2517,6 +2520,11 @@ namespace
                         changed |= ImGui::SliderFloat("Roll Spring Stiffness (K)", &s_liParams.rollSpringK, 1.f, 1000.f, "%.1f");
                         changed |= ImGui::SliderFloat("Roll Damping (zeta)", &s_liParams.rollDampingMult, 0.1f, 3.f, "%.2f");
                         changed |= ImGui::SliderFloat("Viewmodel Smoothing K (jitter filter)", &s_liParams.viewmodelSmoothingK, 10.f, 2000.f, "%.0f");
+                        changed |= ImGui::SliderFloat("Stiff Velocity Curve Exponent (yaw/pitch only)", &s_liParams.stiffVelocityCurveExp, 0.2f, 6.f, "%.2f");
+                        changed |= ImGui::SliderFloat("Velocity Stiffness Ref Speed (rad/s)", &s_liParams.velocityStiffnessRefSpeed, 0.5f, 20.f, "%.2f");
+                        changed |= ImGui::SliderFloat("Velocity Stiffness Floor", &s_liParams.velocityStiffnessFloor, 0.001f, 0.5f, "%.3f");
+                        changed |= ImGui::SliderFloat("Velocity Stiffness Attack Tau (s)", &s_liParams.velocityStiffnessAttackTau, 0.005f, 0.3f, "%.3f");
+                        changed |= ImGui::SliderFloat("Velocity Stiffness Release Tau (s)", &s_liParams.velocityStiffnessReleaseTau, 0.01f, 0.5f, "%.3f");
                     }
                     ImGui::Spacing();
                     ImGui::TextDisabled("Magnitude scaling (independent from stiffness below):");
