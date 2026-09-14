@@ -17,6 +17,33 @@ namespace
     static constexpr float kMaxRollAngle  = MathUtils::DegToRad(kMaxRollAngleDeg);
     static constexpr float kMaxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg);
     static constexpr float kMaxYawAngle   = MathUtils::DegToRad(kMaxYawAngleDeg);
+    static constexpr float kPistolRollAngle  = MathUtils::DegToRad(kPistolRollAngleDeg);
+    static constexpr float kPistolPitchAngle = MathUtils::DegToRad(kPistolPitchAngleDeg);
+    static constexpr float kPistolYawAngle   = MathUtils::DegToRad(kPistolYawAngleDeg);
+
+    // See ARCHITECTURE.md#Pistol-pose-override.
+    RE::BGSKeyword* GetPistolKeyword()
+    {
+        static auto* kwd = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x0001F948);
+        return kwd;
+    }
+
+    bool IsPistolEquipped()
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !player->currentProcess || !player->currentProcess->middleHigh) return false;
+        auto* kywd = GetPistolKeyword();
+        if (!kywd) return false;
+
+        for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
+            if (equip.item.object && equip.item.object->IsWeapon()) {
+                auto* weapon   = static_cast<RE::TESObjectWEAP*>(equip.item.object);
+                auto* instData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
+                return weapon->HasKeyword(kywd, instData);
+            }
+        }
+        return false;
+    }
 
     static float s_lowerFactor    = 0.f;
     static float s_lowerVelocity  = 0.f;
@@ -162,13 +189,14 @@ namespace SpeedLower
         }
 
         const float lf = s_lowerFactor;
+        const bool  isPistol = kUsePistolPose && IsPistolEquipped();
 
-        float roll   = lf * kMaxRollAngle;
-        float pitch  = lf * kMaxPitchAngle;
-        float yaw    = lf * kMaxYawAngle;
+        float roll   = lf * (isPistol ? kPistolRollAngle  : kMaxRollAngle);
+        float pitch  = lf * (isPistol ? kPistolPitchAngle : kMaxPitchAngle);
+        float yaw    = lf * (isPistol ? kPistolYawAngle   : kMaxYawAngle);
         float transX = s_strafeLateralFactor;
-        float transY = lf * kMaxTranslateY;
-        float transZ = lf * kMaxTranslateVert;
+        float transY = lf * (isPistol ? kPistolTranslateY    : kMaxTranslateY);
+        float transZ = lf * (isPistol ? kPistolTranslateVert : kMaxTranslateVert);
 
         outRotate = MathUtils::GetCameraRotationMatrix(roll, pitch, yaw);
         outTranslate = { transX, transY, transZ };
@@ -216,7 +244,8 @@ namespace SpeedLower
 			.maxTranslateVert = kMaxTranslateVert,
 			.maxRollAngle = kMaxRollAngle,
 			.maxPitchAngle = kMaxPitchAngle,
-			.maxYawAngle = kMaxYawAngle
+			.maxYawAngle = kMaxYawAngle,
+			.isPistolEquipped = IsPistolEquipped()
 		};
 	}
 #endif

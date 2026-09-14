@@ -5,6 +5,9 @@ namespace SpeedLower
     // Master enable switch. When false, Tick() short-circuits and GetNodeContribution() returns zero/identity.
     inline bool kEnabled = true;
 
+    // See ARCHITECTURE.md#Pistol-pose-override. false = always use the rifle pose below.
+    inline bool kUsePistolPose = true;
+
     // std::pow(t, exp): <1 = more sensitive to speed, >1 = less sensitive.
     inline constexpr float kLoweringCurveExp = 1.0f;
 
@@ -15,6 +18,13 @@ namespace SpeedLower
     inline constexpr float kMaxStrafeLateral = 3.0f;  // units at ref speed, ±sign tracks strafe direction
     inline constexpr float kMaxTranslateY    = 0.0f;
     inline constexpr float kMaxTranslateVert = -1.0f;
+
+    // Pistol pose. See ARCHITECTURE.md#Pistol-pose-override.
+    inline constexpr float kPistolRollAngleDeg  = -5.0f;
+    inline constexpr float kPistolPitchAngleDeg = -5.0f;
+    inline constexpr float kPistolYawAngleDeg   = 2.0f;
+    inline constexpr float kPistolTranslateY    = -8.0f;
+    inline constexpr float kPistolTranslateVert = -1.0f;
 
     inline constexpr float kSpringK_Normal = 20.0f;
     inline constexpr float kSpringK_Fast   = 400.0f;
@@ -77,6 +87,8 @@ namespace SpeedLower
 		float maxRollAngle     = 0.f;
 		float maxPitchAngle    = 0.f;
 		float maxYawAngle      = 0.f;
+
+		bool  isPistolEquipped = false;
 	};
 
 	DebugData GetDebugData();

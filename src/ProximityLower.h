@@ -5,6 +5,9 @@ namespace ProximityLower {
     // Also drives LoweringBlock — disabling this unblocks vanilla proximity lowering.
     inline bool kEnabled = true;
 
+    // See ARCHITECTURE.md#Pistol-pose-override. false = always use the rifle pose below.
+    inline bool kUsePistolPose = true;
+
     // ---- Tuning constants ----
     inline constexpr float kMinDist = 25.0f;   // full lowering below this (game units)
     inline constexpr float kMaxDist = 250.0f;  // zero lowering above this
@@ -21,6 +24,14 @@ namespace ProximityLower {
     inline constexpr float kMaxTranslateX = 1.0f;
     inline constexpr float kMaxTranslateY = -2.0f;
     inline constexpr float kMaxTranslateZ = -5.5f;   // game units
+
+    // Pistol pose. See ARCHITECTURE.md#Pistol-pose-override.
+    inline constexpr float kPistolRollAngleDeg  = -5.0f;
+    inline constexpr float kPistolPitchAngleDeg = 65.0f;
+    inline constexpr float kPistolYawAngleDeg   = 4.0f;
+    inline constexpr float kPistolTranslateX = -1.0f;
+    inline constexpr float kPistolTranslateY = -2.0f;
+    inline constexpr float kPistolTranslateZ = 2.0f;
 
     inline constexpr float kSpringK_Normal = 200.0f;
     inline constexpr float kSpringK_Fast   = 300.0f;
@@ -98,6 +109,8 @@ namespace ProximityLower {
         float maxRollAngle  = 0.f;
         float maxPitchAngle = 0.f;
         float maxYawAngle   = 0.f;
+
+        bool  isPistolEquipped = false;
     };
 
     DebugData GetDebugData();

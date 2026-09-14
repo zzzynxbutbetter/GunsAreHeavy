@@ -1304,9 +1304,12 @@ namespace
             if (s_selectedSystemIndex == 19) {
                 ImGui::Checkbox("Proximity Lower Enabled", &ProximityLower::kEnabled);
                 ImGui::TextDisabled("  Also controls LoweringBlock's vanilla-lowering suppression (mirrors this toggle)");
+                ImGui::Checkbox("Use Pistol-Specific Pose", &ProximityLower::kUsePistolPose);
                 ImGui::Separator();
 
                 const auto pd = ProximityLower::GetDebugData();
+
+                ImGui::Text("isPistolEquipped: %s", pd.isPistolEquipped ? "true" : "false");
 
                 // Rolling history buffers
                 static float proxHistLowerFactor[128] = { 0.f };
@@ -1822,9 +1825,12 @@ namespace
             // ── Speed Lower ──────────────────────────────────────────────────
             if (s_selectedSystemIndex == 23) {
                 ImGui::Checkbox("Speed Lower Enabled", &SpeedLower::kEnabled);
+                ImGui::Checkbox("Use Pistol-Specific Pose", &SpeedLower::kUsePistolPose);
                 ImGui::Separator();
 
                 const auto sl = SpeedLower::GetDebugData();
+
+                ImGui::Text("isPistolEquipped: %s", sl.isPistolEquipped ? "true" : "false");
 
                 // Rolling history buffers
                 static float slFactor[128] = { 0.f };

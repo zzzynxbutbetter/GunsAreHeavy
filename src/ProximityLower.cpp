@@ -15,6 +15,9 @@ namespace
     static constexpr float kMaxRollAngle  = MathUtils::DegToRad(kMaxRollAngleDeg);
     static constexpr float kMaxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg);
     static constexpr float kMaxYawAngle   = MathUtils::DegToRad(kMaxYawAngleDeg);
+    static constexpr float kPistolRollAngle  = MathUtils::DegToRad(kPistolRollAngleDeg);
+    static constexpr float kPistolPitchAngle = MathUtils::DegToRad(kPistolPitchAngleDeg);
+    static constexpr float kPistolYawAngle   = MathUtils::DegToRad(kPistolYawAngleDeg);
     static constexpr float kProximityWaterRaiseRoll  = MathUtils::DegToRad(kProximityWaterRaiseRollDeg);
     static constexpr float kProximityWaterRaisePitch = MathUtils::DegToRad(kProximityWaterRaisePitchDeg);
     static constexpr float kProximityWaterRaiseYaw   = MathUtils::DegToRad(kProximityWaterRaiseYawDeg);
@@ -94,6 +97,30 @@ namespace
         bool  isFriendly = false;
         bool  isNeutral = false;
     };
+
+    // See ARCHITECTURE.md#Pistol-pose-override.
+    RE::BGSKeyword* GetPistolKeyword()
+    {
+        static auto* kwd = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x0001F948);
+        return kwd;
+    }
+
+    bool IsPistolEquipped()
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !player->currentProcess || !player->currentProcess->middleHigh) return false;
+        auto* kywd = GetPistolKeyword();
+        if (!kywd) return false;
+
+        for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
+            if (equip.item.object && equip.item.object->IsWeapon()) {
+                auto* weapon   = static_cast<RE::TESObjectWEAP*>(equip.item.object);
+                auto* instData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
+                return weapon->HasKeyword(kywd, instData);
+            }
+        }
+        return false;
+    }
 
     NPCLowerInfo GetNPCLowerInfo()
     {
@@ -224,18 +251,26 @@ namespace ProximityLower
         const float lf = s_lowerFactor;
         const float rf = std::clamp(WaterRaise::GetRaiseFactor(), 0.f, 1.f);
 
+        const bool  isPistol  = kUsePistolPose && IsPistolEquipped();
+        const float baseRoll  = isPistol ? kPistolRollAngle  : kMaxRollAngle;
+        const float basePitch = isPistol ? kPistolPitchAngle : kMaxPitchAngle;
+        const float baseYaw   = isPistol ? kPistolYawAngle   : kMaxYawAngle;
+        const float baseTX    = isPistol ? kPistolTranslateX : kMaxTranslateX;
+        const float baseTY    = isPistol ? kPistolTranslateY : kMaxTranslateY;
+        const float baseTZ    = isPistol ? kPistolTranslateZ : kMaxTranslateZ;
+
         // Lerp angles/translate (never NiMatrix3 directly — not orthonormal-preserving) between
         // the lowered and ProximityWaterRaise poses, weighted by rf; both stay scaled by lf.
-        const float roll  = lf * MathUtils::Lerp(kMaxRollAngle,  kProximityWaterRaiseRoll,  rf);
-        const float pitch = lf * MathUtils::Lerp(kMaxPitchAngle, kProximityWaterRaisePitch, rf);
-        const float yaw   = lf * MathUtils::Lerp(kMaxYawAngle,   kProximityWaterRaiseYaw,   rf);
+        const float roll  = lf * MathUtils::Lerp(baseRoll,  kProximityWaterRaiseRoll,  rf);
+        const float pitch = lf * MathUtils::Lerp(basePitch, kProximityWaterRaisePitch, rf);
+        const float yaw   = lf * MathUtils::Lerp(baseYaw,   kProximityWaterRaiseYaw,   rf);
         outRotate = MathUtils::GetCameraRotationMatrix(roll, pitch, yaw);
 
         // Z not blended — WaterRaise's own clearance-tracking Z addition handles it independently.
         outTranslate = {
-            lf * MathUtils::Lerp(kMaxTranslateX, kProximityWaterRaiseX, rf),
-            lf * MathUtils::Lerp(kMaxTranslateY, kProximityWaterRaiseY, rf),
-            lf * kMaxTranslateZ
+            lf * MathUtils::Lerp(baseTX, kProximityWaterRaiseX, rf),
+            lf * MathUtils::Lerp(baseTY, kProximityWaterRaiseY, rf),
+            lf * baseTZ
         };
     }
 
@@ -305,7 +340,8 @@ namespace ProximityLower
             .maxTranslateZ = kMaxTranslateZ,
             .maxRollAngle  = kMaxRollAngle,
             .maxPitchAngle = kMaxPitchAngle,
-            .maxYawAngle   = kMaxYawAngle
+            .maxYawAngle   = kMaxYawAngle,
+            .isPistolEquipped = IsPistolEquipped()
         };
     }
 #endif
