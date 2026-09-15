@@ -2800,7 +2800,22 @@ namespace
 
                 DrawClipStateLocal("Weapon Draw (Equip)", pd.drawActive, pd.drawTimer, pd.drawDuration, pd.drawProgress, pd.drawSpeedMult);
                 DrawClipStateLocal("Weapon Sheathe (Unequip)", pd.sheatheActive, pd.sheatheTimer, pd.sheatheDuration, pd.sheatheProgress, pd.sheatheSpeedMult);
+                if (pd.drawActive || pd.sheatheActive) {
+                    ImGui::Text("  Draw/Sheathe Dips Active: %d", pd.drawDipCount);
+                }
                 DrawClipStateLocal("Bolt Cycle (Chambering)", pd.chamberActive, pd.chamberTimer, pd.chamberDuration, pd.chamberProgress, pd.chamberSpeedMult);
+                ImGui::Text("  Chamber Dips Active: %d", pd.chamberDipCount);
+                {
+                    int armedCount = 0;
+                    for (bool armed : pd.chamberReversalPointArmed) {
+                        armedCount += armed ? 1 : 0;
+                    }
+                    ImGui::Text("  Chamber Reversal Points: %zu found, %d armed this cycle",
+                        pd.chamberReversalPointProgress.size(), armedCount);
+                }
+                if (pd.chamberReversalActive) {
+                    ImGui::TextColored(ImVec4(1.f, 0.4f, 0.4f, 1.f), "  Chamber Reversal: ACTIVE");
+                }
                 DrawClipStateLocal("Magazine Reload", pd.reloadActive, pd.reloadTimer, pd.reloadDuration, pd.reloadProgress, pd.reloadSpeedMult);
 
                 ImGui::Separator();
@@ -2857,8 +2872,15 @@ namespace
                     const float minSpeed = 0.30f;
                     const float k = pd.rampWindowK;
                     const float k3 = k * k * k;
+                    const bool showChamberDips = pd.chamberActive && pd.chamberDipCount > 0;
+                    const bool showDrawDips = (pd.drawActive || pd.sheatheActive) && pd.drawDipCount > 0;
 
-                    const int num_points = 50;
+                    // Floor reference line — see ARCHITECTURE.md#ClipSpeed.
+                    const float floorY = canvas_pos.y + (1.0f - minSpeed) * canvas_size.y;
+                    draw_list->AddLine(ImVec2(canvas_pos.x, floorY), ImVec2(canvas_pos.x + canvas_size.x, floorY), IM_COL32(90, 90, 90, 180), 1.0f);
+
+                    // 400 samples so narrow dips render accurately — see ARCHITECTURE.md#ClipSpeed.
+                    const int num_points = 400;
                     ImVec2 points[num_points];
                     for (int i = 0; i < num_points; ++i) {
                         float p = (float)i / (float)(num_points - 1);
@@ -2866,11 +2888,33 @@ namespace
                         float s = p3 / (k3 + p3);
                         float y = minSpeed + (1.0f - minSpeed) * s;
                         y = std::clamp(y, minSpeed, 1.0f);
-                        float normY = (y - minSpeed) / (1.f - minSpeed);
-                        points[i] = ImVec2(canvas_pos.x + p * canvas_size.x, canvas_pos.y + (1.0f - normY) * canvas_size.y);
+                        if (showChamberDips || showDrawDips) {
+                            const int    dipCount  = showChamberDips ? pd.chamberDipCount : pd.drawDipCount;
+                            const float* dipCenter = showChamberDips ? pd.chamberDipCenter : pd.drawDipCenter;
+                            const float* dipWidth  = showChamberDips ? pd.chamberDipWidth  : pd.drawDipWidth;
+                            const float* dipDepth  = showChamberDips ? pd.chamberDipDepth  : pd.drawDipDepth;
+                            float dipAmount = 0.0f;
+                            for (int d = 0; d < dipCount; ++d) {
+                                float diff = (p - dipCenter[d]) / dipWidth[d];
+                                dipAmount += dipDepth[d] * std::exp(-0.5f * diff * diff);
+                            }
+                            y = y * std::clamp(1.0f - dipAmount, 0.0f, 1.0f);
+                        }
+                        points[i] = ImVec2(canvas_pos.x + p * canvas_size.x, canvas_pos.y + (1.0f - y) * canvas_size.y);
                     }
                     for (int i = 0; i < num_points - 1; ++i) {
                         draw_list->AddLine(points[i], points[i+1], IM_COL32(0, 192, 255, 255), 2.0f);
+                    }
+
+                    // Amber tick = armed this cycle, dim gray = not armed.
+                    if (pd.chamberActive) {
+                        for (std::size_t i = 0; i < pd.chamberReversalPointProgress.size(); ++i) {
+                            const float rp = pd.chamberReversalPointProgress[i];
+                            const bool armed = pd.chamberReversalPointArmed[i];
+                            const float tickX = canvas_pos.x + rp * canvas_size.x;
+                            const ImU32 tickCol = armed ? IM_COL32(255, 170, 0, 230) : IM_COL32(120, 120, 120, 160);
+                            draw_list->AddLine(ImVec2(tickX, canvas_pos.y), ImVec2(tickX, canvas_pos.y + 10.f), tickCol, 2.0f);
+                        }
                     }
 
                     // Dot representing current position
@@ -2890,9 +2934,8 @@ namespace
                         curSpeed = pd.reloadSpeedMult;
                     }
 
-                    float normCurY = (curSpeed - minSpeed) / (1.f - minSpeed);
-                    ImVec2 curPos = ImVec2(canvas_pos.x + curP * canvas_size.x, canvas_pos.y + (1.0f - normCurY) * canvas_size.y);
-                    
+                    ImVec2 curPos = ImVec2(canvas_pos.x + curP * canvas_size.x, canvas_pos.y + (1.0f - curSpeed) * canvas_size.y);
+
                     draw_list->AddCircleFilled(curPos, 4.5f, IM_COL32(255, 80, 80, 255));
                     draw_list->AddCircle(curPos, 6.0f, IM_COL32(255, 255, 255, 255), 12, 1.5f);
 

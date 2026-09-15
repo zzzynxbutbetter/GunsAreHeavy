@@ -1118,6 +1118,308 @@ draw/sheathe's tight `kFindGrace`; `a_applySpeed` uses the sigmoid ramp for draw
 and the flat ADS-conditional multiplier for reload; `a_onEnd` calls each tracker's own
 end-state cleanup, with chamber/reload additionally clearing `AnimEventHook::SetReloading(false)`.
 
+### Chamber dips — simulating an animation pool we don't have
+
+FO4 only ships one chamber/bolt-cycle animation per weapon, unlike Bodycam-style games that draw
+each action from a pool of several variant clips so no two repeats look identical. Rather than
+author multiple chamber animations (not viable for every weapon in the mod's scope), `ClipSpeed`
+fakes that variance by injecting short Gaussian "dip" valleys into the chamber clip's own sigmoid
+speed curve — the character's hands occasionally fumble the cycle, slow briefly, then recover,
+exactly as if a slower take from a pool had been picked for that rep. This is chamber-only:
+draw/sheathe/reload keep the plain sigmoid/flat curves, since the "which take fired" framing only
+makes sense for a repeated per-shot action.
+
+Dips are rolled once per chamber cycle, in `RollChamberDips()` (called from `OnBeginChamber()` —
+the same single choke point both the event-driven and self-start chamber paths pass through, so
+a fresh roll happens exactly once per cycle regardless of trigger source) and cleared in
+`EndChamberActive()` so a stale roll never bleeds into the next cycle. `ApplyChamberDips()` then
+subtracts each active dip's Gaussian falloff from the sigmoid speed at the clip's current
+progress `p`.
+
+**Chance, depth, and width all scale linearly with `Flinch::GetCombatPressure()`** between a
+baseline (0 pressure) and a worst-case tuning constant (100% pressure) — `kChamberDipBaseChance`/
+`kChamberDipMaxChance`, `kChamberDipMinWidth`/`kChamberDipMaxWidth`,
+`kChamberDipMinDepth`/`kChamberDipMaxDepth`. This was a deliberate simplicity choice: combat
+stress makes chambering both more likely to stumble *and* makes each stumble more pronounced,
+but only chance/count is allowed to vary dip-to-dip within one roll — depth/width are shared
+across all dips landed in the same cycle, driven purely by that cycle's pressure snapshot,
+rather than independently randomized per dip. There's deliberately no baseline-zero-pressure
+gate: `kChamberDipBaseChance` is nonzero so a rare dip can still happen at full calm, since the
+underlying premise (an inconsistent human, not a combat-only mechanic) should hold even
+standing still.
+
+**Dip count uses a geometric half-as-likely chain, not independently tuned per-index chances.**
+The first dip rolls against a single pressure-scaled `chance`; each subsequent dip (up to
+`kChamberDipMaxCount`) rolls against half the previous dip's chance, and the roll stops at the
+first miss. This was chosen over separate `chance1`/`chance2` constants because it generalizes to
+any `kChamberDipMaxCount` without adding a new tuning constant per additional dip slot, and
+because "the Nth stumble in a row is less likely than the (N-1)th" is the natural shape for this
+kind of compounding-mistake randomness.
+
+**Dip placement** uses `kChamberDipEdgeMargin` to keep centers away from `p=0`/`p=1` (a dip right
+at the very start or end of the clip reads as a stutter on the cut, not a mid-animation fumble)
+and `kChamberDipMinSpacing` with a bounded retry loop to keep two dips from landing on top of
+each other and reading as one wider dip instead of two distinct ones.
+
+**No separate floor constant.** Early design considered a `kChamberDipFloor` to keep dips from
+crushing speed too low, but `kChamberDipMaxDepth` already caps the worst-case subtraction — the
+final clamp in `ApplyChamberDips` only needs a hard `0.0f` safety floor to prevent a negative
+playback speed, not a tunable one.
+
+The debug overlay's ClipSpeed sigmoid graph bakes the current cycle's rolled dips directly into
+the drawn curve (not just the moving current-position dot) so the actual valley shapes are
+visible in-game once determined; because a dip can pull a chamber point below the ramp's own
+`minSpeed` floor, that graph's canvas normalizes to `[0,1]` instead of `[minSpeed,1]`, with a
+thin reference line marking where `minSpeed` sits.
+
+### Investigated and reverted: confining dips to before the last audio cue via `hkbClipTriggerArray`
+
+A dip placed after the chamber clip's last sound cue (the bolt-closing "chambered" clack, or
+whatever foley the animation carries) would look wrong — the audio would fire on schedule while
+the visual playback stutters around it. This was investigated as a way to confine dip placement
+to before that cue, and reverted — **the mechanism found does not carry sound-cue data**, so
+placement is unconditional again (`RollChamberDips()` places centers across the plain
+`[kChamberDipEdgeMargin, 1 - kChamberDipEdgeMargin]` range, no cue lookup).
+
+**What was confirmed, via Ghidra against named Havok symbols that survived in the FO4 1.10.163
+exe:** `hkbClipGenerator` carries a `triggers` member (`hkRefPtr<hkbClipTriggerArray>` at offset
+`0x98`) pointing at an `hkArray`-shaped list of `hkbClipTrigger` entries (stride `0x20`:
+`localTime` float at `0x00`, `relativeToEndOfClip`/`acyclic`/`isAnnotation` bools at
+`0x18`/`0x19`/`0x1A`), each embedding a `localTime` at which an event fires as the clip plays —
+walked every frame by `hkbClipGenerator::processCyclicTriggers`/`processAcyclicTriggers`.
+Event-id → name resolution was also confirmed (`hkbBehaviorGraph::data +0x68 → stringData →
+eventNames[id]`, via decompiled `hkbEvaluateExpressionModifier::getEventId`).
+
+**Why it doesn't work for this purpose:** logging every trigger's resolved name across three
+different bolt-action weapons (Hunting Rifle, Pipe Revolver, Pipe Bolt-Action) showed all three
+share one generic clip (`Animations\44Pistol\WPNBoltChargeReady.hkt`) whose `isAnnotation=true`
+triggers are named `Idle`, `staggerBackLarge`, and `throwEnd` — animation-graph flow-control/pose
+markers, not sound cues (`throwEnd` in particular is a generic "action wrapping up" marker reused
+wholesale from an unrelated action). Nothing in the array correlates with the actual chamber
+sound. FO4's chamber-sound triggering mechanism is evidently something else entirely (most likely
+fired by game code directly, or via a realtime `BSAnimationGraphEvent` payload distinct from
+anything Havok's internal trigger array carries) — not investigated further, since the immediate
+need (dip confinement) doesn't require finding it. If a future feature needs the real cue timing,
+start from `AnimEventHook.cpp`'s realtime event dispatch rather than repeating this RE pass.
+
+At the time, the confirmed `hkbClipTriggerArray`/`hkbClipTrigger`/event-name-lookup layout was
+removed from `AnimGraphRE.h` along with the app-side reader/logger in `ClipSpeed.cpp`, since
+nothing in the project consumed it. `hkbClipTrigger`/`hkbClipTriggerArray` were later re-added
+verbatim (same confirmed offsets) for the chamber-reversal system below, which needed annotation
+*positions*, not names — the event-name-lookup half (`hkbBehaviorGraphStringData`/
+`hkbBehaviorGraphData`, `ResolveEventName`) was not revived, since nothing needs event names
+anymore either.
+
+### Chamber-dip graph resolution — narrow widths need finer sampling
+
+The debug overlay's sigmoid curve (below) originally sampled 50 points across the canvas. That's
+fine for the plain sigmoid, but a narrow chamber dip (`kChamberDipMinWidth`/`kChamberDipMaxWidth`
+are meant to be configurable well under `0.02`) can be narrower than the ~0.02-wide gap between
+samples — the fixed-resolution line plot then either straddles the dip's peak entirely (understating
+its depth) or renders it as a jagged spike instead of a smooth valley, independent of whether
+`ApplyChamberDips`'s underlying math is correct (it is — the Gaussian formula has no narrow-width
+failure mode; it's purely a plotting-resolution artifact). Bumped to 400 samples so dip shapes
+render accurately at any configured width. Note this is display-only: the actual applied speed is
+still evaluated once per real frame from the clip's continuously-advancing local time, so a very
+narrow width (order of one frame's worth of clip-local-time advancement or less) can still look
+like an abrupt one-frame speed hitch in real gameplay rather than a smooth dip — an inherent
+frame-rate/timestep limit, not something the graph fix or the dip math can resolve.
+
+### Chamber reversal ("fumble-and-redo") — annotation-driven
+
+A further step past the dip system: instead of only slowing the chamber clip down, briefly play
+it *backward* — as if the hand had to redo part of the bolt-cycle motion, not just do it slower.
+Reuses the exact same lever the dip system already relies on (`a_node->playbackSpeed =
+s_originalSpeeds[a_node] * speed`, in `TickTrackedClip`) — a negative `speed` makes the engine's
+own local-time integration count down instead of up. **Confirmed working in-game** — this started
+as a single hardcoded trigger at a fixed `p = 0.5` purely to validate the mechanism existed at
+all, then was promoted to the design below once that held up.
+
+**Reversal points come from the clip's own interior annotations — re-using the same
+`hkbClipTriggerArray` RE trail that was investigated and reverted for the audio-cue-confinement
+attempt above.** That attempt failed because the triggers didn't correlate with sound; for
+*this* purpose the correlation with sound doesn't matter — any animation-authored annotation
+marks a real joint in the motion, which is exactly what a fumble point should land on. So the
+`hkbClipTrigger`/`hkbClipTriggerArray` structs were re-added to `AnimGraphRE.h` (same confirmed
+offsets, no new RE needed) purely to walk `isAnnotation` entries again.
+`ReadChamberInteriorAnnotationProgresses()` sorts every `isAnnotation` trigger's effective time
+and returns every one **except the first and last** — those two are consistently clip-authored
+start/end bookkeeping markers (the earlier trigger-name dump showed things like `Idle` at the
+very start and `throwEnd` at the very end), not mid-motion joints worth re-doing. Interior points
+are further confined to a fixed `[0.30, 0.70]` progress window (hardcoded in
+`ReadChamberInteriorAnnotationProgresses`, deliberately not a tuning constant — see "Fixed,
+non-tunable values" below) — too early risks a reversal walking all the way back to the start of
+the animation, too late risks reversing in a stretch where chambering has effectively already
+finished (the player would see the bolt rewind after the round is already home).
+
+**Shares `kChamberDipEnabled`** — there's no separate reversal toggle; disabling dips disables
+reversals too, since both are aspects of the same "the animation isn't perfectly consistent"
+system. **Severity is shared per cycle, chance is independent per point** — deliberately mirroring
+the dip system's shape: `EnsureChamberReversalsRolled()` rolls one `duration` and one `speedMult`
+for the whole cycle from `Flinch::GetCombatPressure()` (`std::lerp` between the `Min`/`Max`
+constants, "Min" = value at 0% pressure, "Max" = at 100%, same naming convention as
+`kChamberDipMinWidth`/`kChamberDipMaxWidth`), but each interior point independently rolls its own
+`armed` flag against one shared `chance` value — no per-point decay chain like the dip system's
+"each subsequent dip is half as likely."
+
+**Candidate points aren't capped, but firings are.** `s_chamberReversal.points` is a `std::vector`,
+not a fixed array — however many interior annotations a clip has (within the progress window
+above) is how many candidate points get their own independent chance roll. Firings themselves are
+capped at one per cycle via `s_chamberReversal.hasFired`: once a reversal fires,
+`ApplyChamberReversal` disarms every remaining point so none of them can trigger later and the
+debug overlay stops showing them as armed. This was deliberately built as "roll every point, then
+cap how many actually fire" rather than "only ever roll one point," so raising the cap later (if
+ever) wouldn't require touching the rolling logic at all — the array of armed candidates already
+exists, only the firing-side cap would change. (Uncapped was tried first, to see how it felt —
+multiple mid-cycle reversals in a row read as excessive, hence the cap.) The only other
+bound left is the pre-existing sanity cap on the raw `hkbClipTriggerArray` read itself (rejects a
+corrupt/absurd `triggersSize`) — a memory-safety guard, not a design choice.
+
+**Fixed, non-tunable values.** Unlike every other reversal/dip parameter, the `[0.30, 0.70]`
+progress window and the one-reversal-per-cycle cap are hardcoded directly at their point of use
+(`ReadChamberInteriorAnnotationProgresses`, `ApplyChamberReversal`) rather than living as
+`kChamber*` constants in `ClipSpeed.h`. This is deliberate — these two are considered settled
+design decisions, not values meant to be exposed for further tuning, unlike the chance/duration/
+speed-mult ranges which are expected to keep getting adjusted via the debug overlay.
+
+**Rolling is deferred, for the same reason the reverted dip-cue-confinement attempt deferred
+placement.** `EnsureChamberReversalsRolled()` needs the clip pointer and its duration, which
+`TickTrackedClip`'s shared driver doesn't resolve until the first successful tick after
+`OnBeginChamber()` — so it's guarded by `s_chamberReversal.rolled` and called from the chamber
+`ApplySpeedFn` lambda in `Tick()`, retrying each tick until the clip/duration are ready.
+
+**Why edge-triggered instead of a progress-range check.** The dip system's `ApplyChamberDips` can
+safely check "is `p` within a Gaussian's meaningful range of some center" every frame, because `p`
+only ever increases during a dip (dips slow the clip, they don't reverse it). A reversal breaks
+that assumption: once active, `p` itself moves backward, so a naive "trigger while `p` is near
+some point" check would flip on, cause `p` to drop, immediately flip off again (since `p` is no
+longer "near" the trigger), which lets the clip move forward again, re-enter the check, flip back
+on — an oscillation with no natural exit. `ApplyChamberReversal` avoids this with an explicit
+one-shot state machine instead: each point's `armed` flag disarms the instant `p` crosses its
+`triggerProgress`, starting a **real-time** timer (this cycle's rolled `duration`, not a progress
+window) during which the multiplier is pinned to this cycle's rolled `speedMult` regardless of
+what `p` does. Because a point's `armed` flag can only go true→false once per cycle, no single
+point can retrigger even if a later reversal walks `p` back over it.
+
+**Debug overlay** shows each interior point as a tick mark on the sigmoid graph (amber = armed
+this cycle, dim gray = not armed), plus a point-found/armed-count text line and the existing red
+"Chamber Reversal: ACTIVE" indicator. `GetDebugData()` deliberately never calls
+`ApplyChamberReversal` itself for display purposes (that would double-advance the shared timer
+outside of `Tick()`'s real update) — it only reads `s_chamberReversal`'s current state.
+
+### Duplicate casing ejection from reversals — `CasingEjectGuard` (`src/CasingEjectGuard.h/.cpp`)
+
+A chamber reversal walking clip-local time backward and then forward again can cross the same
+in-clip point twice. Confirmed via Ghidra RE (not guessed): bolt-action weapons have their
+fire-time casing eject deliberately disabled by a weapon-instance-data flag bit (set by the
+`ModBoltAction` OMOD property, bit `0x400000`) and instead eject via an animation-driven handler,
+`EjectShellCasingHandler::executeHandler`, during the bolt-cycle clip itself — exactly the clip
+`ClipSpeed` reverses. Both that path and the normal fire-time path converge on one function,
+`TESObjectWEAP::EjectShellCasing` (`REL::ID 1578899`, free function — MinHook per the top-level
+CLAUDE.md's RIP-relative-prologue rule), which keeps no dedupe state of its own — nothing in the
+engine stops a second call from spawning a second `BSTempEffectDebris` casing. Confirmed real via
+in-game testing, not just RE analysis.
+
+**The guard is a simple per-cycle latch, not a reversal-window check.** `CasingEjectGuard` hooks
+`EjectShellCasing` and calls `ClipSpeed::ShouldSuppressCasingEject()` before letting the player's
+call through. That function checks `s_chamberHasEjected`, reset only in `EndChamberActive` (never
+in `OnBeginChamber` — the real eject call can arrive before self-start polling has even set
+`s_chamber.active`, so resetting there would wipe out a legitimate eject that already happened
+moments earlier; see the live-probe note below). It does not gate on whether a reversal is
+currently active — the *legitimate* first eject can itself land inside a reversal window, so
+gating on "is a reversal active right now" would have suppressed real ejects as often as duplicate
+ones. "Has this cycle already ejected" is the correct condition regardless of how the duplicate
+call happens to occur. **Confirmed fixed in-game.**
+
+**Live probe, not `s_chamber.active`.** The real animation-driven eject call is dispatched by the
+engine and can arrive before `ClipSpeed`'s own once-per-frame self-start polling notices the clip
+and sets `s_chamber.active`. `ShouldSuppressCasingEject()` therefore does its own direct
+`FindChamberClip` probe at the moment it's called, rather than trusting `s_chamber.active` — this
+also correctly returns "not our concern" for non-bolt-action weapons' normal fire-time ejects
+(no chamber clip exists for those), so the latch can never wrongly suppress an unrelated weapon.
+
+### Fixed: `OnChamberInterrupt` was ending tracking mid-clip on a false signal
+
+A single physical bolt-throw could occasionally roll and fire a dip or a reversal more than once,
+with `EndChamberActive` and the next `OnBeginChamber` only a few milliseconds apart. Two prior
+theories — structurally separate Havok clip activations, and a transient `FindChamberClip`
+detection miss — were both tested with direct logging (clip pointer/name/local-time identity
+across the transition; a full `activeNodes` dump at the moment of any miss) and **both were
+disproven**: it's the same clip pointer throughout, still genuinely playing (local time
+progressing normally, not parked at 0 or `duration`), and `FindChamberClip` never actually failed
+to find it.
+
+**Confirmed root cause:** `AnimEventHook.cpp` calls `ClipSpeed::OnChamberInterrupt()` on the
+`"ReloadEnd"`/`"reloadStateExit"` animation events — logging showed these fire **partway through a
+normal bolt-action chamber clip** (~82% progress in the reproduction case), not only at a genuine
+magazine reload's end. Bolt-action cycling apparently routes through the same reload-state-machine
+events a real magazine reload uses. `OnChamberInterrupt` had no way to tell the two apart, so it
+unconditionally ended chamber tracking on either — while the chamber clip was still actively
+playing. Self-start then immediately picked the same still-live clip back up as a fresh cycle
+(correctly, since it genuinely was still progressing — see `IsFreshClipActivation` below), rolling
+a second independent dip/reversal/eject chance for the tail end of the same throw.
+
+**The fix:** `OnChamberInterrupt()` now checks whether a chamber clip is still actually present via
+`FindChamberClip` before ending tracking. A real magazine reload or weapon switch has no live
+`"Bolt"`-matching clip at that moment, so those interrupts still go through untouched; a
+`"ReloadEnd"`/`"reloadStateExit"` that fires mid-chamber-clip is now ignored, letting the clip
+finish naturally under one continuous tracked cycle. This is a direct fix for the confirmed
+mechanism, not a timing heuristic.
+
+**`IsFreshClipActivation` is a separate, complementary fix for a different real bug**, also
+confirmed via logging: after a chamber clip *genuinely* finishes (`p >= 1.0`), the same node can
+linger in `activeNodes` with local time parked at `duration` rather than being immediately removed
+— self-start would otherwise re-detect that stale, already-finished instance every single frame,
+instantly computing `p~=1.0` again and re-triggering an `OnBeginChamber`/`EndChamberActive` loop.
+`IsFreshClipActivation` rejects a candidate clip whose local time is already at/near its own
+duration, so self-start only picks up activations that are genuinely still advancing.
+
+The casing-eject guard's live probe and per-cycle latch needed no changes for this specific bug —
+the underlying premature-interrupt issue just happened to not produce an observable duplicate
+casing in the logs collected, since the real `EjectShellCasing` call always arrived before the
+mid-clip interrupt point.
+
+### `kEnabled` gating gaps
+
+`ShouldSuppressCasingEject()` is hooked independently of `Tick()`, so it kept running its latch
+even with `kEnabled` off — and since nothing resets that latch outside `Tick()`'s own cadence, a
+disabled mod could get stuck suppressing every eject. It now short-circuits to "never suppress"
+and clears the latch while disabled. `Tick()` also now restores original playback speed and clears
+all `active` flags the moment `kEnabled` goes false mid-cycle, so `IsChamberActive()`/etc. can't
+report a stale "still active" signal to other systems (`InstabilityLayer`, `CameraHooks`) once
+disabled.
+
+### Draw/sheathe dips
+
+The same Gaussian dip mechanic now also applies to draw and sheathe, gated by `kDrawDipEnabled`
+(separate from `kChamberDipEnabled` — draw/sheathe are a materially different physical action, so
+they get their own chance/width/depth tuning, mirroring how `kDrawTuning`/`kChamberTuning` are
+already separate). Draw and sheathe share one dip pool (`s_drawDips`) since they're mutually
+exclusive, rerolled fresh in both `OnBeginDraw`/`OnBeginSheathe`. No reversals here — that stays
+chamber-only, since it depends on the chamber clip's own interior annotations.
+
+`RollChamberDips`/`RollDrawDips` and `ApplyChamberDips`/`ApplyDrawDips` are thin wrappers around
+generic `RollDips`/`ApplyDips` templates, added when the second near-identical copy of the roll/
+apply logic would otherwise have been ~40 duplicated lines.
+
+### Fixed: dips could compound with the ramp window into a hard freeze
+
+`ApplyDips` originally subtracted a dip's `depth` directly from the sigmoid-ramped speed
+(`std::clamp(speed - dipAmount, 0.0f, speed)`). Near a dip's edge margin, if the emergent ramp
+window `K` was even moderately large (weight/fatigue/combat-pressure all push it up), the ramped
+speed could already be well below 1.0 there — e.g. `K≈0.4` puts the ramped speed at `p=0.20`
+around `0.38`. Subtracting a depth of `0.65-0.80` drove that negative, clamped to exactly `0.0f`.
+Since that value is written straight to `playbackSpeed`, the Havok clip's local time stopped
+advancing completely — `p` stayed pinned at the dip's center, re-evaluating the same zero result
+every frame, until combat pressure decayed enough (`0.12/s`) to shrink `K` and lift the ramp back
+above the depth. A real freeze, not just a slow patch, and it could last a long time under
+sustained combat pressure.
+
+**The fix:** the dip's `depth` now reduces a nominal `1.0` reference instead of the live ramped
+speed (`speed * clamp(1 - dipAmount, 0, 1)`), so it can never blow past what the ramp already
+allows into a negative value that clamps to a hard zero — the two effects combine
+multiplicatively instead of stacking additively.
+
 ---
 
 ## AnimEventHook (`src/AnimEventHook.cpp`)

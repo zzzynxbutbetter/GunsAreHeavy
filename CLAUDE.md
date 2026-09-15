@@ -58,6 +58,8 @@ src/
   AttachmentScaling.cpp/.h     — OMOD-aware BGSAimModel scale multipliers, feeds ProcRecoil
   CQBAiming.cpp/.h             — close-quarters aiming adjustment
   CameraHooks.cpp/.h           — camera hook set (ADS-follower gate chain, etc.)
+  CasingEjectGuard.cpp/.h      — MinHook on TESObjectWEAP::EjectShellCasing; suppresses duplicate
+                                  casing ejects caused by ClipSpeed chamber reversals
   ClipSpeed.cpp/.h             — frame-by-frame weapon draw speed control via Havok
   CrouchLower.cpp/.h           — crouch-based lowering
   DebugOverlay.cpp/.h          — D3D11 present hook + ImGui debug overlay (GUNSAREHEAVY_OVERLAY builds only)

@@ -46,6 +46,7 @@ set(SOURCES
     src/ProximityBrace.cpp
     src/RaycastUtils.cpp
     src/ClipSpeed.cpp
+    src/CasingEjectGuard.cpp
     src/SprintTransition.cpp
     src/ReloadADSHold.cpp
     src/JumpImpulse.cpp
@@ -94,6 +95,7 @@ set(HEADERS
     src/ProximityBrace.h
     src/RaycastUtils.h
     src/ClipSpeed.h
+    src/CasingEjectGuard.h
     src/AnimGraphRE.h
     src/SprintTransition.h
     src/ReloadADSHold.h

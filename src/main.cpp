@@ -8,6 +8,7 @@
 #include "WeightScaling.h"
 #include "AttachmentScaling.h"
 #include "FireDeviationHook.h"
+#include "CasingEjectGuard.h"
 #include "ProcRecoil.h"
 #include "SpeedLower.h"
 #include "CameraHooks.h"
@@ -79,6 +80,7 @@ namespace
 			WeightScaling::Install();
 			AttachmentScaling::Install();
 			FireDeviationHook::Install();
+			CasingEjectGuard::Install();
 			ProcRecoil::Install();
 			SpeedLower::Install();
 			WaterRaise::Install();

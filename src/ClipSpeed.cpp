@@ -13,10 +13,14 @@
 #include "ReloadADSHold.h"
 #include "SharedTuning.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
+#include <random>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace ClipSpeed
 {
@@ -51,6 +55,33 @@ namespace
 	// Dynamic transition window (Hill midpoint K)
 	float s_rampWindow{ 0.1f };
 
+	// Randomized speed dips — see ARCHITECTURE.md#ClipSpeed.
+	struct SpeedDip { float center; float width; float depth; };
+	struct SpeedDipState { int count{ 0 }; SpeedDip dips[kChamberDipMaxCount]{}; };
+	SpeedDipState s_chamberDips{};
+
+	// Shared by draw and sheathe (mutually exclusive, one dip pool) — no reversals here.
+	struct DrawDipState { int count{ 0 }; SpeedDip dips[kDrawDipMaxCount]{}; };
+	DrawDipState s_drawDips{};
+
+	std::mt19937 s_dipRng{ std::random_device{}() };
+
+	// Chamber reversal ("fumble-and-redo") — see ARCHITECTURE.md#ClipSpeed.
+	struct ChamberReversalPoint { float triggerProgress; bool armed; };
+	struct ChamberReversalState
+	{
+		std::vector<ChamberReversalPoint> points;
+		bool  rolled{ false };
+		bool  active{ false };
+		float timer{ 0.0f };
+		float duration{ 0.0f };
+		float speedMult{ 0.0f };
+		bool  hasFired{ false };
+	};
+	ChamberReversalState s_chamberReversal{};
+
+	// See ClipSpeed::ShouldSuppressCasingEject / ARCHITECTURE.md#ClipSpeed.
+	bool s_chamberHasEjected{ false };
 
 	const char* Safe(const char* a_str) { return a_str ? a_str : "<null>"; }
 
@@ -85,9 +116,7 @@ namespace
 		       ContainsCI(a_name, "Bash");
 	}
 
-	// Visit every active clip generator on a behavior graph. activeNodes[i] is an
-	// hkbNodeInfo*; the live node is m_nodeClone @ +0x08. Read-only traversal;
-	// the callback may write to the clip. Main-thread only.
+	// Visits every active clip generator on a_graph — see ARCHITECTURE.md#ClipSpeed.
 	template <class Fn>
 	void ForEachActiveClip(RE::hkbBehaviorGraph* a_graph, Fn&& a_fn)
 	{
@@ -220,12 +249,209 @@ namespace
 
 		const float p3 = p * p * p;
 		const float k3 = s_rampWindow * s_rampWindow * s_rampWindow;
-		
-		// The Hill Equation naturally plateaus as p >> K. 
-		// No normalization needed; it reaches ~1.0 speed at roughly p=3K.
 		const float s = p3 / (k3 + p3);
 
 		return std::clamp(t.minSpeed + (1.0f - t.minSpeed) * s, t.minSpeed, 1.0f);
+	}
+
+	// Generic dip roll/apply shared by chamber and draw/sheathe — see ARCHITECTURE.md#ClipSpeed.
+	template <class State>
+	void RollDips(State& a_state, int a_maxCount, float a_baseChance, float a_maxChance,
+		float a_minWidth, float a_maxWidth, float a_minDepth, float a_maxDepth,
+		float a_edgeMargin, float a_minSpacing)
+	{
+		a_state = {};
+		const float pressure = std::clamp(Flinch::GetCombatPressure(), 0.0f, 1.0f);
+		const float width  = std::lerp(a_minWidth, a_maxWidth, pressure);
+		const float depth  = std::lerp(a_minDepth, a_maxDepth, pressure);
+		const float chance = std::lerp(a_baseChance, a_maxChance, pressure);
+
+		std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
+		int count = 0;
+		for (int i = 0; i < a_maxCount; ++i) {
+			if (chanceDist(s_dipRng) >= chance * std::pow(0.5f, static_cast<float>(i))) {
+				break;
+			}
+			++count;
+		}
+		if (count <= 0) {
+			return;
+		}
+
+		std::uniform_real_distribution<float> posDist(a_edgeMargin, 1.0f - a_edgeMargin);
+		for (int i = 0; i < count; ++i) {
+			float center = posDist(s_dipRng);
+			for (int attempt = 0; attempt < 8; ++attempt) {
+				bool tooClose = false;
+				for (int j = 0; j < a_state.count; ++j) {
+					if (std::abs(center - a_state.dips[j].center) < a_minSpacing) {
+						tooClose = true;
+						break;
+					}
+				}
+				if (!tooClose) {
+					break;
+				}
+				center = posDist(s_dipRng);
+			}
+			a_state.dips[a_state.count++] = { center, width, depth };
+		}
+	}
+
+	// Depth reduces a nominal 1.0 reference, not a_speed itself, then combines multiplicatively —
+	// see ARCHITECTURE.md#ClipSpeed for why subtracting from the already-ramped speed could freeze
+	// playback entirely.
+	template <class State>
+	float ApplyDips(const State& a_state, float a_speed, float a_p)
+	{
+		if (a_state.count <= 0) {
+			return a_speed;
+		}
+		float dipAmount = 0.0f;
+		for (int i = 0; i < a_state.count; ++i) {
+			const auto& d = a_state.dips[i];
+			const float diff = (a_p - d.center) / d.width;
+			dipAmount += d.depth * std::exp(-0.5f * diff * diff);
+		}
+		return a_speed * std::clamp(1.0f - dipAmount, 0.0f, 1.0f);
+	}
+
+	// Rolls this chamber cycle's dip count/positions — see ARCHITECTURE.md#ClipSpeed.
+	void RollChamberDips()
+	{
+		if (!kChamberDipEnabled) {
+			s_chamberDips = {};
+			return;
+		}
+		RollDips(s_chamberDips, kChamberDipMaxCount, kChamberDipBaseChance, kChamberDipMaxChance,
+			kChamberDipMinWidth, kChamberDipMaxWidth, kChamberDipMinDepth, kChamberDipMaxDepth,
+			kChamberDipEdgeMargin, kChamberDipMinSpacing);
+	}
+
+	// Rolls draw/sheathe dip count/positions — see ARCHITECTURE.md#ClipSpeed.
+	void RollDrawDips()
+	{
+		if (!kDrawDipEnabled) {
+			s_drawDips = {};
+			return;
+		}
+		RollDips(s_drawDips, kDrawDipMaxCount, kDrawDipBaseChance, kDrawDipMaxChance,
+			kDrawDipMinWidth, kDrawDipMaxWidth, kDrawDipMinDepth, kDrawDipMaxDepth,
+			kDrawDipEdgeMargin, kDrawDipMinSpacing);
+	}
+
+	float ApplyChamberDips(float speed, float p) { return ApplyDips(s_chamberDips, speed, p); }
+	float ApplyDrawDips(float speed, float p) { return ApplyDips(s_drawDips, speed, p); }
+
+	// Interior annotation progresses for the active chamber clip — see ARCHITECTURE.md#ClipSpeed.
+	std::vector<float> ReadChamberInteriorAnnotationProgresses(RE::hkbClipGenerator* a_clip, float a_duration)
+	{
+		if (!a_clip || a_duration <= 0.01f) {
+			return {};
+		}
+		auto* arr = a_clip->triggers._ptr;
+		if (!LooksLikePtr(reinterpret_cast<std::uintptr_t>(arr))) {
+			return {};
+		}
+		auto* data = arr->triggersData;
+		const auto count = arr->triggersSize;
+		if (!LooksLikePtr(reinterpret_cast<std::uintptr_t>(data)) || count <= 0 || count > 64) {
+			return {};
+		}
+
+		std::vector<float> times;
+		times.reserve(count);
+		for (std::int32_t i = 0; i < count; ++i) {
+			const auto& trig = data[i];
+			if (!trig.isAnnotation) {
+				continue;
+			}
+			float t = trig.relativeToEndOfClip ? (a_duration + trig.localTime) : trig.localTime;
+			if (!std::isfinite(t)) {
+				continue;
+			}
+			times.push_back(std::clamp(t, 0.0f, a_duration));
+		}
+		if (times.size() < 3) {
+			return {};
+		}
+
+		std::sort(times.begin(), times.end());
+
+		std::vector<float> progresses;
+		progresses.reserve(times.size() - 2);
+		for (std::size_t i = 1; i + 1 < times.size(); ++i) {
+			const float p = std::clamp(times[i] / a_duration, 0.0f, 1.0f);
+			// Fixed window, see ARCHITECTURE.md#ClipSpeed.
+			if (p < 0.30f || p > 0.70f) {
+				continue;
+			}
+			progresses.push_back(p);
+		}
+		return progresses;
+	}
+
+	// Rolls this cycle's reversal points once the clip/duration are known — see ARCHITECTURE.md#ClipSpeed.
+	void EnsureChamberReversalsRolled(RE::hkbBehaviorGraph* a_graph)
+	{
+		if (s_chamberReversal.rolled) {
+			return;
+		}
+		if (!kChamberDipEnabled) {
+			s_chamberReversal.rolled = true;
+			return;
+		}
+		auto* clip = FindChamberClip(a_graph);
+		if (!clip || s_chamber.duration <= 0.01f) {
+			return;  // retry next tick
+		}
+		s_chamberReversal.rolled = true;
+
+		auto progresses = ReadChamberInteriorAnnotationProgresses(clip, s_chamber.duration);
+		if (progresses.empty()) {
+			return;
+		}
+
+		const float pressure = std::clamp(Flinch::GetCombatPressure(), 0.0f, 1.0f);
+		const float chance = std::lerp(kChamberReversalBaseChance, kChamberReversalMaxChance, pressure);
+		s_chamberReversal.duration = std::lerp(kChamberReversalMinDuration, kChamberReversalMaxDuration, pressure);
+		s_chamberReversal.speedMult = std::lerp(kChamberReversalMinSpeedMult, kChamberReversalMaxSpeedMult, pressure);
+
+		std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
+		s_chamberReversal.points.reserve(progresses.size());
+		for (float p : progresses) {
+			const bool armed = chanceDist(s_dipRng) < chance;
+			s_chamberReversal.points.push_back({ p, armed });
+		}
+	}
+
+	// Overrides a_speed with a brief backward-playing multiplier once an armed point's trigger
+	// progress is crossed. At most one reversal fires per cycle — see ARCHITECTURE.md#ClipSpeed.
+	float ApplyChamberReversal(float a_speed, float a_p, float a_dt)
+	{
+		if (!s_chamberReversal.active && !s_chamberReversal.hasFired) {
+			for (auto& pt : s_chamberReversal.points) {
+				if (pt.armed && a_p >= pt.triggerProgress) {
+					pt.armed = false;
+					s_chamberReversal.active = true;
+					s_chamberReversal.timer = 0.0f;
+					s_chamberReversal.hasFired = true;
+					for (auto& other : s_chamberReversal.points) {
+						other.armed = false;
+					}
+					break;
+				}
+			}
+		}
+		if (s_chamberReversal.active) {
+			s_chamberReversal.timer += a_dt;
+			if (s_chamberReversal.timer >= s_chamberReversal.duration) {
+				s_chamberReversal.active = false;
+				return a_speed;
+			}
+			return s_chamberReversal.speedMult;
+		}
+		return a_speed;
 	}
 
 	// clip+0xD0 -> +0x38 -> +0x18 -> hkaAnimation+0x14. Every hop guarded; -1 on anything unexpected.
@@ -240,6 +466,19 @@ namespace
 		if (!LooksLikePtr(anim)) return -1.0f;
 		const float dur = *reinterpret_cast<float*>(anim + 0x14);
 		return (dur > 0.01f && dur < 30.0f) ? dur : -1.0f;
+	}
+
+	// True unless a_clip's local time is already parked at/near its own end — see ARCHITECTURE.md#ClipSpeed.
+	bool IsFreshClipActivation(RE::hkbClipGenerator* a_clip)
+	{
+		if (!a_clip) {
+			return false;
+		}
+		const float duration = ReadClipDuration(a_clip);
+		if (duration <= 0.01f) {
+			return false;
+		}
+		return a_clip->GetLocalTimeRaw_0x140() < duration * 0.95f;
 	}
 
 	// Calculates the dynamic physical window (K) based on weight, stats, and live state.
@@ -324,7 +563,7 @@ namespace
 				RestoreAllOriginals(a_graph);
 			}
 			a_c.lostTimer += a_dt;
-			if (a_c.lostTimer > kLostGrace) {
+			if (a_c.lostTimer > 0.01f) {
 				a_onEnd(a_graph);
 				a_c.active = false;
 			}
@@ -377,6 +616,9 @@ namespace ClipSpeed
 			RestoreAllOriginals(a_graph);
 		}
 		s_chamber.active = false;
+		s_chamberDips = {};
+		s_chamberReversal = {};
+		s_chamberHasEjected = false;
 		AnimEventHook::SetReloading(false);
 	}
 
@@ -401,6 +643,7 @@ namespace ClipSpeed
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
 		UpdateRampWindow(kDrawTuning);
+		RollDrawDips();
 
 		s_draw = TrackedClip{};
 		s_draw.active = true;
@@ -413,6 +656,7 @@ namespace ClipSpeed
 		}
 		RestoreAllOriginals(GetPlayerActiveBehaviorGraph());
 		s_draw.active = false;
+		s_drawDips = {};
 	}
 
 	void OnBeginSheathe()
@@ -427,6 +671,7 @@ namespace ClipSpeed
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
 		UpdateRampWindow(kDrawTuning);
+		RollDrawDips();
 
 		s_sheathe = TrackedClip{};
 		s_sheathe.active = true;
@@ -439,6 +684,7 @@ namespace ClipSpeed
 		}
 		RestoreAllOriginals(GetPlayerActiveBehaviorGraph());
 		s_sheathe.active = false;
+		s_drawDips = {};
 	}
 
 	void OnBeginChamber()
@@ -453,6 +699,9 @@ namespace ClipSpeed
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
 		UpdateRampWindow(kChamberTuning);
+		RollChamberDips();
+		s_chamberReversal = ChamberReversalState{};
+		// s_chamberHasEjected intentionally not reset here — see ShouldSuppressCasingEject.
 
 		s_chamber = TrackedClip{};
 		s_chamber.active = true;
@@ -463,10 +712,37 @@ namespace ClipSpeed
 		if (!s_chamber.active) {
 			return;
 		}
-		EndChamberActive(GetPlayerActiveBehaviorGraph());
+		// Ignored if the chamber clip is still actually playing — see ARCHITECTURE.md#ClipSpeed.
+		auto* graph = GetPlayerActiveBehaviorGraph();
+		if (graph && FindChamberClip(graph)) {
+			return;
+		}
+		EndChamberActive(graph);
 	}
 
 	bool IsChamberActive() { return s_chamber.active; }
+
+	bool ShouldSuppressCasingEject()
+	{
+		// Live probe, not s_chamber.active — see ARCHITECTURE.md#ClipSpeed.
+		if (!kEnabled) {
+			s_chamberHasEjected = false;
+			return false;
+		}
+		auto* graph = GetPlayerActiveBehaviorGraph();
+		auto* clip = graph ? FindChamberClip(graph) : nullptr;
+
+		bool result;
+		if (!clip) {
+			result = false;
+		} else if (s_chamberHasEjected) {
+			result = true;
+		} else {
+			s_chamberHasEjected = true;
+			result = false;
+		}
+		return result;
+	}
 	bool IsDrawActive() { return s_draw.active; }
 	bool IsSheatheActive() { return s_sheathe.active; }
 
@@ -478,8 +754,7 @@ namespace ClipSpeed
 
 		OnDrawInterrupt();
 		OnSheatheInterrupt();
-		// Deliberately does not touch chamber tracking (unrelated, may run independently) or call
-		// UpdateRampWindow (reload uses a flat penalty, not the sigmoid ramp).
+		// Doesn't touch chamber tracking — reload uses a flat penalty, not the ramp.
 
 		s_reload = TrackedClip{};
 		s_reload.active = true;
@@ -498,20 +773,35 @@ namespace ClipSpeed
 	void Tick(float a_dt)
 	{
 		if (!kEnabled) {
+			// Restores any modified playback speed and clears tracking left over from being
+			// disabled mid-cycle, so Is*Active() callers never see a stale "still active" signal.
+			if (s_draw.active || s_sheathe.active || s_chamber.active || s_reload.active) {
+				auto* g = GetPlayerActiveBehaviorGraph();
+				RestoreAllOriginals(g);
+				s_draw.active = false;
+				s_sheathe.active = false;
+				s_drawDips = {};
+				if (s_chamber.active) {
+					EndChamberActive(g);
+				}
+				if (s_reload.active) {
+					EndReloadActive(g);
+				}
+			}
 			return;
 		}
 
-		// Self-start detection (draw + chamber) — probes for a live clip directly instead of
-		// trusting an animation event; see ARCHITECTURE.md#ClipSpeed for why. Only runs while fully
-		// idle (all four trackers off), so it can't re-trigger mid-draw/mid-chamber.
+		// Self-start detection — probes for a live clip directly instead of trusting an event; see
+		// ARCHITECTURE.md#ClipSpeed. Only runs while fully idle, so it can't retrigger mid-cycle.
 		auto* graph = GetPlayerActiveBehaviorGraph();
 		if (!s_draw.active && !s_sheathe.active && !s_chamber.active && !s_reload.active) {
 			if (!graph) {
 				return;
 			}
-			if (FindEquipClip(graph)) {
+			// Skips a clip already parked at its own end — see IsFreshClipActivation.
+			if (auto* eq = FindEquipClip(graph); eq && IsFreshClipActivation(eq)) {
 				OnBeginDraw();
-			} else if (FindChamberClip(graph)) {
+			} else if (auto* ch = FindChamberClip(graph); ch && IsFreshClipActivation(ch)) {
 				OnBeginChamber();
 			} else {
 				return;
@@ -521,6 +811,7 @@ namespace ClipSpeed
 		if (!graph) {
 			s_draw.active = false;
 			s_sheathe.active = false;
+			s_drawDips = {};
 			if (s_chamber.active) {
 				EndChamberActive(nullptr);
 			}
@@ -532,25 +823,25 @@ namespace ClipSpeed
 
 		if (s_draw.active) {
 			TickTrackedClip(s_draw, graph, a_dt,
-				/*incrementTimerAlways=*/false, kFindGrace,
+				/*incrementTimerAlways=*/false, 0.01f,
 				FindEquipClip,
 				[&](float p) {
 					UpdateRampWindow(kDrawTuning);
-					return ComputeSpeed(p, kDrawTuning);
+					return ApplyDrawDips(ComputeSpeed(p, kDrawTuning), p);
 				},
-				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); });
+				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); s_drawDips = {}; });
 		}
 
 		if (s_sheathe.active) {
 			// Sheathe deliberately shares the draw tuning/ramp — same physical motion, opposite direction.
 			TickTrackedClip(s_sheathe, graph, a_dt,
-				/*incrementTimerAlways=*/false, kFindGrace,
+				/*incrementTimerAlways=*/false, 0.01f,
 				FindSheatheClip,
 				[&](float p) {
 					UpdateRampWindow(kDrawTuning);
-					return ComputeSpeed(p, kDrawTuning);
+					return ApplyDrawDips(ComputeSpeed(p, kDrawTuning), p);
 				},
-				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); });
+				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); s_drawDips = {}; });
 		}
 
 		if (s_chamber.active) {
@@ -559,7 +850,9 @@ namespace ClipSpeed
 				FindChamberClip,
 				[&](float p) {
 					UpdateRampWindow(kChamberTuning);
-					return ComputeSpeed(p, kChamberTuning);
+					EnsureChamberReversalsRolled(graph);
+					const float speed = ApplyChamberDips(ComputeSpeed(p, kChamberTuning), p);
+					return ApplyChamberReversal(speed, p, a_dt);
 				},
 				[](RE::hkbBehaviorGraph* a_g) { EndChamberActive(a_g); });
 		}
@@ -585,7 +878,7 @@ namespace ClipSpeed
 				auto* clip = FindEquipClip(graph);
 				if (clip) {
 					drawP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_draw.duration, 0.f, 1.f);
-					drawMult = ComputeSpeed(drawP, kDrawTuning);
+					drawMult = ApplyDrawDips(ComputeSpeed(drawP, kDrawTuning), drawP);
 				}
 			}
 		}
@@ -598,7 +891,7 @@ namespace ClipSpeed
 				auto* clip = FindSheatheClip(graph);
 				if (clip) {
 					sheatheP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_sheathe.duration, 0.f, 1.f);
-					sheatheMult = ComputeSpeed(sheatheP, kDrawTuning);
+					sheatheMult = ApplyDrawDips(ComputeSpeed(sheatheP, kDrawTuning), sheatheP);
 				}
 			}
 		}
@@ -611,7 +904,11 @@ namespace ClipSpeed
 				auto* clip = FindChamberClip(graph);
 				if (clip) {
 					chamberP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_chamber.duration, 0.f, 1.f);
-					chamberMult = ComputeSpeed(chamberP, kChamberTuning);
+					chamberMult = ApplyChamberDips(ComputeSpeed(chamberP, kChamberTuning), chamberP);
+					// Read-only — must not call ApplyChamberReversal (mutates the shared timer).
+					if (s_chamberReversal.active) {
+						chamberMult = s_chamberReversal.speedMult;
+					}
 				}
 			}
 		}
@@ -641,7 +938,7 @@ namespace ClipSpeed
 		const bool adsReloadActive = ReloadADSHold::IsActive() && s_reload.active;
 		const float adsReloadSpeedMult = adsReloadActive ? ComputeADSReloadSpeedMult() : 1.0f;
 
-		return DebugData{
+		DebugData d{
 			.drawActive = s_draw.active,
 			.drawFound = s_draw.foundOnce,
 			.drawTimer = s_draw.timer,
@@ -654,12 +951,15 @@ namespace ClipSpeed
 			.sheatheDuration = s_sheathe.duration,
 			.sheatheProgress = sheatheP,
 			.sheatheSpeedMult = sheatheMult,
+			.drawDipCount = s_drawDips.count,
 			.chamberActive = s_chamber.active,
 			.chamberFound = s_chamber.foundOnce,
 			.chamberTimer = s_chamber.timer,
 			.chamberDuration = s_chamber.duration,
 			.chamberProgress = chamberP,
 			.chamberSpeedMult = chamberMult,
+			.chamberDipCount = s_chamberDips.count,
+			.chamberReversalActive = s_chamberReversal.active,
 			.reloadActive = s_reload.active,
 			.reloadFound = s_reload.foundOnce,
 			.reloadTimer = s_reload.timer,
@@ -679,6 +979,23 @@ namespace ClipSpeed
 			.adsReloadActive = adsReloadActive,
 			.adsReloadSpeedMult = adsReloadSpeedMult
 		};
+		for (int i = 0; i < s_chamberDips.count; ++i) {
+			d.chamberDipCenter[i] = s_chamberDips.dips[i].center;
+			d.chamberDipWidth[i]  = s_chamberDips.dips[i].width;
+			d.chamberDipDepth[i]  = s_chamberDips.dips[i].depth;
+		}
+		for (int i = 0; i < s_drawDips.count; ++i) {
+			d.drawDipCenter[i] = s_drawDips.dips[i].center;
+			d.drawDipWidth[i]  = s_drawDips.dips[i].width;
+			d.drawDipDepth[i]  = s_drawDips.dips[i].depth;
+		}
+		d.chamberReversalPointProgress.reserve(s_chamberReversal.points.size());
+		d.chamberReversalPointArmed.reserve(s_chamberReversal.points.size());
+		for (const auto& pt : s_chamberReversal.points) {
+			d.chamberReversalPointProgress.push_back(pt.triggerProgress);
+			d.chamberReversalPointArmed.push_back(pt.armed);
+		}
+		return d;
 	}
 #endif
 }

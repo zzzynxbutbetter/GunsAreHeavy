@@ -16,7 +16,7 @@ namespace RE
 	class  BShkbAnimationGraph;
 	struct hkbVariableBindingSet;
 	struct hkbNodeInfo;
-	struct hkbClipTriggerArray;
+	struct hkbEventPayload;
 	struct hkbBehaviorGraphData;
 	struct hkbSymbolIdMap;
 	struct hkbVariableValueSet;
@@ -139,6 +139,34 @@ namespace RE
 	};
 	static_assert(offsetof(hkaAnimation, duration) == 0x14);
 
+	// ---- hkbClipTrigger / hkbClipTriggerArray --------------------------------
+	//  Confirmed via Ghidra — see ARCHITECTURE.md#ClipSpeed for the RE trail.
+	struct hkbClipTrigger
+	{
+		float                       localTime;            // 00 — see relativeToEndOfClip
+		std::uint8_t                pad04[4];             // 04
+		std::int32_t                eventId;              // 08
+		std::uint8_t                pad0C[4];             // 0C
+		hkRefPtr<hkbEventPayload>   eventPayload;          // 10
+		bool                        relativeToEndOfClip;  // 18
+		bool                        acyclic;               // 19
+		bool                        isAnnotation;          // 1A
+		std::uint8_t                pad1B[5];             // 1B
+	};
+	static_assert(sizeof(hkbClipTrigger) == 0x20);
+	static_assert(offsetof(hkbClipTrigger, eventId) == 0x08);
+	static_assert(offsetof(hkbClipTrigger, eventPayload) == 0x10);
+	static_assert(offsetof(hkbClipTrigger, relativeToEndOfClip) == 0x18);
+
+	struct hkbClipTriggerArray : public hkReferencedObject  // 0x10 -> size 0x20
+	{
+		hkbClipTrigger* triggersData;              // 10
+		std::int32_t    triggersSize;              // 18
+		std::int32_t    triggersCapacityAndFlags;  // 1C
+	};
+	static_assert(sizeof(hkbClipTriggerArray) == 0x20);
+	static_assert(offsetof(hkbClipTriggerArray, triggersData) == 0x10);
+
 	// ---- hkbClipGenerator : hkbGenerator (0x88) ------------------------------
 	//  playbackSpeed @ 0xB0 is our only write lever (asserted below).
 	struct hkbClipGenerator : public hkbGenerator
@@ -188,6 +216,8 @@ namespace RE
 	static_assert(offsetof(hkbClipGenerator, playbackSpeed) == 0xB0,
 		"unexpected layout from vendored hk primitives — do not write until resolved.");
 	static_assert(offsetof(hkbClipGenerator, enforcedDuration) == 0xB4);
+	static_assert(offsetof(hkbClipGenerator, triggers) == 0x98,
+		"triggers offset must match hkbClipGenerator::update's trigger-processing reads — see ARCHITECTURE.md#ClipSpeed.");
 
 	// ---- hkbCharacter : hkReferencedObject -----------------------------------
 	struct __declspec(novtable) hkbCharacter : public hkReferencedObject
