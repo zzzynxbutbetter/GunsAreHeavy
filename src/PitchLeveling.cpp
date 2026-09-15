@@ -21,14 +21,6 @@ namespace
     static PitchLeveling::DebugData s_lastDebug{};
 #endif
 
-    // Same update rule as WaterRaise.cpp's StepSpringChannel.
-    void StepSpringChannel(float target, float& pos, float& vel, float k, float c, float stepDt)
-    {
-        const float accel = k * (target - pos) - c * vel;
-        vel += accel * stepDt;
-        pos += vel * stepDt;
-    }
-
     // Un-sprung [0,1] ramp from pitch alone, no suppression applied.
     float ComputeRamp(float pitchRad)
     {
@@ -90,7 +82,7 @@ namespace PitchLeveling
 
         const float c = MathUtils::CriticalDamping(kSpringK, kDampingRatio);
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-            StepSpringChannel(target, s_levelBlend, s_levelBlendVelocity, kSpringK, c, stepDt);
+            MathUtils::StepSpring(target, s_levelBlend, s_levelBlendVelocity, kSpringK, c, stepDt);
         });
 
         if (s_levelBlend >= 1.0f && s_levelBlendVelocity > 0.0f) s_levelBlendVelocity = 0.0f;

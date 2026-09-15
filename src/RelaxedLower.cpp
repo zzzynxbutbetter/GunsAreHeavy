@@ -260,41 +260,21 @@ namespace RelaxedLower
         else {
             MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
                 // Translation spring
-                const float ax = -k * s_transOffset.x - c * s_transVelocity.x;
-                const float ay = -k * s_transOffset.y - c * s_transVelocity.y;
-                const float az = -k * s_transOffset.z - c * s_transVelocity.z;
-
-                s_transVelocity.x += ax * stepDt;
-                s_transVelocity.y += ay * stepDt;
-                s_transVelocity.z += az * stepDt;
+                MathUtils::SpringVelocityStep(s_transOffset, s_transVelocity, k, c, stepDt);
                 s_transVelocity = MathUtils::ClampLen(s_transVelocity, maxSpeed);
-
-                s_transOffset.x += s_transVelocity.x * stepDt;
-                s_transOffset.y += s_transVelocity.y * stepDt;
-                s_transOffset.z += s_transVelocity.z * stepDt;
+                MathUtils::SpringPositionStep(s_transOffset, s_transVelocity, stepDt);
                 s_transOffset = MathUtils::ClampLen(s_transOffset, maxOffset);
 
                 // Rotation spring
-                const float arx = -k * s_rotOffset.x - c * s_rotVelocity.x;
-                const float ary = -k * s_rotOffset.y - c * s_rotVelocity.y;
-                const float arz = -k * s_rotOffset.z - c * s_rotVelocity.z;
-
-                s_rotVelocity.x += arx * stepDt;
-                s_rotVelocity.y += ary * stepDt;
-                s_rotVelocity.z += arz * stepDt;
+                MathUtils::SpringVelocityStep(s_rotOffset, s_rotVelocity, k, c, stepDt);
                 s_rotVelocity = MathUtils::ClampLen(s_rotVelocity, maxSpeed);
-
-                s_rotOffset.x += s_rotVelocity.x * stepDt;
-                s_rotOffset.y += s_rotVelocity.y * stepDt;
-                s_rotOffset.z += s_rotVelocity.z * stepDt;
+                MathUtils::SpringPositionStep(s_rotOffset, s_rotVelocity, stepDt);
                 s_rotOffset = MathUtils::ClampLen(s_rotOffset, kPoseSpring_MaxRotLen);
             });
         }
 
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-            const float accel = k * (target - s_lowerFactor) - c * s_lowerVelocity;
-            s_lowerVelocity += accel * stepDt;
-            s_lowerFactor += s_lowerVelocity * stepDt;
+            MathUtils::StepSpring(target, s_lowerFactor, s_lowerVelocity, k, c, stepDt);
         });
 
         s_lowerFactor = std::clamp(s_lowerFactor, 0.0f, 1.0f);

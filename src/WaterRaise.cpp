@@ -30,13 +30,6 @@ namespace
     static WaterRaise::DebugData s_lastDebug{};
 #endif
 
-    void StepSpringChannel(float target, float& pos, float& vel, float k, float c, float stepDt)
-    {
-        const float accel = k * (target - pos) - c * vel;
-        vel += accel * stepDt;
-        pos += vel * stepDt;
-    }
-
     struct Measurements
     {
         bool  haveWater  = false;
@@ -137,8 +130,8 @@ namespace WaterRaise
 
         const float c = MathUtils::CriticalDamping(kSpringK, kDampingRatio);
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-            StepSpringChannel(m.zTarget, s_raiseZ, s_raiseZVelocity, kSpringK, c, stepDt);
-            StepSpringChannel(m.levelFactorTarget, s_levelFactor, s_levelFactorVelocity, kSpringK, c, stepDt);
+            MathUtils::StepSpring(m.zTarget, s_raiseZ, s_raiseZVelocity, kSpringK, c, stepDt);
+            MathUtils::StepSpring(m.levelFactorTarget, s_levelFactor, s_levelFactorVelocity, kSpringK, c, stepDt);
         });
 
         if (s_raiseZ <= -0.5f && s_raiseZVelocity < 0.0f) {

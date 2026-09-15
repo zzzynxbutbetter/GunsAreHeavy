@@ -201,10 +201,8 @@ namespace
 
 	void IntegrateAxis(AxisSpring& s, float target, float k, float c, float maxOffset, float stepDt)
 	{
-		const float accel = k * (target - s.offset) - c * s.velocity;
-		s.velocity += accel * stepDt;
-		s.offset   += s.velocity * stepDt;
-		s.offset    = std::clamp(s.offset, -maxOffset, maxOffset);
+		MathUtils::StepSpring(target, s.offset, s.velocity, k, c, stepDt);
+		s.offset = std::clamp(s.offset, -maxOffset, maxOffset);
 	}
 }
 
@@ -288,9 +286,7 @@ namespace LookInertia
 			const float adsFadeTarget = RaiseSuppression::IsADSActive() ? s_params.adsMult : 1.0f;
 			const float adsFadeC = 2.f * std::sqrt(kAdsFadeSpringK);
 			MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-				const float accel = kAdsFadeSpringK * (adsFadeTarget - s_adsFade) - adsFadeC * s_adsFadeVel;
-				s_adsFadeVel += accel * stepDt;
-				s_adsFade    += s_adsFadeVel * stepDt;
+				MathUtils::StepSpring(adsFadeTarget, s_adsFade, s_adsFadeVel, kAdsFadeSpringK, adsFadeC, stepDt);
 			});
 			s_adsFade = std::clamp(s_adsFade, 0.f, 1.f);
 		}
@@ -303,9 +299,7 @@ namespace LookInertia
 			const float blendTarget = (adsBlendActive && RaiseSuppression::IsADSActive()) ? 1.f : 0.f;
 			const float blendC = 2.f * std::sqrt(kBodycamBlendSpringK);
 			MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-				const float accel = kBodycamBlendSpringK * (blendTarget - s_bodycamBlendWeight) - blendC * s_bodycamBlendWeightVel;
-				s_bodycamBlendWeightVel += accel * stepDt;
-				s_bodycamBlendWeight    += s_bodycamBlendWeightVel * stepDt;
+				MathUtils::StepSpring(blendTarget, s_bodycamBlendWeight, s_bodycamBlendWeightVel, kBodycamBlendSpringK, blendC, stepDt);
 			});
 			s_bodycamBlendWeight = std::clamp(s_bodycamBlendWeight, 0.f, 1.f);
 			if (!adsBlendActive) {

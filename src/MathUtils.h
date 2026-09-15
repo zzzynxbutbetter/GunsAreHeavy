@@ -32,6 +32,41 @@ namespace MathUtils
 		return 2.0f * ratio * std::sqrt(k);
 	}
 
+	// Shared scalar critically-damped spring step. See ARCHITECTURE.md#MathUtils.
+	inline void StepSpring(float target, float& pos, float& vel, float k, float c, float stepDt) noexcept
+	{
+		const float accel = k * (target - pos) - c * vel;
+		vel += accel * stepDt;
+		pos += vel * stepDt;
+	}
+
+	// Shared 3-axis spring, split velocity/position so callers can clamp between steps.
+	// See ARCHITECTURE.md#MathUtils.
+	inline void SpringVelocityStep(const RE::NiPoint3& offset, RE::NiPoint3& velocity, float k, float c, float stepDt, float dragCoeff = 0.0f) noexcept
+	{
+		float ax = -k * offset.x - c * velocity.x;
+		float ay = -k * offset.y - c * velocity.y;
+		float az = -k * offset.z - c * velocity.z;
+
+		if (dragCoeff > 0.0f) {
+			ax -= dragCoeff * velocity.x * std::abs(velocity.x);
+			ay -= dragCoeff * velocity.y * std::abs(velocity.y);
+			az -= dragCoeff * velocity.z * std::abs(velocity.z);
+		}
+
+		velocity.x += ax * stepDt;
+		velocity.y += ay * stepDt;
+		velocity.z += az * stepDt;
+	}
+
+	// Call after clamping velocity from SpringVelocityStep.
+	inline void SpringPositionStep(RE::NiPoint3& offset, const RE::NiPoint3& velocity, float stepDt) noexcept
+	{
+		offset.x += velocity.x * stepDt;
+		offset.y += velocity.y * stepDt;
+		offset.z += velocity.z * stepDt;
+	}
+
 	inline RE::NiMatrix3 GetCameraRotationMatrix(float roll, float pitch, float yaw) noexcept
 	{
 		const float cx = std::cos(roll), sx = std::sin(roll);

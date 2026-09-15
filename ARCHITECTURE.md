@@ -786,6 +786,17 @@ each run against their own reference (start) pose — same transpose-multiply-no
 reasoning as `InstabilityLayer`'s own rotation deltas (see `ARCHITECTURE.md#InstabilityLayer`,
 "Why matrix transpose-multiply").
 
+### `StepSpring`/`SpringVelocityStep`/`SpringPositionStep`
+
+Shared critically-damped spring integration, factored out of near-identical copies that had
+independently accumulated in `LookInertia`, `PitchLeveling`, `WaterRaise`, `InertiaUpdate`, and
+`RelaxedLower`. `StepSpring` is the scalar form (explicit target). The 3-axis form is split into
+`SpringVelocityStep`/`SpringPositionStep` — rather than one combined step — because every
+existing call site clamps velocity (`ClampLen`) between accelerating and integrating position,
+and collapsing that into one function would either drop the clamp or silently change behavior by
+applying it in the wrong place. `dragCoeff` on `SpringVelocityStep` is optional per-axis `v*|v|`
+drag (`InertiaUpdate` only) for a thick-fluid feel that limits high-speed snaps.
+
 ### `ResolveModFormID`
 
 `VignetteOverlay::Install` needs this plugin's own light/full FormID for a locally-authored

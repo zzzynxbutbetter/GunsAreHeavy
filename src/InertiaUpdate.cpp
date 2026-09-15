@@ -313,24 +313,10 @@ namespace
 
 	void IntegrateStep(SpringState& st, float effectiveK, float effectiveC, float maxOffset, float maxSpeed, float dragCoeff, float stepDt)
 	{
-		float ax = -effectiveK * st.offset.x - effectiveC * st.velocity.x;
-		float ay = -effectiveK * st.offset.y - effectiveC * st.velocity.y;
-		float az = -effectiveK * st.offset.z - effectiveC * st.velocity.z;
-
-		if (dragCoeff > 0.0f) { // v*|v| drag — thick-fluid feel, limits high-speed snaps
-			ax -= dragCoeff * st.velocity.x * std::abs(st.velocity.x);
-			ay -= dragCoeff * st.velocity.y * std::abs(st.velocity.y);
-			az -= dragCoeff * st.velocity.z * std::abs(st.velocity.z);
-		}
-
-		st.velocity.x += ax * stepDt;
-		st.velocity.y += ay * stepDt;
-		st.velocity.z += az * stepDt;
+		MathUtils::SpringVelocityStep(st.offset, st.velocity, effectiveK, effectiveC, stepDt, dragCoeff);
 		st.velocity = MathUtils::ClampLen(st.velocity, maxSpeed);
 
-		st.offset.x += st.velocity.x * stepDt;
-		st.offset.y += st.velocity.y * stepDt;
-		st.offset.z += st.velocity.z * stepDt;
+		MathUtils::SpringPositionStep(st.offset, st.velocity, stepDt);
 		st.offset = MathUtils::ClampLen(st.offset, maxOffset);
 	}
 
