@@ -84,106 +84,64 @@ character-driven camera reading as focused/agile under fire instead).
 
 ### Why stiffness gets a velocity-driven driver (Bodycam-only)
 
-Bodycam mode's whole premise is a handheld rig reacting to how it's moved, not just to the
-operator's build/loadout — so its spring should settle sluggishly after a slow drift but snap
-back quickly after a fast whip-pan, the same way the rig's stiffness already varies with
-weight/fatigue/Agility/etc. Unlike every other stiffness driver in this file, this one is
-**baseline-at-reference** rather than penalty/bonus-from-1.0: `springK`/`pitchSpringK`/
-`rollSpringK` (and the equivalent live-tuned `Params` fields) are defined to already be the
-correct stiffness at `velocityStiffnessRefSpeed` look-speed, and slower input is what gets
-penalized, not faster input bonused — matching "baseline is a normal turn, and it gets *more*
-sluggish as you slow down" rather than "baseline is a slow turn, and it gets snappier as you
-speed up" (the two read very differently: the former keeps normal-speed play feeling like the
-tuned baseline, the latter would make ordinary play feel undertuned unless the baseline itself
-were re-inflated).
+Bodycam's premise is a handheld rig reacting to how it's moved, not just to build/loadout — so
+its spring should settle sluggishly after a slow drift but snap back quickly after a fast
+whip-pan. Unlike every other stiffness driver in this file, this one is **baseline-at-reference**
+rather than penalty/bonus-from-1.0: `springK`/`pitchSpringK`/`rollSpringK` are defined to already
+be the correct stiffness at `velocityStiffnessRefSpeed`, and slower input is what gets penalized —
+"baseline is a normal turn, sluggish below it" rather than "baseline is a slow turn, snappier
+above it" (the latter would make ordinary play feel undertuned).
 
-Concretely, `GetStiffnessScale` computes `velocityLerp = InverseLerp(0, velocityStiffnessRefSpeed,
-s_velMagSmoothed)` (`s_velMagSmoothed` — see "Why the stiffness-velocity signal needs its own,
-slower filter" below for why this is a dedicated filtered signal and not a direct read of
-`hypot(s_yawVelSmoothed, s_pitchVelSmoothed)`), then reshapes it with `pow(velocityLerp,
-stiffVelocityCurveExp)` and lerps between `velocityStiffnessFloor` and `1.0` — **not** the
-`LinearPenaltyKMult(x, frac, floor)` shape every other stiffness driver uses (see "Why this
-driver uses a pow-curve, not `LinearPenaltyKMult`" below for why). `velocityStiffnessFloor`
-defaults much lower for Bodycam (`0.02`) than `LinearPenaltyKMult`'s shared `0.1` default, since a
-near-stationary look input is meant to read as noticeably more sluggish than any of the other
-stiffness drivers get on their own. It's Bodycam-only by the same convention as `inputDelay`/
-`rollGain`/`viewmodelSmoothingK`/`rollSpringK`: no `kConventionalX` constant exists for any of
-these fields at all (see `LookInertia.h`'s two labeled constant blocks — SHARED vs. BODYCAM-ONLY)
-— the `Params` field just defaults straight to `0.f`, since a "Conventional value" would be
-meaningless noise (this driver is never applied to Conventional's `effectiveK`/`effectivePitchK`
-regardless, see below).
+`GetStiffnessScale` computes `velocityLerp = InverseLerp(0, velocityStiffnessRefSpeed,
+s_velMagSmoothed)` (a dedicated filtered signal — see below), reshapes it with
+`pow(velocityLerp, stiffVelocityCurveExp)`, and lerps between `velocityStiffnessFloor` and `1.0` —
+not the `LinearPenaltyKMult` shape every other stiffness driver uses, since that shape's hard
+`max()` clamp reads as an on/off switch at the very low floor (`0.02`) this driver needs (see
+below). It's Bodycam-only by the same convention as `inputDelay`/`rollGain`/`viewmodelSmoothingK`/
+`rollSpringK` — no `kConventionalX` constant exists for these fields at all.
 
-**Deliberately excluded from `rollSpringK`.** Unlike every other stiffness driver in this file
-(which all fold into the single composite `ScaleBreakdown::total` applied uniformly to yaw,
-pitch, *and* roll), `velocityMult` is held out of `b.total` and instead multiplied into
-`effectiveK`/`effectivePitchK` only, at the two call sites (`Tick()`'s Bodycam branch and
-`GetDebugData`) — `effectiveRollK` never sees it. Roll ("bank into the turn") is a rate-driven
-spring gated on yaw velocity through its own `rollGain`/`maxRollAngle` terms; gating its
-*stiffness* on the same velocity signal would double up on that existing gain relationship
-(soft-and-slow-to-bank at low speed, on top of already-small `rollTarget`) rather than adding
-anything new, so it stays governed purely by the other drivers.
+**Deliberately excluded from `rollSpringK`.** Unlike every other stiffness driver (which folds
+into the composite `ScaleBreakdown::total` applied uniformly to yaw/pitch/roll), `velocityMult`
+only multiplies into `effectiveK`/`effectivePitchK`. Roll is a rate-driven spring gated on yaw
+velocity through its own `rollGain`/`maxRollAngle`; gating its stiffness on the same velocity
+signal would double up on that existing gain relationship rather than adding anything new.
 
 ### Why this driver uses a pow-curve, not `LinearPenaltyKMult` (`stiffVelocityCurveExp`)
 
-First implementation reused `LinearPenaltyKMult(x, frac, floor) = max(floor, 1 - frac*x)`, the
-same shape every other stiffness driver in this file uses. That shape has a hard `max()` clamp —
-once `1 - frac*x` dips below `floor`, the result pins flat at exactly `floor` no matter how much
-further `x` grows. With `frac <= 1` the clamp is rarely reached so this is invisible; but reaching
-a genuinely low floor (`0.02`, needed per the "baseline-at-reference" section above) requires
-`frac` on the order of `1.0`, and at that point the clamp engages across *most* of the velocity
-range — stiffness sits pinned at the floor for any input slower than a narrow band just under
-`velocityStiffnessRefSpeed`, then ramps sharply in that narrow band. That reads as an on/off
-switch (was it turning "slow" or "fast" a moment ago) rather than a graduated settle-speed feel,
-independent of — and in addition to — the raw-signal timing issue the filter above fixes.
+`LinearPenaltyKMult(x, frac, floor) = max(floor, 1 - frac*x)` has a hard clamp: reaching a
+genuinely low floor (`0.02`) requires `frac` near `1.0`, at which point the clamp engages across
+most of the velocity range — stiffness sits pinned at the floor until a narrow band near
+`velocityStiffnessRefSpeed`, then ramps sharply. That reads as an on/off switch, not a graduated
+settle-speed feel.
 
-The fix: drop the clamp entirely. `velocityMult = Lerp(floor, 1.0, pow(velocityLerp,
-stiffVelocityCurveExp))` is continuous and monotonic across the *entire* `[0,1]` range of
-`velocityLerp` — there is no `x` value where the derivative discontinuously drops to zero, so
-there is no floor "plateau" to switch out of. `stiffVelocityCurveExp` (default `2.0` for Bodycam)
-controls how the curve is graded, not whether a big chunk of the range goes flat: `>1` eases in
-(stays closer to the floor through slow/mid speed, then ramps into baseline near `refSpeed`);
-`<1` eases out (rises quickly off the floor, then flattens approaching baseline); `1.0` is a
-straight lerp. Tunable live via the overlay's "Stiff Velocity Curve Exponent" slider.
+The fix: `velocityMult = Lerp(floor, 1.0, pow(velocityLerp, stiffVelocityCurveExp))` is continuous
+and monotonic across the whole `[0,1]` range — no floor plateau to switch out of.
+`stiffVelocityCurveExp` (default `2.0`) grades the curve: `>1` eases in (stays near the floor
+through slow/mid speed, ramps near `refSpeed`); `<1` eases out; `1.0` is a straight lerp. Tunable
+live via the overlay's "Stiff Velocity Curve Exponent" slider.
 
 ### Why the stiffness-velocity signal needs its own filter (`s_velMagSmoothed`)
 
-First implementation fed `hypot(s_yawVelSmoothed, s_pitchVelSmoothed)` straight into the
-velocity-stiffness driver — the same signal `Tick()` already computes for the rotation-spring
-*targets*. In practice this produced an "on-off" snap-to-zero feel on the pos/neg hold envelopes
-instead of a smooth settle. Root cause: `velocitySmoothingTau` defaults to `0.001f`, so at a
-typical frame `dt` the one-pole filter's `smoothAlpha ≈ 1 − e^(−dt/0.001) ≈ 1` — `s_yawVelSmoothed`/
-`s_pitchVelSmoothed` are effectively **unfiltered, near-raw** every frame. That's fine as a spring
-*target*: the spring's own integration smooths a jittery target. It is not fine as a *coefficient*
-inside that same integration — `IntegrateAxis`'s `accel = k*(target-offset) - c*velocity` assumes
-`k`/`c` are quasi-static across a step. A brief uptick in raw look speed while a hold envelope is
-mid-release (shrinking side of `ApplyEnvelope`) spiked `K` for a single frame, producing a sudden
-large `accel` that snapped the offset toward zero rather than decaying along the tuned curve.
+Feeding `hypot(s_yawVelSmoothed, s_pitchVelSmoothed)` — the same signal `Tick()` computes for the
+rotation-spring *targets* — straight into the velocity-stiffness driver produced an "on-off"
+snap-to-zero feel instead of a smooth settle. Root cause: `velocitySmoothingTau` defaults to
+`0.001f`, so that signal is effectively unfiltered every frame. That's fine as a spring *target*
+(the spring's own integration smooths it) but not as a *coefficient* inside that same integration
+— `IntegrateAxis`'s `accel = k*(target-offset) - c*velocity` assumes `k`/`c` are quasi-static
+across a step, so a brief uptick in raw look speed mid-release spiked `K` for a single frame,
+snapping the offset toward zero instead of decaying along the tuned curve.
 
-First fix attempt: `s_velMagSmoothed` filters `hypot(s_yawVelSmoothed, s_pitchVelSmoothed)` a
-second time, on one shared, symmetric `velocityStiffnessSmoothingTau` (`0.15f` — far slower than
-`velocitySmoothingTau`). This traded one problem for another: a single tau slow enough to avoid the
-K-spike issue is also slow enough that a short, genuinely fast look flick (most real mouse input —
-sub-`3*tau` in duration) never lets the filter climb anywhere near the true peak velocity before
-the flick ends, so `effectiveK`/`effectivePitchK` never actually reach the "baseline at ref speed"
-they're supposed to reach on a fast turn. Lowering the tau to fix *that* (tested down to `0.05f`)
-just reintroduces the original K-spike/on-off problem, because a tau fast enough to track a short
-flick is again fast enough to be effectively near-raw relative to frame time. One shared tau cannot
-serve both requirements (attack fast enough to register brief real motion; release slow enough that
-noise/deceleration can't spike `K`) — they pull in opposite directions.
+A single shared, slower tau (tested from `0.05f` to `0.15f`) couldn't resolve this: slow enough to
+avoid the K-spike also means too slow for a short, fast look flick to ever reach its true peak
+before it ends, so `effectiveK` never reaches the "baseline at ref speed" a fast turn is supposed
+to produce; fast enough to track the flick reintroduces the spike. Attack and release pull in
+opposite directions and can't share one tau.
 
-Fix: split into an asymmetric attack/release filter — the same idiom the pos/neg hold envelopes
-above already use (`kHoldAttackTau`'s fast-attack/spring-release split), just applied to this
-filter instead of to an offset. `velocityStiffnessAttackTau` (`0.03f`, fast) is used whenever
-`velMagRaw >= s_velMagSmoothed` (speed rising — let it climb quickly so a real flick reaches near
-its true peak within its own duration); `velocityStiffnessReleaseTau` (`0.15f`, slow) is used
-whenever it's falling (speed dropping — keep this slow so noise or genuine deceleration can't yank
-`K` down abruptly mid-integration). Updated once per `Tick()` inside the Bodycam branch (using
-`bodycamParams`, so the ADS-blend simulation's fixed `kBodycamDefaults` taus are honored too)
-before `GetStiffnessScale` reads it — `GetStiffnessScale` itself no longer computes `velMag`, it
-only reads the already-filtered `s_velMagSmoothed`. This is the same decoupling idiom as
-`viewmodelSmoothingK` above in spirit (a shared near-instant tau is right for one consumer and
-wrong for another with different sensitivity), extended with the asymmetry needed because this
-consumer has two conflicting sensitivities (attack vs. release) rather than just one.
+**Fix:** an asymmetric attack/release filter — the same idiom the pos/neg hold envelopes use
+(`kHoldAttackTau`). `velocityStiffnessAttackTau` (`0.03f`, fast) applies while speed is rising;
+`velocityStiffnessReleaseTau` (`0.15f`, slow) while it's falling, so noise/deceleration can't yank
+`K` down abruptly mid-integration. Updated once per `Tick()` in the Bodycam branch before
+`GetStiffnessScale` reads it.
 
 ### Sign conventions
 
@@ -435,17 +393,15 @@ the time they were promoted here.
 (`id=0xFFFFFFFF` requests a new handle, `unk04=0`, `flags=1`) — signature confirmed against the
 identical pattern in SimpleImpact-main's `src/main.cpp`.
 
-Every trigger in this file shares the same underlying shape, driven by exactly one threshold per
-site — arm (`wasMoving = true`) while a **speed** value is above `a_threshold`, fire once (latched,
-no repeat until re-armed) the first tick that speed is at/below that *same* `a_threshold` — and both
-entry points end in `TriggerFidget()` (sends the `fidgetStart` anim event). There is deliberately no
-separate "moving" threshold distinct from the "settle" one: rising above the threshold never fires
-anything by itself, it only arms the latch; only a drop back to/below it fires, and firing always
-clears the latch, so the very next frame at the same speed can't re-fire — it has to climb back
-above threshold first. An earlier draft used two thresholds (a higher "moving" one to arm, a lower
-"settle" one to fire) for extra hysteresis margin; the user pointed out that's unnecessary — the
-arm/fire edge itself already prevents re-fire chatter, so a second threshold was just redundant
-tuning surface. Every site now has one `kFidgetSettleSpeedThreshold` constant, not a pair.
+Every trigger in this file shares the same shape, driven by exactly one threshold per site — arm
+(`wasMoving = true`) while **speed** is above `a_threshold`, fire once (latched, no repeat until
+re-armed) the first tick speed is at/below that *same* threshold — and both entry points end in
+`TriggerFidget()` (sends the `fidgetStart` anim event). There's deliberately no separate "moving"
+threshold distinct from the "settle" one: rising above it only arms the latch, and firing always
+clears it, so the arm/fire edge itself prevents re-fire chatter. An earlier draft used two
+thresholds (higher to arm, lower to fire) for extra hysteresis margin — rejected as redundant
+tuning surface once the single-threshold edge was shown to already prevent chatter. Every site now
+has one `kFidgetSettleSpeedThreshold` constant, not a pair.
 
 - `UpdateLowerRaiseFidget`/`FidgetState` — direction-aware: `a_isLowering` selects which of
   `PlayLowerSound()`/`PlayRaiseSound()` accompanies `TriggerFidget()` and which of
@@ -459,14 +415,12 @@ tuning surface. Every site now has one `kFidgetSettleSpeedThreshold` constant, n
   that don't need a lower/raise-specific sound: `LeanPositioning`, `WeaponDrift`, `Flinch`,
   `LookInertia`, `ProximityLower`.
 
-Originally `UpdateLowerRaiseFidget` crossed a fixed *factor* percentage (e.g. "75% lowered") instead
-of a speed-settle, and each of these five newer sites used its own different trigger shape (an
-offset-percentage crossing for one, a magnitude-below-threshold for others). The user asked for one
-consistent method across all of it: "settling" is more precisely defined as *speed dropping near
-zero* than as any one system's offset/magnitude/factor convention, so `UpdateLowerRaiseFidget` was
-ported to the same speed-settle condition as `TryTriggerSettleFidget` rather than staying a separate
-threshold shape — the direction-awareness (which sound plays, which latch fires) is now the only
-thing distinguishing the two entry points from each other.
+Originally `UpdateLowerRaiseFidget` crossed a fixed *factor* percentage (e.g. "75% lowered")
+instead of a speed-settle, and the five newer sites each used their own different trigger shape.
+Unified to one consistent method: "settling" is more precisely *speed dropping near zero* than any
+one system's offset/magnitude/factor convention, so `UpdateLowerRaiseFidget` was ported to the
+same speed-settle condition as `TryTriggerSettleFidget` — direction-awareness (which sound plays,
+which latch fires) is now the only thing distinguishing the two entry points.
 
 ### Which speed drives the lower/raise cue
 
@@ -645,24 +599,20 @@ factor.
 
 ### Stance transition mid-tracking: commit immediately, never pause-and-resume
 
-If a stance transition (`CameraHooks::IsStanceTransitionActive()`) starts while camComp
-tracking is still open, it commits immediately — freezing at whatever `s_camCompScreen`
-currently holds — and never resumes tracking for that ADS hold.
+If a stance transition (`CameraHooks::IsStanceTransitionActive()`) starts while camComp tracking
+is still open, it commits immediately — freezing at whatever `s_camCompScreen` currently holds —
+and never resumes tracking for that ADS hold.
 
-An earlier version paused sampling during the transition and resumed after, on the assumption
-the camera position becomes trustworthy again once the transition settles. It doesn't:
-`CameraHooks`' stance-negation follower relaxes to 0 as the transition finishes, so at full
-settle the position reflects the *new* stance, not a corrected version of the old one.
-Resuming a diff against the pre-transition hipfire baseline then reads the entire stance-height
-change as anchor-swap. Since camComp's only hipfire baseline is captured pre-ADS in one stance,
-there's no way to validly resume after a mid-hold stance change — committing whatever partial
-sample was already captured is the only safe option.
+An earlier version paused sampling during the transition and resumed after, assuming the camera
+position becomes trustworthy again once it settles. It doesn't: `CameraHooks`' stance-negation
+follower relaxes to 0 as the transition finishes, so at full settle the position reflects the
+*new* stance. Resuming a diff against the pre-transition hipfire baseline then reads the entire
+stance-height change as anchor-swap — since camComp's baseline is only ever captured pre-ADS in
+one stance, committing the partial sample is the only safe option after a mid-hold stance change.
 
 The blend window's *initial* freeze is separately gated on the same flag, to avoid baking a
-still-in-flight stance negation into the very first sample when CQB is engaged mid-transition.
-(A spring-velocity settle check was considered and rejected for the same reason it was rejected
-for the stance negation itself — see CameraHooks — its parameters are user-tunable.) This gate
-only delays the initial freeze; it doesn't re-arm tracking after a freeze.
+still-in-flight stance negation into the first sample when CQB is engaged mid-transition. This
+gate only delays the initial freeze; it doesn't re-arm tracking after a freeze.
 
 ### Negation sign convention
 
@@ -1150,13 +1100,10 @@ progress `p`.
 **Chance, depth, and width all scale linearly with `Flinch::GetCombatPressure()`** between a
 baseline (0 pressure) and a worst-case tuning constant (100% pressure) — `kChamberDipBaseChance`/
 `kChamberDipMaxChance`, `kChamberDipMinWidth`/`kChamberDipMaxWidth`,
-`kChamberDipMinDepth`/`kChamberDipMaxDepth`. This was a deliberate simplicity choice: combat
-stress makes chambering both more likely to stumble *and* makes each stumble more pronounced,
-but only chance/count is allowed to vary dip-to-dip within one roll — depth/width are shared
-across all dips landed in the same cycle, driven purely by that cycle's pressure snapshot,
-rather than independently randomized per dip. There's deliberately no baseline-zero-pressure
-gate: `kChamberDipBaseChance` is nonzero so a rare dip can still happen at full calm, since the
-underlying premise (an inconsistent human, not a combat-only mechanic) should hold even
+`kChamberDipMinDepth`/`kChamberDipMaxDepth`. Depth/width are shared across all dips in one cycle
+(driven by that cycle's pressure snapshot) rather than randomized per dip; only chance/count
+varies dip-to-dip. `kChamberDipBaseChance` is deliberately nonzero at 0 pressure — a rare dip can
+still happen at full calm, since the underlying premise (an inconsistent human) should hold even
 standing still.
 
 **Dip count uses a geometric half-as-likely chain, not independently tuned per-index chances.**
@@ -1185,41 +1132,20 @@ thin reference line marking where `minSpeed` sits.
 
 ### Investigated and reverted: confining dips to before the last audio cue via `hkbClipTriggerArray`
 
-A dip placed after the chamber clip's last sound cue (the bolt-closing "chambered" clack, or
-whatever foley the animation carries) would look wrong — the audio would fire on schedule while
-the visual playback stutters around it. This was investigated as a way to confine dip placement
-to before that cue, and reverted — **the mechanism found does not carry sound-cue data**, so
-placement is unconditional again (`RollChamberDips()` places centers across the plain
-`[kChamberDipEdgeMargin, 1 - kChamberDipEdgeMargin]` range, no cue lookup).
+Placing a dip after the chamber clip's last sound cue would look wrong (audio on schedule, visual
+stuttering around it). Investigated via Ghidra: `hkbClipGenerator` carries a `triggers` member
+(`hkRefPtr<hkbClipTriggerArray>` at `0x98`, `hkbClipTrigger` stride `0x20`: `localTime` at `0x00`,
+`relativeToEndOfClip`/`acyclic`/`isAnnotation` bools at `0x18`-`0x1A`). Reverted — logging every
+trigger's resolved name across three bolt-action weapons showed they all share one generic clip
+whose annotations (`Idle`, `staggerBackLarge`, `throwEnd`) are flow-control/pose markers, not
+sound cues; nothing in the array correlates with the actual chamber sound. FO4's chamber-sound
+mechanism is evidently something else (not investigated further). Placement is unconditional
+(`RollChamberDips()` places centers across `[kChamberDipEdgeMargin, 1 - kChamberDipEdgeMargin]`,
+no cue lookup).
 
-**What was confirmed, via Ghidra against named Havok symbols that survived in the FO4 1.10.163
-exe:** `hkbClipGenerator` carries a `triggers` member (`hkRefPtr<hkbClipTriggerArray>` at offset
-`0x98`) pointing at an `hkArray`-shaped list of `hkbClipTrigger` entries (stride `0x20`:
-`localTime` float at `0x00`, `relativeToEndOfClip`/`acyclic`/`isAnnotation` bools at
-`0x18`/`0x19`/`0x1A`), each embedding a `localTime` at which an event fires as the clip plays —
-walked every frame by `hkbClipGenerator::processCyclicTriggers`/`processAcyclicTriggers`.
-Event-id → name resolution was also confirmed (`hkbBehaviorGraph::data +0x68 → stringData →
-eventNames[id]`, via decompiled `hkbEvaluateExpressionModifier::getEventId`).
-
-**Why it doesn't work for this purpose:** logging every trigger's resolved name across three
-different bolt-action weapons (Hunting Rifle, Pipe Revolver, Pipe Bolt-Action) showed all three
-share one generic clip (`Animations\44Pistol\WPNBoltChargeReady.hkt`) whose `isAnnotation=true`
-triggers are named `Idle`, `staggerBackLarge`, and `throwEnd` — animation-graph flow-control/pose
-markers, not sound cues (`throwEnd` in particular is a generic "action wrapping up" marker reused
-wholesale from an unrelated action). Nothing in the array correlates with the actual chamber
-sound. FO4's chamber-sound triggering mechanism is evidently something else entirely (most likely
-fired by game code directly, or via a realtime `BSAnimationGraphEvent` payload distinct from
-anything Havok's internal trigger array carries) — not investigated further, since the immediate
-need (dip confinement) doesn't require finding it. If a future feature needs the real cue timing,
-start from `AnimEventHook.cpp`'s realtime event dispatch rather than repeating this RE pass.
-
-At the time, the confirmed `hkbClipTriggerArray`/`hkbClipTrigger`/event-name-lookup layout was
-removed from `AnimGraphRE.h` along with the app-side reader/logger in `ClipSpeed.cpp`, since
-nothing in the project consumed it. `hkbClipTrigger`/`hkbClipTriggerArray` were later re-added
-verbatim (same confirmed offsets) for the chamber-reversal system below, which needed annotation
-*positions*, not names — the event-name-lookup half (`hkbBehaviorGraphStringData`/
-`hkbBehaviorGraphData`, `ResolveEventName`) was not revived, since nothing needs event names
-anymore either.
+`hkbClipTrigger`/`hkbClipTriggerArray` (same confirmed offsets) were later re-added to
+`AnimGraphRE.h` for the chamber-reversal system below, which needs annotation *positions*, not
+names — the event-name-lookup half was not revived.
 
 ### Chamber-dip graph resolution — narrow widths need finer sampling
 
@@ -1273,18 +1199,12 @@ constants, "Min" = value at 0% pressure, "Max" = at 100%, same naming convention
 `armed` flag against one shared `chance` value — no per-point decay chain like the dip system's
 "each subsequent dip is half as likely."
 
-**Candidate points aren't capped, but firings are.** `s_chamberReversal.points` is a `std::vector`,
-not a fixed array — however many interior annotations a clip has (within the progress window
-above) is how many candidate points get their own independent chance roll. Firings themselves are
-capped at one per cycle via `s_chamberReversal.hasFired`: once a reversal fires,
-`ApplyChamberReversal` disarms every remaining point so none of them can trigger later and the
-debug overlay stops showing them as armed. This was deliberately built as "roll every point, then
-cap how many actually fire" rather than "only ever roll one point," so raising the cap later (if
-ever) wouldn't require touching the rolling logic at all — the array of armed candidates already
-exists, only the firing-side cap would change. (Uncapped was tried first, to see how it felt —
-multiple mid-cycle reversals in a row read as excessive, hence the cap.) The only other
-bound left is the pre-existing sanity cap on the raw `hkbClipTriggerArray` read itself (rejects a
-corrupt/absurd `triggersSize`) — a memory-safety guard, not a design choice.
+**Candidate points aren't capped, but firings are.** However many interior annotations a clip has
+(within the progress window above) is how many candidate points get their own independent chance
+roll. Firings are capped at one per cycle via `s_chamberReversal.hasFired`: once a reversal fires,
+`ApplyChamberReversal` disarms every remaining point. Built as "roll every point, then cap how
+many actually fire" so raising the cap later wouldn't require touching the rolling logic.
+(Uncapped was tried first — multiple mid-cycle reversals in a row read as excessive.)
 
 **Fixed, non-tunable values.** Unlike every other reversal/dip parameter, the `[0.30, 0.70]`
 progress window and the one-reversal-per-cycle cap are hardcoded directly at their point of use
@@ -1351,44 +1271,25 @@ also correctly returns "not our concern" for non-bolt-action weapons' normal fir
 
 ### Fixed: `OnChamberInterrupt` was ending tracking mid-clip on a false signal
 
-A single physical bolt-throw could occasionally roll and fire a dip or a reversal more than once,
-with `EndChamberActive` and the next `OnBeginChamber` only a few milliseconds apart. Two prior
-theories — structurally separate Havok clip activations, and a transient `FindChamberClip`
-detection miss — were both tested with direct logging (clip pointer/name/local-time identity
-across the transition; a full `activeNodes` dump at the moment of any miss) and **both were
-disproven**: it's the same clip pointer throughout, still genuinely playing (local time
-progressing normally, not parked at 0 or `duration`), and `FindChamberClip` never actually failed
-to find it.
+A single physical bolt-throw could occasionally roll and fire a dip or a reversal more than once.
+**Confirmed root cause (via logging, two other theories disproven):** `AnimEventHook.cpp` calls
+`ClipSpeed::OnChamberInterrupt()` on `"ReloadEnd"`/`"reloadStateExit"`, which also fire partway
+through a normal bolt-action chamber clip — bolt-action cycling routes through the same
+reload-state-machine events a real magazine reload uses. `OnChamberInterrupt` unconditionally
+ended tracking on either, while the clip was still playing; self-start then immediately picked the
+same still-live clip back up as a fresh cycle, rolling a second independent dip/reversal/eject
+chance for the tail end of the same throw.
 
-**Confirmed root cause:** `AnimEventHook.cpp` calls `ClipSpeed::OnChamberInterrupt()` on the
-`"ReloadEnd"`/`"reloadStateExit"` animation events — logging showed these fire **partway through a
-normal bolt-action chamber clip** (~82% progress in the reproduction case), not only at a genuine
-magazine reload's end. Bolt-action cycling apparently routes through the same reload-state-machine
-events a real magazine reload uses. `OnChamberInterrupt` had no way to tell the two apart, so it
-unconditionally ended chamber tracking on either — while the chamber clip was still actively
-playing. Self-start then immediately picked the same still-live clip back up as a fresh cycle
-(correctly, since it genuinely was still progressing — see `IsFreshClipActivation` below), rolling
-a second independent dip/reversal/eject chance for the tail end of the same throw.
+**The fix:** `OnChamberInterrupt()` now checks whether a chamber clip is still present via
+`FindChamberClip` before ending tracking — a real magazine reload/weapon switch has no live
+`"Bolt"`-matching clip, so those interrupts still go through; one firing mid-chamber-clip is
+ignored, letting the clip finish under one continuous tracked cycle.
 
-**The fix:** `OnChamberInterrupt()` now checks whether a chamber clip is still actually present via
-`FindChamberClip` before ending tracking. A real magazine reload or weapon switch has no live
-`"Bolt"`-matching clip at that moment, so those interrupts still go through untouched; a
-`"ReloadEnd"`/`"reloadStateExit"` that fires mid-chamber-clip is now ignored, letting the clip
-finish naturally under one continuous tracked cycle. This is a direct fix for the confirmed
-mechanism, not a timing heuristic.
-
-**`IsFreshClipActivation` is a separate, complementary fix for a different real bug**, also
-confirmed via logging: after a chamber clip *genuinely* finishes (`p >= 1.0`), the same node can
-linger in `activeNodes` with local time parked at `duration` rather than being immediately removed
-— self-start would otherwise re-detect that stale, already-finished instance every single frame,
-instantly computing `p~=1.0` again and re-triggering an `OnBeginChamber`/`EndChamberActive` loop.
-`IsFreshClipActivation` rejects a candidate clip whose local time is already at/near its own
-duration, so self-start only picks up activations that are genuinely still advancing.
-
-The casing-eject guard's live probe and per-cycle latch needed no changes for this specific bug —
-the underlying premature-interrupt issue just happened to not produce an observable duplicate
-casing in the logs collected, since the real `EjectShellCasing` call always arrived before the
-mid-clip interrupt point.
+**`IsFreshClipActivation` is a separate, complementary fix**: after a chamber clip genuinely
+finishes (`p >= 1.0`), the same node can linger in `activeNodes` at `duration` rather than being
+removed immediately, so self-start would re-detect it and re-trigger an
+`OnBeginChamber`/`EndChamberActive` loop. `IsFreshClipActivation` rejects a candidate whose local
+time is already at/near its own duration.
 
 ### `kEnabled` gating gaps
 
@@ -1509,15 +1410,12 @@ plain ADS, the exit handler runs and the deferred task's disambiguation, keyed p
 `isReloading`, always fell through to the genuine-exit branch — resetting the DoF ramp on
 every crouch/stand while ADS'd even though the viewmodel never left ADS visually.
 
-Fixed by adding a second branch to the deferred task, using
-`CameraHooks::IsStanceTransitionActive()` (the same fixed-duration grace window
-`CQBAiming`/`InstabilityLayer` already use to filter this exact class of engine noise)
-combined with `adsHeld`/`wasAiming`: `!isReloading && stanceTransition && (adsHeld ||
-wasAiming)` re-arms the plain booleans with no `ReloadADSHold` engagement, since nothing about
-the viewmodel's pose or camera anchor actually changes on a stance toggle. As a second,
-independent layer of protection, `ViewmodelDoFShader::OnADSEnter()` was also made idempotent (a
-no-op while already active), robust to duplicate/redundant Enter regardless of exact event
-ordering.
+Fixed by adding a second branch to the deferred task, using `CameraHooks::IsStanceTransitionActive()`
+(the same grace window `CQBAiming`/`InstabilityLayer` already use to filter this class of engine
+noise) combined with `adsHeld`/`wasAiming`: `!isReloading && stanceTransition && (adsHeld ||
+wasAiming)` re-arms the plain booleans with no `ReloadADSHold` engagement, since nothing about the
+viewmodel's pose or camera anchor changes on a stance toggle. As a second, independent layer of
+protection, `ViewmodelDoFShader::OnADSEnter()` was also made idempotent.
 
 ### Other notable findings
 
@@ -1778,23 +1676,19 @@ flinch, a hit reaction) would drag the term toward zero and collapse the vignett
 
 ### Natural-FOV base tracking
 
-FO4's first-person `PlayerCamera` state stays `kFirstPerson` for the entire ADS hold (no
-distinct iron-sights mode), so camera state alone can't distinguish "resting" from "steady,
-fully zoomed." An earlier ratio heuristic against the current base was a one-way ratchet —
-raising viewmodel FOV via the console correctly ratchets the base up, but lowering it back
-afterward can never satisfy the ratio against the now-inflated base, leaving it stuck high.
+FO4's first-person `PlayerCamera` state stays `kFirstPerson` for the entire ADS hold (no distinct
+iron-sights mode), so camera state alone can't distinguish "resting" from "steady, fully zoomed."
+An earlier ratio heuristic against the current base was a one-way ratchet — raising viewmodel FOV
+via the console ratchets the base up, but it can never come back down.
 
-The fix keys off `RaiseSuppression::IsADSActive()` instead — true only for an actual ADS hold,
-independent of weapon-drawn state and the FOV value itself — so any stable, non-ADS reading
-resyncs the base unconditionally in either direction. CQB forces the live FOV to hipfire
-without exiting ADS state, so `IsADSActive()` alone never lets the base resync during a CQB
-hold; a settled CQB-forced-hipfire read is trusted the same way, gated on
-`FovSmoothing::IsHipfireFovValid()` so an early CQB toggle can't resync against an unset value.
-The sustained-stability requirement is gated on `notAiming` for the accumulation itself, not
-just the final check — otherwise the streak free-runs during a steady ADS hold and instantly
-satisfies the threshold the moment aiming ends. The resync is a one-shot capture (latched
-until the next active-aiming period re-arms it), not a continuous re-lock, so `zoomFactor`
-doesn't trivially collapse to 1.0 mid-settle while the FOV spring's tail is still converging.
+The fix keys off `RaiseSuppression::IsADSActive()` instead — true only for an actual ADS hold, so
+any stable, non-ADS reading resyncs the base unconditionally in either direction. CQB forces the
+live FOV to hipfire without exiting ADS state, so a settled CQB-forced-hipfire read is trusted the
+same way, gated on `FovSmoothing::IsHipfireFovValid()` so an early CQB toggle can't resync against
+an unset value. The sustained-stability requirement is gated on `notAiming` for the accumulation
+itself (not just the final check), and the resync is a one-shot capture (latched until the next
+active-aiming period re-arms it) rather than a continuous re-lock, so `zoomFactor` doesn't
+trivially collapse to 1.0 mid-settle while the FOV spring's tail is still converging.
 
 ### Stance component isolation
 
@@ -1822,14 +1716,12 @@ indiscriminately, so the three stance sources are separated instead:
   `-s_bodyLeanOffset`), and the world camera rides along — invisible in `firstPerson3D`, so
   it's read straight off UES's third-person `CameraInserted` node.
 
-**Rest-pose capture** is the basis of the whole negation. Two guards protect it: (1)
-transition-complete — `player->stance` flips to standing on the frame the crouch key is
-*released*, while the bone is still mid-rise; the existing `s_crouchWindowOpen` flag (already
-the authoritative "still transitioning" signal) gates re-capture instead of trusting the raw
-stance flag alone. (2) neutral-stance — an upward self-heal replaces the stored rest pose with
-any settled, standing, un-leaned reading that's higher than it, covering a save loaded
-mid-crouch (one-directional, since standing is always higher than crouching, so it can never
-absorb a lower pose like sitting).
+**Rest-pose capture** is the basis of the whole negation, guarded two ways: (1) transition-complete
+— `player->stance` flips to standing on the frame the crouch key is *released*, while the bone is
+still mid-rise, so `s_crouchWindowOpen` (the authoritative "still transitioning" signal) gates
+re-capture instead of the raw stance flag. (2) neutral-stance — an upward self-heal replaces the
+stored rest pose with any settled, standing, un-leaned reading that's higher than it, covering a
+save loaded mid-crouch (one-directional, since standing is always higher than crouching).
 
 The published `s_camStanceDispWorld` (used by `ReloadADSHold`'s anchor-swap compensation) is
 measured directly from the live transform rather than additively reconstructed from the two
@@ -1877,23 +1769,19 @@ distorted every orbited system's pivot-relative geometry and desynced their blen
 a visible snap at ADS transitions.
 
 **CQB's rotation** is folded into the reference frame fed to `OrbitAroundPivot`
-(`origRotWithCqb = MatMul(cqbRot, origRot)`), not conjugated around the orbit result — an
-earlier conjugation attempt left `cqbRot` applied roughly twice (present in both the
-conjugation and the final composed matrix). This does touch `origRot`, which the
-fast-changing-ADS warning above cautions against for a narrower reason; CQB's rotation is
-spring-driven and changes smoothly rather than snapping at an animation event, so the risk is
-lower but not fully proven — watch for snap/distortion at ADS transitions. Do not move CQB's
-rotation to be conjugated around `newCamRot` alongside ADS/Sprint/RelaxedLower without new
-information — tried once to fix a LookInertia-lag/CQB-tilt mismatch, and broke ordinary
-look-tracking generally; that mismatch remains unresolved.
+(`origRotWithCqb = MatMul(cqbRot, origRot)`), not conjugated around the orbit result — an earlier
+conjugation attempt applied `cqbRot` roughly twice. CQB's rotation is spring-driven and changes
+smoothly rather than snapping at an animation event, so touching `origRot` here is lower-risk than
+the ADS case above, but not fully proven — watch for snap/distortion at ADS transitions. Do not
+move it to be conjugated around `newCamRot` alongside ADS/Sprint/RelaxedLower without new
+information — tried once to fix a LookInertia-lag/CQB-tilt mismatch, broke ordinary look-tracking
+generally, and that mismatch remains unresolved.
 
-**The translate fix** (`camRotForTrans = MatMul(cqbRot, s_origCamR)`) follows the same
-principle: CQB's rotation is folded into the projection matrix, not the local vector — three
-earlier attempts at pre-rotating the local vector all produced a visible orbit as roll
-changed. The camera renders rolled by `cqbRot` but the translate was being projected via the
-un-rolled `s_origCamR` alone, so a "straight" world-space move appeared skewed on screen by
-the roll amount. `s_origCamR` itself must stay un-rolled, since it's read again for the
-legacy/orbit composition.
+**The translate fix** (`camRotForTrans = MatMul(cqbRot, s_origCamR)`) follows the same principle:
+CQB's rotation is folded into the projection matrix, not the local vector — three earlier attempts
+at pre-rotating the local vector all produced a visible orbit as roll changed, since the camera
+renders rolled by `cqbRot` but the translate was projected via the un-rolled `s_origCamR` alone.
+`s_origCamR` itself must stay un-rolled, since it's read again for the legacy/orbit composition.
 
 ### s_procTranslate timing
 
@@ -2070,38 +1958,26 @@ slot `PlayerCharacter` itself implements. This is a capture-and-clamp, not a sca
 a ceiling that never boosts, only prevents exceeding the captured ADS speed.
 
 A frozen absolute snapshot has two problems: (1) if the player wasn't moving at capture, the
-snapshot is ~0 and the clamp is skipped entirely, letting the player move at full hip-fire
-speed for the rest of the reload if they wait to start moving; (2) third-party
-movement-speed mods that apply a temporary `speedMult` modifier get frozen out, since a hard
-absolute ceiling doesn't move with a live speedMult change mid-reload.
+snapshot is ~0 and the clamp is skipped entirely; (2) third-party movement-speed mods applying a
+temporary `speedMult` get frozen out, since a hard ceiling doesn't track a live change mid-reload.
 
-Fix: capture a RATIO (aimed-speed / live-speedMult-derived base speed) that persists across
-ADS sessions rather than resetting to 0 on a stationary sample; the ceiling is recomputed
-every frame as `(live speedMult now) * (last known ratio)`, tracking external speedMult
-changes instead of freezing to a stale number. The ratio is sampled via an unconditional
-one-frame-back cache, captured synchronously by `CaptureExitPose()` at the true
-`sightedStateExit` instant (before `AnimEventHook`'s own ADS-state re-arming runs) rather than
-continuously/live-gated on `IsADSActive()` — the latter is this mod's own flag, re-armed one
-deferred task-frame *after* the engine has already reverted to hip-fire speed, so a live
-sample gated on it grabs the already-reverted value right before the hold engages.
+**Fix:** capture a RATIO (aimed-speed / live-speedMult-derived base speed) that persists across
+ADS sessions; the ceiling is recomputed every frame as `(live speedMult now) * (last known
+ratio)`. Sampled via an unconditional one-frame-back cache, captured synchronously by
+`CaptureExitPose()` at the true `sightedStateExit` instant — not gated on `IsADSActive()`, which
+is this mod's own flag and re-arms one deferred task-frame *after* the engine has already
+reverted to hip-fire speed, so a live sample gated on it would grab the already-reverted value.
 
-**Stability-gated capture:** releasing the forward-move key right at `sightedStateExit` means
-the engine's own movement speed is mid-deceleration at that instant, so a plain one-frame-back
-snapshot can bake in a real transient low reading. `s_lastFrameStableNaturalMovementSpeed`
-only updates while the frame-to-frame rate of change of the raw value stays below
-`kAimSpeedStableRateThreshold = 40.0f` (movementSpeed units/sec, chosen with margin between
-observed steady-state noise and genuine deceleration rates) — it freezes through any transient
-rather than blending partway toward it. `s_lastKnownAimSpeedRatio` starts at a reasonable
-default (160, mid-range of the observed ratio) rather than 0, and is never reset — it's a
-general "how much does aiming reduce this player's speed" fact that should persist across
-weapon swaps/resets.
+**Stability-gated capture:** releasing the forward-move key right at `sightedStateExit` can bake
+in a transient low reading. `s_lastFrameStableNaturalMovementSpeed` only updates while the
+frame-to-frame rate of change stays below `kAimSpeedStableRateThreshold = 40.0f`, freezing through
+any transient rather than blending toward it. `s_lastKnownAimSpeedRatio` starts at a reasonable
+default (160) rather than 0 and is never reset — a general "how much does aiming reduce this
+player's speed" fact that persists across weapon swaps.
 
-**Floor safeguard:** precise timing between the forward-key release and a reload-input press
-can still occasionally slip a near-zero ceiling past the stability gate, so
-`kMinValidAimSpeedCeiling = 28.0f` rejects any ceiling below this floor outright, falling back
-to the last ceiling that did clear it instead of skipping the clamp entirely (which would
-silently disable the feature for that reload). Persists across holds like the ratio, for the
-same reason.
+**Floor safeguard:** precise timing can still slip a near-zero ceiling past the stability gate, so
+`kMinValidAimSpeedCeiling = 28.0f` rejects any ceiling below this floor, falling back to the last
+ceiling that did clear it rather than skipping the clamp entirely.
 
 ### Pose-capture timing (Begin/End/CaptureExitPose)
 
@@ -2224,26 +2100,22 @@ look; it's a testing knob only.
 
 ### Hexagonal bokeh blur: technique selection
 
-A genuine hexagonal bokeh filter (John White / Colin Barre-Brisebois, SIGGRAPH 2011; shipped
-in Battlefield 3), the series' improved 2-pass version. Two other approaches were rejected
-first: a single-pass Poisson disc kernel (a fixed tap count over a large radius reads
-grainy), and a downsampled level chain — first a GPU mip chain (blocky, since box filters
-don't converge to round), then Dual Kawase (fixes the boxiness but converges toward a
-Gaussian smear and reads pixelated from interpolating between coarse levels). The hex filter
-runs at full resolution with a continuous per-pixel radius and its three 120°-spaced
-directional averages form an actual hexagonal aperture rather than a Gaussian falloff.
+A genuine hexagonal bokeh filter (John White / Colin Barre-Brisebois, SIGGRAPH 2011, as shipped in
+Battlefield 3), the series' improved 2-pass version. Two other approaches were rejected first: a
+single-pass Poisson disc kernel (reads grainy at a large radius), and a downsampled level chain —
+a GPU mip chain (blocky, box filters don't converge to round), then Dual Kawase (fixes the
+boxiness but converges toward a Gaussian smear and reads pixelated). The hex filter runs at full
+resolution with a continuous per-pixel radius; its three 120°-spaced directional averages form an
+actual hexagonal aperture rather than a Gaussian falloff.
 
-`VerticalDiagonalPS` computes the vertical/diagonal directional averages off the dilated
-source (reference Pass 1); `ViewmodelDoF.hlsl`'s `PSMain` re-blurs those into two rhombi and
-averages them into the final hexagon (reference Pass 2). The reference's half-sample-offset
-artifact fix (avoiding a double-bright seam where rhombi overlap) is applied as an equivalent
-nudge on this kernel's centered/symmetric span. Each tap is weighted by its own alpha (its own
-CoC) — the "scatter as gather" trick that stops a sharp texel bleeding into a blurred
-neighbor; an earlier floor-clamp on this weight was a local deviation, since removed to match
-the reference exactly. Sampling is deliberately not filtered by gun-vs-world classification or
-reweighted by brightness (both tried and rejected — they read as content-aware inpainting and
-oversaturated bokeh respectively); a real lens just averages everything in its circle of
-confusion by CoC weight.
+`VerticalDiagonalPS` computes the vertical/diagonal directional averages off the dilated source
+(reference Pass 1); `ViewmodelDoF.hlsl`'s `PSMain` re-blurs those into two rhombi and averages
+them into the final hexagon (reference Pass 2), including the reference's half-sample-offset fix
+for the double-bright seam where rhombi overlap. Each tap is weighted by its own CoC (the "scatter
+as gather" trick that stops a sharp texel bleeding into a blurred neighbor — an earlier floor-clamp
+on this weight was removed to match the reference exactly). Sampling is deliberately not filtered
+by gun-vs-world classification or reweighted by brightness (both tried and rejected — they read as
+content-aware inpainting and oversaturated bokeh respectively).
 
 ### CoC silhouette dilation: distance-attenuated, not a flat max window
 
@@ -2264,11 +2136,11 @@ user-tunable blur radius exceeded it.
 Composites at Present time — the only mechanism that has reliably shown up on screen. A plain
 Present hook composited after UI was already baked in, blurring UI too. A pre-UI snapshot via
 `IMenu::PreDisplay` captured too early (before tonemap/color-grade/bloom), so the diff was
-dominated by post-processing instead of UI. Seven separate attempts to write the composite
-into the game's own mid-pipeline render targets (varying hook point and target index) all
-produced zero visible result, even for a trivial solid-color clear — the failure was in the
-write mechanism itself, never isolated further. The current version keeps Present-time
-writing but sources its blur from a read-only capture taken earlier in the frame — see "UI
+dominated by post-processing instead of UI. Seven separate attempts to write the composite into
+the game's own mid-pipeline render targets all produced zero visible result, even for a trivial
+solid-color clear — the failure was in the write mechanism itself, never isolated further. The
+current version keeps Present-time writing but sources its blur from a read-only capture taken
+earlier in the frame — see "UI
 mask" below for how that capture evolved.
 
 ### Reticle exclusion: GPU draw-call identification, not geometric projection
@@ -2292,66 +2164,39 @@ vendored CommonLibF4 fork.
 
 Once identified, the draw is replayed TWICE more — into a pair of isolated off-screen render
 targets, `s_reticleIsolatedBlackTex` (cleared to solid black) and `s_reticleIsolatedWhiteTex`
-(cleared to solid white) — instead of the ORIGINAL "diff the live scene buffer before/after this
-draw" approach (still present in old copies of this file/log history) — see the RESOLVED entries
-below for why that changed and DCCStudios/MagnaScopes' `hooking.cpp`
-(`BeginAutomaticSTSReticleLayerCapture`/`ApplyAutomaticSTSReticleColorSuppression`) for the
-technique this was ported from. A single black-background capture is not enough on its own — see
-the "crosshair/red-dot" RESOLVED entry below — so both HLSL files' `RawReticleTouchedAny` OR two
-signals: non-zero in the black capture (catches additively-blended content, e.g. a bright red-dot
-sight), and reconstructed alpha `1 - (white_result - black_result)` from the black/white pair
-(catches ordinary alpha-blended content of any color, including black — a common scope-crosshair
-color). The real, authored draw is then performed completely unmodified (into whatever render
-target was actually bound, saved/restored verbatim around the two redirected replays) so the
-reticle still renders normally on screen either way. Multiple reticle sub-meshes in one frame are
-unioned for free: only the first matching draw each frame clears the isolated buffers, so later
-matches accumulate into them via ordinary blending.
+(cleared to solid white) — ported from DCCStudios/MagnaScopes' own
+`BeginAutomaticSTSReticleLayerCapture`/`ApplyAutomaticSTSReticleColorSuppression`, replacing an
+earlier "diff the live scene buffer before/after this draw" approach (see the RESOLVED entries
+below). A single black-background capture alone can't distinguish "nothing drawn" from "dark
+content alpha-blended" (see the crosshair/red-dot RESOLVED entry below), so both HLSL files' OR
+two signals: non-zero in the black capture (catches additive content like a red-dot sight), and
+reconstructed alpha `1 - (white_result - black_result)` from the black/white pair (catches
+ordinary alpha-blended content of any color). The real, authored draw is then performed
+unmodified so the reticle still renders normally. Multiple reticle sub-meshes in one frame union
+for free: only the first matching draw each frame clears the isolated buffers.
 
 ### RESOLVED: reticle mask broke under a DLAA-style temporal upscaler; before/after diffing replaced entirely
 
-The original mechanism (still described in older revisions of this doc) diffed the *live scene
-color render target* before and after the reticle's draw call, the same before/after-diff
-technique `HookedImageSpaceRenderMenus` uses for UI. That broke specifically under jarari/fo4test's
-"Native AA" (its own DLAA-equivalent) — `kDebugVisualizeMode` 4 showed nearly the entire screen as
-"touched," with only the reticle's own geometry reading as untouched (visually inverted from a
-correct mask, not just imprecise), while every other tested configuration (no upscaler, and
-fo4test's DRS-scaled Quality/Balanced/etc. ratios) worked correctly.
+The original mechanism diffed the *live scene color render target* before and after the reticle's
+draw call (the same technique `HookedImageSpaceRenderMenus` uses for UI). That broke specifically
+under jarari/fo4test's "Native AA": the mask inverted (touched vs. untouched) with only the
+reticle's own geometry reading as untouched. Extensive D3D11-hook-based investigation found no
+D3D11-visible cause, and RenderDoc couldn't be used to dig further — loading it in-process makes
+NVIDIA's NGX runtime silently disable DLSS/DLAA. A screenshot of the broken mask showed thin black
+curves tracing object silhouettes against an otherwise white field — the signature of an
+edge-aware temporal reconstruction diff. Root cause: DLSS's neural evaluation runs as compute work
+on a separate, independently-scheduled D3D12 queue inside Streamline's D3D11-D3D12 bridge,
+invisible to any D3D11 hook and racing with our diff.
 
-Extensive investigation (GPU timestamp queries around the diffed pre/post copies; hooks on every
-plausible D3D11 read/write of the resource — `CopyResource`, `CopySubresourceRegion`, a plain
-`Draw()`, `CSSetUnorderedAccessViews`, all in both directions; checking the resource's
-`D3D11_RESOURCE_MISC_SHARED*` flags; a 5x5 grid diff readback) found **no** D3D11-visible
-mechanism touching the buffer between the two snapshots, and RenderDoc — the obvious next step —
-turned out to be unusable for this specific bug: loading `renderdoc.dll` in-process (even via the
-"in-application API" technique, which avoids the crash-on-attach that external RenderDoc injection
-causes under Streamline) makes NVIDIA's NGX runtime silently disable DLSS/DLAA entirely, evidently
-via its own separate anti-tamper detection — unrelated to the `AllowUnsupportedVendorExtensions`
-capture option, which only prevents the *device* from being torn down once NvAPI calls route
-through RenderDoc, and confirmed to happen even with zero captures ever triggered.
+**Fix**: stop diffing the live scene buffer at all. Replaced with the isolated-redirect-capture
+mechanism described above (ported from DCCStudios/MagnaScopes). Since the isolated capture
+textures are never touched by Streamline, there's nothing for its temporal pass to race against.
 
-A screenshot of the broken mask (mode 4, DLAA active) showed the actual smoking gun: thin black
-curves tracing object silhouettes (foliage, terrain edges) against an otherwise white field — the
-signature of an *edge-aware temporal reconstruction* diff (edges stay stable between two temporal
-samples, reading as unchanged/black; flat regions shift more under AI-driven temporal blending,
-reading as changed/white). This points at DLSS's actual neural evaluation running as compute work
-on a separate, independently-scheduled D3D12 command queue inside Streamline's D3D11-D3D12 bridge —
-invisible to any D3D11 hook, explaining every negative result above, and consistent with the bug's
-intermittent character (a race between two asynchronously-scheduled GPU queues, not a deterministic
-ordering issue tied to which draw call gets diffed).
-
-**Fix**: stop diffing the live scene buffer at all. See the "GPU draw-call identification" section
-above for the isolated-redirect-capture mechanism this was replaced with, ported directly from
-DCCStudios/MagnaScopes' own reticle-compositing technique (confirmed by reading MagnaScopes'
-actual source). Since the isolated capture textures are never tagged to or touched by Streamline —
-DLSS has no idea they exist — there is nothing for its temporal reconstruction pass to race
-against, regardless of which upscale mode (or none) is active.
-
-Note this does NOT retire the DRS sub-rect UV remap in `ReticleTouched`/`RawReticleTouchedAny`
-(`uv * g_viewParams.zw` in both HLSL files, the same `RenderTargetManagerShim`-sourced ratio used
-for `SceneDepth`): the isolated textures are still sized to whatever the reticle draw's bound
-target actually was at capture time, which is the DRS-scaled internal resolution under fo4test's
-Quality/Balanced/etc. ratios, while the composite shader samples them at full output resolution.
-The capture *mechanism* changed; the sub-rect risk on its *size* did not.
+This does NOT retire the DRS sub-rect UV remap in `ReticleTouched`/`RawReticleTouchedAny`
+(`uv * g_viewParams.zw`, the same `RenderTargetManagerShim`-sourced ratio used for `SceneDepth`):
+the isolated textures are still sized to the reticle draw's bound target at capture time (the
+DRS-scaled internal resolution), while the composite shader samples them at full output
+resolution. The capture *mechanism* changed; the sub-rect risk on its *size* did not.
 
 ### RESOLVED: `DrawIndexed` hook silently reverted on some machines
 
@@ -2416,152 +2261,84 @@ texel, so a resolution mismatch between the two never needed a shader change.
 After the depth-identification and `OMSetRenderTargets`-hook fixes above, the blur and the
 depth-dependent debug-visualize modes (mask/fade-gradient) still rendered correctly-shaped but
 confined to a small region in the screen's upper-left corner — sized like the upscaler's internal
-render resolution, not the true 1920x1080 output. Overlay diagnostics ruled out a
-resolution-tracking bug at the C++ level: both "Depth resolution" and "Backbuffer resolution"
-correctly read 1920x1080, and the composite viewport (`vp.Width/Height`) is computed from that
-same backbuffer size.
+render resolution, not the true output resolution. "Depth resolution" and "Backbuffer resolution"
+both read correctly in the overlay, ruling out a resolution-tracking bug at the C++ level. The UI
+diff mask and reticle diff mask debug-visualize modes — which never touch `SceneDepth` — rendered
+correctly full-screen throughout, isolating the cause to `SceneDepth`'s content specifically.
 
-First hypothesis (WRONG, but harmless and kept): this file never explicitly bound its own
-`ID3D11RasterizerState` for any draw, relying entirely on whatever the game/another mod last had
-bound — including scissor state, which is independent of the viewport in D3D11. Fixed by creating
-one `ID3D11RasterizerState` (`ScissorEnable = FALSE`) and binding it via `RSSetState` in both draw
-blocks. This did NOT fix the symptom, confirming the confinement wasn't a rasterizer-state issue
-on our own draws — it's kept anyway as reasonable defensive practice (the same "never trust
-inherited fixed-function state" lesson `EnsureShaders()`'s opaque-blend-state comment already
-documents), since binding an explicit rasterizer state costs nothing and rules out a real class of
-bug.
+CONFIRMED root cause: a DRS-style upscaler allocates its depth buffer at max (output) resolution
+but the 3D pass only ever WRITES a top-left sub-rectangle matching the CURRENT internal render
+resolution — color gets a dedicated late-stage upscale pass, but nothing upscales depth the same
+way (it's an internal TAA/reconstruction aid, discarded after use). So `s_lastMainDSVTex`'s
+`GetDesc()` dimensions describe the *allocation*, not the *valid content region* — full-screen UV
+sampling against it reads stale/cleared depth outside the small corner where the 3D pass actually
+wrote, so viewmodel/world classification only ever finds "viewmodel" pixels within that corner.
 
-Disambiguating diagnostic: the UI diff mask and reticle diff mask debug-visualize modes — which
-never touch `SceneDepth`, only render-target snapshots taken mid-frame around UI/reticle draws —
-rendered correctly full-screen the whole time. Only the modes and the blur that depend on
-`SceneDepth` were confined. That isolates the actual root cause to `SceneDepth`'s content
-specifically, not anything about how this file issues its own draws.
+Two D3D11-hook-based fix attempts were tried and abandoned: (1) `CopySubresourceRegion`-ing just
+the sub-rectangle out of the oversized DSV — this silently wrote nothing (the destination stayed
+zero-initialized), making every pixel read as near-zero depth; (2) tracking the actual internal
+viewport via a new `RSSetViewports` hook and remapping sampling UV by it — form-correct, but the
+depth resource is bound with more than one viewport per frame (the low-res geometry pass, plus at
+least one later full-resolution pass), and "last/smallest viewport wins" heuristics kept latching
+onto the wrong one.
 
-CONFIRMED root cause: a DRS-style upscaler evidently allocates its depth buffer at max (output)
-resolution — for compatibility/to avoid reallocating on a resolution change — but the 3D pass only
-ever WRITES a top-left sub-rectangle of it matching the CURRENT internal render resolution. Color
-gets a dedicated late-stage upscale pass that fills the whole backbuffer, but nothing upscales
-depth the same way (nothing downstream needs it at output resolution — it's an internal aid for
-TAA/reconstruction, discarded after use). So `s_lastMainDSVTex`'s own `GetDesc()` dimensions
-(1920x1080) describe the *allocation*, not the *valid content region* — sampling `SceneDepth` via
-full-screen UV against that oversized allocation reads mostly stale/cleared depth (classified
-"world," e.g. far-plane) outside the small corner where the real 3D pass actually wrote, so the
-per-pixel viewmodel/world classification (`ViewmodelDoFPrep.hlsl`) only ever finds "viewmodel"
-pixels — and therefore only ever applies blur — within that corner.
-
-Two D3D11-hook-based attempts at fixing this were tried and abandoned before the actual fix, each
-worth remembering as a category of mistake to avoid repeating: (1) resizing `s_sceneDepthTex` to a
-tracked viewport's size and `CopySubresourceRegion`-ing only that sub-rectangle out of the
-oversized DSV — this made EVERY pixel read as near/zero depth (the box copy silently wrote
-nothing, leaving the destination at its zero-initialized creation state; `CopySubresourceRegion`
-returns `void`, so this kind of failure is invisible without the D3D11 debug layer); (2) tracking
-the actual internal-render viewport via a new `RSSetViewports` MinHook correlated against the
-best-area DSV candidate, then remapping `SceneDepth` sampling UV by it in both HLSL shaders — this
-got form-correct (UV remap is genuinely the right shape of fix for this problem) but the *value*
-being tracked was wrong, because the depth resource gets bound with more than one viewport per
-frame (the real low-res geometry pass, but also at least one later full-output-resolution pass
-touching the same resource) and "last/smallest viewport wins" heuristics over raw D3D11 hook data
-kept latching onto the wrong one across two separate attempts.
-
-ACTUAL fix: stop reverse-engineering the ratio from D3D11 state entirely and read it from the
-engine directly. FO4 has its own native Dynamic Resolution Scaling mechanism, exposed via
+**Actual fix**: stop reverse-engineering the ratio from D3D11 state and read it from the engine
+directly. FO4 has its own native Dynamic Resolution Scaling mechanism, exposed via
 `RE::BSGraphics::RenderTargetManager::GetDynamicWidthRatio()`/`GetDynamicHeightRatio()` — not
-covered by this project's vendored (Ryan-rsm-McKenzie) CommonLibF4, so shimmed as a raw offset per
-the "Unwrapped-type shims" convention (top-level CLAUDE.md), the same way `SkyShim.h` covers
-`RE::Sky`. The singleton `REL::ID` and the pre-NG (`og`) struct offsets (`RenderTargetManagerShim`
-in `ViewmodelDoFShader.cpp`: singleton `REL::ID{1508457}`, `widthRatio` at `+0xF88`, `heightRatio`
-at `+0xF8C`) were cross-confirmed against `fallout4-community-shaders`' own vendored (Dear-Modding-
-FO4) CommonLibF4 fork (`RE/B/BSGraphics.h`), which has full struct coverage including the exact
-per-build-variant offset table this project's fork lacks; `1508457` was independently verified to
-resolve against this project's own OG Address Library database (`version-1-10-163-0.bin`) before
-use. jarari/fo4test's "upscaler" evidently rides this same vanilla engine mechanism rather than a
-bespoke one — reading it directly replaces the entire viewport-tracking heuristic (the
-`RSSetViewports` MinHook, `s_currentBoundDSVTex`, and all `s_dsvCandidateViewport*`/
-`s_lastMainDSVViewport*` state) with two authoritative float reads per frame, and is far more
-robust than trying to infer the same ratio from ad-hoc D3D11 call observation. `SceneDepth` is
-still copied/reduced at its full (oversized) allocation size exactly as established above — only
-the UV remap's scale source changed, now computed directly from this ratio. No offset is needed
-(DRS is always top-left-anchored), so the remap reuses `ConstantBufferData::viewParams.zw`
-(previously unused) rather than adding a dedicated cbuffer field — an earlier version carried a
-separate `depthUVParams` float4 with an always-`(0,0)` offset half, simplified away once the
-offset was confirmed to never be anything else.
+covered by this project's vendored CommonLibF4, so shimmed as a raw offset per the "Unwrapped-type
+shims" convention (top-level CLAUDE.md). Singleton and offsets (`RenderTargetManagerShim` in
+`ViewmodelDoFShader.cpp`: `REL::ID{1508457}`, `widthRatio` at `+0xF88`, `heightRatio` at `+0xF8C`)
+were cross-confirmed against `fallout4-community-shaders`' vendored (Dear-Modding-FO4) CommonLibF4
+fork and independently verified against this project's own Address Library database. jarari/fo4test's
+upscaler evidently rides this same vanilla engine mechanism — reading it directly replaces the
+entire viewport-tracking heuristic with two authoritative float reads per frame. `SceneDepth` is
+still copied/reduced at its full (oversized) allocation size; only the UV remap's scale source
+changed. No offset is needed (DRS is always top-left-anchored), so the remap reuses
+`ConstantBufferData::viewParams.zw` rather than a dedicated cbuffer field.
 
 ### RESOLVED: `RenderTargetManagerShim` wild-pointer crash (one indirection level too many)
 
-The shim above initially crashed repeatedly and reproducibly at the very first frame the DoF
-pipeline fully engaged (right after `EnsureShaders()`'s one-time "shaders ready" log line — the
-first frame `RenderFrame()` ever reached that far). No crash logger was installed, so only a raw
-unhandled-exception popup was available; it named a totally unrelated vanilla symbol
-(`Fallout4.exe+offset`, `BSFixedString::QString`) nowhere near this code — consistent with a
-non-stack-walking popup naively computing "nearest symbol in Fallout4.exe's own table" for a RIP
-that was actually inside `GunsAreHeavy.dll`, not genuine evidence the crash was unrelated. Disabling
-the plugin entirely made the crash stop, confirming it regardless of the misleading symbol name.
-
-Root cause: `GetDynamicResolutionRatios()` used `REL::Relocation<void**> s_ptr{...}; auto* manager
-= *s_ptr;` — the shape documented in the top-level CLAUDE.md for "a global variable that holds a
-*pointer*" (`s_ptr_1stPersonCamera`'s pattern). But per this project's own `REL::Relocation<T>::
-get()` (`extern/CommonLibF4/CommonLibF4/include/REL/Relocation.h`: `reinterpret_cast<value_type>
-(_impl)` — a cast of the resolved address itself, no memory read) and `fallout4-community-shaders`'
-matching single-pointer usage (`Relocation<RenderTargetManager*>{ID}.get()`), the
-`RenderTargetManager` instance is a static object embedded directly AT the resolved address — one
-level of indirection, not two. The extra dereference read the object's own first 8 bytes,
-misinterpreted whatever bit pattern happened to be there (ordinary struct field data, not a
-pointer) as a pointer, and read `+0xF88`/`+0xF8C` off that wild address — a near-guaranteed
-access violation on a non-canonical or unmapped address the very first time the code path ran.
+The shim crashed reproducibly on the first frame the DoF pipeline fully engaged. Root cause:
+`GetDynamicResolutionRatios()` used `REL::Relocation<void**> s_ptr{...}; auto* manager = *s_ptr;`
+— the shape this codebase normally uses for "a global variable that holds a pointer"
+(`s_ptr_1stPersonCamera`'s pattern). But `RenderTargetManager` is a static object embedded
+directly AT the resolved address (confirmed against `fallout4-community-shaders`' matching
+single-pointer usage) — one level of indirection, not two. The extra dereference read the
+object's own first 8 bytes as a bogus pointer and then read `+0xF88`/`+0xF8C` off that wild
+address, an access violation almost every time.
 
 Fixed by matching Community Shaders' exact shape: `REL::Relocation<void*> s_ptr{...}; auto*
-manager = s_ptr.get();` (single pointer, `.get()`, no dereference) — the resolved address directly
-IS the manager's location; only the later `+0xF88`/`+0xF8C` reads touch real memory. General
-lesson: when porting a REL::Relocation-based accessor from another project, match its template's
-pointer arity exactly rather than pattern-matching against a different existing convention in this
-file that happens to look similar — the two shapes (address-of-a-pointer-variable vs.
-address-of-the-object-itself) are both common in this codebase and easy to conflate.
+manager = s_ptr.get();` (single pointer, no dereference) — the resolved address directly IS the
+manager's location. General lesson: when porting a `REL::Relocation`-based accessor from another
+project, match its template's pointer arity exactly rather than pattern-matching against a
+different existing convention in this file that happens to look similar.
 
 ### KNOWN LIMITATION: black rectangle with jarari/fo4test's upscaler + ENB together
 
-With both jarari/fo4test's upscaling/frame-gen and ENB active at once, the composite draws a
-solid black rectangle sized to the upscaler's internal render resolution in the screen's
-upper-left corner — for the blur AND every debug-visualize mode, including the UI/reticle diff
-modes that don't touch depth at all (ruling out anything depth-specific; this is a different,
-unrelated failure mode from the depth-buffer sections above). Each combination alone works: fo4test
-alone (once the depth-identification and DRS-ratio fixes above landed) and ENB alone both render
-correctly; only the three-way combination with GunsAreHeavy breaks.
+With both jarari/fo4test's upscaling/frame-gen and ENB active at once, the composite draws a solid
+black rectangle sized to the upscaler's internal render resolution in the screen's upper-left
+corner — for the blur AND every debug-visualize mode, including the UI/reticle diff modes that
+don't touch depth (a different, unrelated failure mode from the depth-buffer sections above). Each
+tool alone works correctly; only the three-way combination with GunsAreHeavy breaks.
 
-Root cause (from reading fo4test's actual source, `jarari/fo4test` on GitHub — not guessed):
-fo4test does not simply present the DX11 backbuffer. It creates its own **D3D12 proxy swapchain**:
-the real 3D scene renders in DX11, then gets captured and pushed through a separate DX12
-upscale/frame-generation pipeline for final display. A dedicated `D3D12UIComposite.cpp` composites
-DX11-rendered content (the game's own UI, and any third-party DX11 overlay) onto that DX12 output
-via a before/after diff of the DX11 buffer taken around the game's UI-drawing window — any pixel
-that changed between the two snapshots (`coverage = max(alpha, rgbMax, luma)` on the "after"
-capture) gets blended onto the DX12-upscaled 3D scene as if it were a UI element.
+Root cause (confirmed by reading fo4test's source, `jarari/fo4test` on GitHub): fo4test renders
+the real 3D scene in DX11, then pushes it through its own D3D12 proxy swapchain for
+upscale/frame-generation. Its `D3D12UIComposite.cpp` composites DX11-rendered content (game UI,
+third-party overlays) onto that DX12 output via a before/after diff of the DX11 buffer taken
+around the game's UI-drawing window. `SceneColor` reads back black at our composite time under
+this exact combination, meaning our capture runs before fo4test has populated that DX11-side
+buffer for the cycle — our subsequent opaque-black write then gets picked up by fo4test's
+diff-compositor as "new content" and blended onto the upscaled 3D scene at internal resolution,
+producing the observed rectangle. ENB's own `d3d11.dll` proxying most likely shifts *when*
+fo4test's hooks install relative to GunsAreHeavy's, which is why adding ENB is what breaks an
+otherwise-working fo4test-alone setup.
 
-This composite draws at Present time via `s_swapChain->GetBuffer(0)` on whatever `IDXGISwapChain`
-the exe-internal device-creation hook (`Install()`, non-overlay builds) or `AttachExternalDevice`
-(overlay builds, via `DebugOverlay.cpp`) handed it — which, once fo4test is in the chain, is
-fo4test's own proxy object. `SceneColor` reads back black at composite time under this exact
-combination (confirmed via a since-removed raw-passthrough debug mode), meaning our capture happens
-before fo4test has actually populated that DX11-side buffer with the real frame for this cycle —
-our subsequent opaque-black full-screen write then gets picked up by fo4test's diff-compositor as
-"new content since its pre-UI snapshot" and faithfully blended onto the correctly-upscaled 3D scene
-beneath it, at DX11-buffer (internal) resolution — exactly the observed rectangle.
-
-ENB's own `d3d11.dll` proxying most likely shifts *when* fo4test's device-creation/Present hooks get
-installed relative to GunsAreHeavy's, flipping which mod's `Present` hook ends up outermost in the
-chain and therefore where our draw lands relative to fo4test's own "baseColor" 3D-scene capture —
-explaining why adding ENB specifically is what breaks an otherwise-working fo4test-alone setup.
-
-**Not fixed, and not expected to be fixable from this side without fo4test's cooperation or deep,
-empirical (RenderDoc-based) investigation of the live hook chain under this exact combination** —
-it depends on hook-installation ordering across three independent D3D11/DXGI-hooking codebases
-(GunsAreHeavy, ENB, fo4test), not anything this file's own compositing logic controls. A
-Present-time-write-that-reads-back-black "guard" (skip compositing that frame if `SceneColor`
-reads suspiciously blank) was considered and deliberately NOT added: the visible black rectangle is
-actually a more useful failure mode than a silent no-op, since it gives the user an obvious signal
-to either change their upscaling setup or disable this shader (`ViewmodelDoFShader::kEnabled`),
-rather than an effect that's mysteriously just not there. Mitigation: don't combine ENB with an
-upscaler that uses this kind of DX12-interop/diff-compositing architecture while this shader is
-enabled, or disable the shader for that combination.
+**Not fixed, and not expected to be fixable from this side** — it depends on hook-installation
+ordering across three independent D3D11/DXGI-hooking codebases, not anything this file's own
+compositing logic controls. A "skip compositing if `SceneColor` reads blank" guard was considered
+and deliberately not added: the visible black rectangle is a more useful failure signal than a
+silent no-op. Mitigation: don't combine ENB with this class of upscaler while the shader is
+enabled, or disable it (`ViewmodelDoFShader::kEnabled`) for that combination.
 
 ### Behavioral parity with the legacy IMOD-based blur
 
@@ -2655,50 +2432,28 @@ CoC back into a reticle pixel from a neighbor despite Prep zeroing its own radiu
 
 The original before/after live-scene diffing mechanism broke under MagnaScopes' "Automatic STS
 Scopes": MagnaScopes' own hook intercepted the reticle draw first and rebound the render target to
-a private capture texture before this mod's hook ever saw the call, so the diff compared an
-off-screen texture composited to the real screen later via an unrelated draw that never matched
-the reticle's own buffers. The original fix was a MinHook on `PSSetShaderResources` watching for a
-later draw reading back that redirected resource, gated on the candidate being the swapchain's own
-backbuffer — three earlier variants of that watcher (preferring the temporally-last match; tracking
-render-target-rebind "generations"; classifying against a tracked "confirmed main scene color"
-resource) were tried and rejected first, each breaking a different way.
+a private capture texture before this mod's hook ever saw the call, so the diff compared buffers
+that never matched. Several `PSSetShaderResources`-watcher variants were tried to catch the
+redirected resource and rejected, each breaking a different way.
 
-When the before/after diffing was replaced by the single-black-background isolated-redirect-capture
-mechanism (see "GPU draw-call identification" above), a *different*, single-color-background bug
-surfaced: on a hunting rifle whose scope reticle is a crosshair plus a separately-drawn red-dot
-sub-mesh, only the red dot got masked — the crosshair (drawn as ordinary black-and-alpha-blended
-geometry) read back indistinguishable from "nothing drawn" against the black-cleared capture
-background, since alpha-blending black onto black is still black. This was initially
-misdiagnosed as a MagnaScopes-interception problem (the reasoning: MagnaScopes intercepts specific
-reticle sub-meshes it recognizes via its own `hooking.cpp`, redirecting them through its own
-black/white-capture-then-color-suppressed-replay sequence to composite them as a separate sharp
-overlay; since this mod's own redirect replay re-enters MagnaScopes' hook and can't be told apart
-from the original call, the theory was that suppressed sub-meshes were reading back solid black in
-our capture too). A `PSSetShaderResources`-watcher hybrid was built to also redirect-capture
-MagnaScopes' own composite draw and union the two masks — but this REGRESSED the DLAA case back to
-a full-white mask (the watcher's backbuffer-identity gate produced false positives, most likely
-another system also reading the shared scene-color resource via `PSSetShaderResources` on that
-upscale path) and STILL didn't fix the crosshair: it failed identically with MagnaScopes completely
-inactive, disproving the interception theory outright. Removed entirely — see the "GPU draw-call
-identification" section above, which describes the mechanism that replaced it.
+When before/after diffing was replaced by the single-black-background isolated-redirect-capture
+mechanism (see "GPU draw-call identification" above), a *different* bug surfaced: on a hunting
+rifle whose scope reticle is a crosshair plus a separately-drawn red-dot sub-mesh, only the red
+dot got masked. This was initially misdiagnosed as a MagnaScopes-interception problem and a
+`PSSetShaderResources`-watcher hybrid was built to compensate — it regressed the DLAA case and
+still didn't fix the crosshair, disproving the interception theory: the bug reproduced identically
+with MagnaScopes completely inactive. Removed entirely.
 
-**Actual root cause**: a single black-background capture cannot distinguish "nothing was drawn
+**Actual root cause**: a single black-background capture can't distinguish "nothing was drawn
 here" from "something dark/black was alpha-blended here" — a property of the capture background
-color, with nothing to do with MagnaScopes at all. Confirmed in-game: the crosshair failed to mask
-with and without MagnaScopes active; only its own color (black, a common scope-crosshair color for
-contrast) made it invisible against a black background.
+color, unrelated to MagnaScopes. The crosshair's own color (black, a common scope-crosshair
+contrast color) made it invisible against a black background.
 
-**Fix**: capture the reticle's draw against BOTH a black and a white background (two isolated
-targets, `s_reticleIsolatedBlackTex`/`s_reticleIsolatedWhiteTex`), reconstructing true alpha
-coverage independent of the reticle's own drawn color — for standard OVER alpha blending,
-`alpha = 1 - (white_result - black_result)` (the background cancels out of the difference exactly
-when alpha=1, and the difference is exactly 1 when alpha=0). This alone reads 0 for additively-blended
-content (e.g. a bright red-dot sight, where white-black=1 regardless of coverage), so it's ORed with
-a plain "non-zero in the black capture" check, which correctly catches additive blending instead
-(additive blending leaves an untouched black background pixel exactly black). Both HLSL files'
-`RawReticleTouchedAny` implement this OR of the two signals. No MagnaScopes-specific mechanism is
-needed at all: the black/white pair is captured for every reticle sub-mesh identically regardless
-of whether MagnaScopes intercepts it, and correctly reconstructs coverage either way.
+**Fix**: capture against BOTH a black and a white background, reconstructing true alpha coverage
+independent of the reticle's own drawn color — the black/white pair and OR-of-two-signals
+mechanism described under "Reticle exclusion" above. No MagnaScopes-specific mechanism is needed
+at all: the black/white pair is captured for every reticle sub-mesh identically regardless of
+whether MagnaScopes intercepts it, and correctly reconstructs coverage either way.
 
 ### RESOLVED: UI mask replaced with `UI::ImageSpace_RenderMenus` before/after diff
 
