@@ -60,20 +60,20 @@ namespace PitchLeveling
         .label = "Minimum Follow Fraction",
         .description = "Percentage of the pitch angle on a given frame that is used to correct the "
             "angle on the weapon. 0 means full leveling, 1 means no leveling",
-        .defaultValue = 0.20f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.35f, .min = 0.0f, .max = 1.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kProximityExcludeGroundRampThreshold{{
         .section = "Pitch Leveling", .group = "Core", .key = "ProximityExcludeGroundRampThreshold",
         .label = "Ground Exclusion Ramp Threshold",
         .description = "Threshold at which the leveling ramp here causes terrain and water to be "
             "excluded from Proximity-based Lowering's raycasting",
-        .defaultValue = 0.10f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.30f, .min = 0.0f, .max = 1.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kSpringK{{
         .section = "Pitch Leveling", .group = "Core", .key = "SpringK",
         .label = "Spring Stiffness",
         .description = "Stiffness of the engagement-blend spring (how fast leveling ramps in/out)",
-        .defaultValue = 80.0f, .min = 1.0f, .max = 1000.0f,
+        .defaultValue = 200.0f, .min = 1.0f, .max = 1000.0f,
         .hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula — see ARCHITECTURE.md#TunableRegistry
     }};
     inline TunableRegistry::GAHTunable<float> kDampingRatio{{

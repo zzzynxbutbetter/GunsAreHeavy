@@ -82,7 +82,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Lowering Spring", .key = "Lower_BaseK",
         .label = "Spring Stiffness",
         .description = "Base stiffness K for the spring used while lowering the weapon, before scaling",
-        .defaultValue = 140.0f, .min = 1.0f, .max = 1000.0f,
+        .defaultValue = 90.0f, .min = 1.0f, .max = 1000.0f,
         .hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula — see ARCHITECTURE.md#TunableRegistry
     }};
     inline TunableRegistry::GAHTunable<float> kLower_DampingRatio{{
@@ -138,7 +138,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Lowering Scaling", .key = "Lower_FatiguePenaltyFrac",
         .label = "Fatigue Penalty",
         .description = "Percentage of stiffness reduction at 0 AP",
-        .defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
         .inlineWithPrevious = true,
     }};
@@ -154,7 +154,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Lowering Scaling", .key = "Lower_StrBonusFrac",
         .label = "Strength Bonus",
         .description = "Percentage of stiffness increase at 10 Strength",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
         .inlineWithPrevious = true,
     }};
@@ -170,7 +170,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Lowering Scaling", .key = "Lower_MovePenaltyFrac",
         .label = "Movement Speed Penalty",
         .description = "Percentage of stiffness reduction at maximum move speed",
-        .defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+        .defaultValue = 0.35f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
     }};
 
     inline TunableRegistry::GAHTunable<bool> kSimLowerCrouch{{
@@ -200,7 +200,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Lowering Scaling", .key = "Lower_PowerArmorBonusFrac",
         .label = "Power Armor Bonus",
         .description = "Percentage of stiffness increase while using power armor",
-        .defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.55f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
         .inlineWithPrevious = true,
     }};
@@ -216,7 +216,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Lowering Scaling", .key = "Lower_ArmConditionPenaltyFrac",
         .label = "Arm Limb Condition Penalty",
         .description = "Percentage of stiffness reduction when both arms are crippled",
-        .defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
         .inlineWithPrevious = true,
     }};
@@ -233,7 +233,7 @@ namespace RelaxedLower
         .label = "Combat Pressure Penalty",
         .description = "Percentage of stiffness reduction at 100% Combat Pressure, so the weapon is "
             "reluctant to lower under fire",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+        .defaultValue = 0.70f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
     }};
 
     // ---- Raising Spring (GunUp) ----
@@ -242,7 +242,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Raising Spring", .key = "Raise_BaseK",
         .label = "Spring Stiffness",
         .description = "Base stiffness K for the spring used while raising the weapon back up, before scaling",
-        .defaultValue = 80.0f, .min = 1.0f, .max = 1000.0f,
+        .defaultValue = 60.0f, .min = 1.0f, .max = 1000.0f,
         .hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula
     }};
     inline TunableRegistry::GAHTunable<float> kRaise_DampingRatio{{
@@ -266,7 +266,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Raising Scaling", .key = "Raise_WeightPenaltyFrac",
         .label = "Weapon Weight Penalty",
         .description = "Percentage of stiffness reduction at maximum equipped weapon weight",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -281,7 +281,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Raising Scaling", .key = "Raise_ArmArmorWeightPenaltyFrac",
         .label = "Arm Armor Weight Penalty",
         .description = "Percentage of stiffness reduction at maximum equipped arm armor weight",
-        .defaultValue = 0.25f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -296,7 +296,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Raising Scaling", .key = "Raise_FatiguePenaltyFrac",
         .label = "Fatigue Penalty",
         .description = "Percentage of stiffness reduction at 0 AP",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.70f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -311,7 +311,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Raising Scaling", .key = "Raise_StrBonusFrac",
         .label = "Strength Bonus",
         .description = "Percentage of stiffness increase at 10 Strength",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -326,7 +326,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Raising Scaling", .key = "Raise_MovePenaltyFrac",
         .label = "Movement Speed Penalty",
         .description = "Percentage of stiffness reduction at maximum move speed",
-        .defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+        .defaultValue = 0.40f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
     }};
 
     inline TunableRegistry::GAHTunable<bool> kSimRaiseCrouch{{
@@ -354,7 +354,7 @@ namespace RelaxedLower
         .section = "Button-Toggled Lowering", .group = "Raising Scaling", .key = "Raise_PowerArmorBonusFrac",
         .label = "Power Armor Bonus",
         .description = "Percentage of stiffness increase while using power armor",
-        .defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -385,7 +385,7 @@ namespace RelaxedLower
         .label = "Combat Pressure Bonus",
         .description = "Percentage of stiffness increase at 100% Combat Pressure, so the weapon "
             "snaps back up when danger is near",
-        .defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.90f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier
         .inlineWithPrevious = true,
     }};

@@ -47,21 +47,21 @@ namespace FatigueOscillator
 		.section = "Fatigue Sway", .group = "Core", .key = "FreqRoll",
 		.label = "Roll Frequency",
 		.description = "Frequency for the roll oscillator",
-		.defaultValue = 0.52f, .min = 0.01f, .max = 2.00f,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 2.00f,
 		.hardMin = -1000.0f, .hardMax = 1000.0f, // std::fmod(Inf, 1.0f) = NaN — keep finite
 	}};
 	inline TunableRegistry::GAHTunable<float> kFreqPitch{{
 		.section = "Fatigue Sway", .group = "Core", .key = "FreqPitch",
 		.label = "Pitch Frequency",
 		.description = "Frequency for the pitch oscillator",
-		.defaultValue = 0.31f, .min = 0.01f, .max = 2.00f,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 2.00f,
 		.hardMin = -1000.0f, .hardMax = 1000.0f, // std::fmod(Inf, 1.0f) = NaN — keep finite
 	}};
 	inline TunableRegistry::GAHTunable<float> kFreqYaw{{
 		.section = "Fatigue Sway", .group = "Core", .key = "FreqYaw",
 		.label = "Yaw Frequency",
 		.description = "Frequency for the yaw oscillator",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 2.00f,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 2.00f,
 		.hardMin = -1000.0f, .hardMax = 1000.0f, // std::fmod(Inf, 1.0f) = NaN — keep finite
 	}};
 	inline TunableRegistry::GAHTunable<float> kBreathSpeedCalm{{
@@ -69,14 +69,14 @@ namespace FatigueOscillator
 		.label = "Calm Breathing Rate",
 		.description = "Breathing rate at full AP. Box-style breathing that simulates inhale, "
 			"hold, exhale, hold",
-		.defaultValue = 0.48f, .min = 0.01f, .max = 2.00f,
+		.defaultValue = 0.30f, .min = 0.01f, .max = 2.00f,
 		.hardMin = -1000.0f, .hardMax = 1000.0f, // feeds freq*speedMult into std::fmod — keep finite
 	}};
 	inline TunableRegistry::GAHTunable<float> kBreathSpeedExhausted{{
 		.section = "Fatigue Sway", .group = "Core", .key = "BreathSpeedExhausted",
 		.label = "Exhausted Breathing Rate",
 		.description = "Breathing rate at 0 AP. Sine-like breathing that simulates panting",
-		.defaultValue = 1.53f, .min = 0.01f, .max = 2.00f,
+		.defaultValue = 1.65f, .min = 0.01f, .max = 2.00f,
 		.hardMin = -1000.0f, .hardMax = 1000.0f, // feeds freq*speedMult into std::fmod — keep finite
 	}};
 
@@ -84,26 +84,26 @@ namespace FatigueOscillator
 		.section = "Fatigue Sway", .group = "Core", .key = "MaxSwayRollDeg",
 		.label = "Maximum Roll",
 		.description = "Maximum roll angle in degrees that the weapon can sway in",
-		.defaultValue = 0.69f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 1.2f, .min = 0.01f, .max = 10.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxSwayPitchDeg{{
 		.section = "Fatigue Sway", .group = "Core", .key = "MaxSwayPitchDeg",
 		.label = "Maximum Pitch",
 		.description = "Maximum pitch angle in degrees that the weapon can sway in",
-		.defaultValue = 0.98f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 1.6f, .min = 0.01f, .max = 10.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxSwayYawDeg{{
 		.section = "Fatigue Sway", .group = "Core", .key = "MaxSwayYawDeg",
 		.label = "Maximum Yaw",
 		.description = "Maximum yaw angle in degrees that the weapon can sway in",
-		.defaultValue = 0.86f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 2.0f, .min = 0.01f, .max = 10.0f,
 	}};
 
 	inline TunableRegistry::GAHTunable<float> kSwayFloor{{
 		.section = "Fatigue Sway", .group = "Core", .key = "SwayFloor",
 		.label = "Sway Amplitude Floor",
 		.description = "Minimum possible sway magnitude",
-		.defaultValue = 0.25f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.65f, .min = 0.01f, .max = 1.00f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kBlendInSpeed{{
 		.section = "Fatigue Sway", .group = "Core", .key = "BlendInSpeed",
@@ -139,7 +139,7 @@ namespace FatigueOscillator
 		.section = "Fatigue Sway", .group = "Scaling", .key = "SwaySpeedPenaltyFrac",
 		.label = "Movement Penalty",
 		.description = "Percentage of amplitude increase at maximum movement speed",
-		.defaultValue = 2.00f, .min = 0.01f, .max = 2.00f,
+		.defaultValue = 1.4f, .min = 0.01f, .max = 2.00f,
 		.inlineWithPrevious = true,
 	}};
 
@@ -181,7 +181,7 @@ namespace FatigueOscillator
 		.section = "Fatigue Sway", .group = "Scaling", .key = "CombatPressureSuppressionFrac_Max",
 		.label = "Combat Pressure Bonus",
 		.description = "Percentage of amplitude reduction at 100% combat pressure. Simulates focus",
-		.defaultValue = 1.00f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
 		.inlineWithPrevious = true,
 	}};
 
@@ -223,7 +223,7 @@ namespace FatigueOscillator
 		.section = "Fatigue Sway", .group = "Scaling", .key = "FloorArmConditionPenaltyFrac",
 		.label = "Arm Limb Condition Floor Penalty",
 		.description = "Maximum value to add to the sway floor when both arms are crippled",
-		.defaultValue = 0.65f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 1.0f, .min = 0.01f, .max = 1.0f,
 		.inlineWithPrevious = true,
 	}};
 

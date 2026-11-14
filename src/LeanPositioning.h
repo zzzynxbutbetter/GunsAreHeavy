@@ -67,7 +67,7 @@ namespace LeanPositioning
 		.label = "ADS Fade Spring Stiffness",
 		.description = "Spring stiffness to use for the ADS transition to prevent sudden snaps "
 			"as the repositioning neutralizes for ADS",
-		.defaultValue = 30.0f, .min = 1.0f, .max = 100.0f,
+		.defaultValue = 50.0f, .min = 1.0f, .max = 100.0f,
 		.hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula — see ARCHITECTURE.md#TunableRegistry
 	}};
 	inline TunableRegistry::GAHTunable<float> kAdsFadeDampingRatio{{
@@ -95,7 +95,7 @@ namespace LeanPositioning
 	inline TunableRegistry::GAHTunable<float> kLeftMaxRollDeg{{
 		.section = "Lean Repositioning", .group = "Core", .key = "LeftMaxRollDeg",
 		.label = "Maximum Roll", .description = "",
-		.defaultValue = 5.7f, .min = -90.0f, .max = 90.0f,
+		.defaultValue = 10.0f, .min = -90.0f, .max = 90.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>& self) {
 			SyncLeanPair(LeanAxis::kRoll, true, self.value);
 		},
@@ -104,7 +104,7 @@ namespace LeanPositioning
 		.section = "Lean Repositioning", .group = "Core", .key = "RightMaxRollDeg",
 		.label = "Maximum Roll",
 		.description = "Maximum roll in degrees applied to the weapon when leaning left or right",
-		.defaultValue = -5.7f, .min = -90.0f, .max = 90.0f,
+		.defaultValue = -10.0f, .min = -90.0f, .max = 90.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>& self) {
 			SyncLeanPair(LeanAxis::kRoll, false, self.value);
 		},
@@ -152,7 +152,7 @@ namespace LeanPositioning
 	inline TunableRegistry::GAHTunable<float> kLeftTransX{{
 		.section = "Lean Repositioning", .group = "Core", .key = "LeftTransX",
 		.label = "Maximum X Translation", .description = "",
-		.defaultValue = 4.0f, .min = -10.0f, .max = 10.0f,
+		.defaultValue = 2.25f, .min = -10.0f, .max = 10.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>& self) {
 			SyncLeanPair(LeanAxis::kTransX, true, self.value);
 		},
@@ -162,7 +162,7 @@ namespace LeanPositioning
 		.label = "Maximum X Translation",
 		.description = "Units along the X direction the weapon should translate when leaning "
 			"left or right",
-		.defaultValue = -4.0f, .min = -10.0f, .max = 10.0f,
+		.defaultValue = -2.25f, .min = -10.0f, .max = 10.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>& self) {
 			SyncLeanPair(LeanAxis::kTransX, false, self.value);
 		},

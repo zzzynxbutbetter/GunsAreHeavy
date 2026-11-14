@@ -26,7 +26,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Core", .key = "RampCurveExp",
 		.label = "Ramp Curve Exponent",
 		.description = "Exponent to apply to the sprint speed ramp. >1 means a slow start and a fast finish",
-		.defaultValue = 2.0f, .min = 0.1f, .max = 5.0f,
+		.defaultValue = 1.6f, .min = 0.1f, .max = 5.0f,
 		.hardMin = 0.01f, // 1/exp in the pre-warm — see ARCHITECTURE.md#TunableRegistry
 	}};
 	// Carries a live info Notice with the current ramp time, refreshed from Update().
@@ -35,14 +35,14 @@ namespace SprintSpeedModulation
 		.label = "Base Ramp Time",
 		.description = "Seconds a sprint takes to ramp from your running speed up to full sprint "
 			"speed, before scaling",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 5.0f,
+		.defaultValue = 0.85f, .min = 0.01f, .max = 5.0f,
 	}};
 	// Hard floor on the ramp time; Update() divides by the result, so it must stay positive.
 	inline TunableRegistry::GAHTunable<float> kMinRampTime{{
 		.section = "Sprint Speed Modulation", .group = "Core", .key = "MinRampTime",
 		.label = "Minimum Ramp Time",
 		.description = "Shortest the ramp can ever be after scaling is applied",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 5.0f,
+		.defaultValue = 0.60f, .min = 0.01f, .max = 5.0f,
 		.hardMin = 0.01f, // dt / rampTime — a zero floor lets a fully-bonused ramp divide by zero
 	}};
 	inline TunableRegistry::GAHTunable<float> kDecayWindow{{
@@ -66,7 +66,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "WeightRampPenalty_Seconds",
 		.label = "Weapon Weight Penalty",
 		.description = "Seconds added to the ramp at maximum equipped weapon weight",
-		.defaultValue = 0.35f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.50f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimArmorWeightPenalty{{
@@ -79,7 +79,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "ArmorRampPenalty_Seconds",
 		.label = "Full Armor Weight Penalty",
 		.description = "Seconds added to the ramp at maximum equipped full-body armor weight",
-		.defaultValue = 0.60f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.85f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimFatiguePenalty{{
@@ -92,7 +92,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "FatigueRampPenalty_Seconds",
 		.label = "Fatigue Penalty",
 		.description = "Seconds added to the ramp at 0 AP",
-		.defaultValue = 0.80f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 1.0f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimAgilityBonus{{
@@ -105,7 +105,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "AgilityRampBonus_Seconds",
 		.label = "Agility Bonus",
 		.description = "Seconds removed from the ramp at 10 Agility",
-		.defaultValue = 0.60f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.45f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimCrouchPenalty{{
@@ -118,7 +118,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "CrouchRampPenalty_Seconds",
 		.label = "Crouch Penalty",
 		.description = "Seconds added to the ramp while crouched",
-		.defaultValue = 0.60f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.50f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimPowerArmorBonus{{
@@ -131,7 +131,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "PowerArmorRampBonus_Seconds",
 		.label = "Power Armor Bonus",
 		.description = "Seconds removed from the ramp while using power armor",
-		.defaultValue = 0.50f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.60f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimLegConditionPenalty{{
@@ -144,7 +144,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "LegConditionRampPenalty_Seconds",
 		.label = "Leg Limb Condition Penalty",
 		.description = "Seconds added to the ramp when both legs are crippled",
-		.defaultValue = 1.50f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 1.65f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimCombatPressurePenalty{{
@@ -157,7 +157,7 @@ namespace SprintSpeedModulation
 		.section = "Sprint Speed Modulation", .group = "Scaling", .key = "CombatPressureRampPenalty_Seconds",
 		.label = "Combat Pressure Penalty",
 		.description = "Seconds added to the ramp at 100% Combat Pressure",
-		.defaultValue = 0.40f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.50f, .min = 0.0f, .max = 5.0f, .inlineWithPrevious = true,
 	}};
 
 	void Install();

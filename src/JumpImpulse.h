@@ -34,7 +34,7 @@ namespace JumpImpulse
 		.section = "Jump Impulses", .group = "Core", .key = "BaseRotImpulse",
 		.label = "Rotation Impulse",
 		.description = "Pitch impulse strength to apply downward when jumping",
-		.defaultValue = 3.0f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 3.5f, .min = 0.01f, .max = 10.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kBaseK{{
 		.section = "Jump Impulses", .group = "Core", .key = "BaseK",

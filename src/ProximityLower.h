@@ -85,7 +85,7 @@ namespace ProximityLower {
         .label = "Power Curve Exponent",
         .description = "Exponent to apply to how quickly lowering ramps up as you get closer. >1 "
             "makes lowering start softly and become sharp near the closest distance",
-        .defaultValue = 4.0f, .min = 0.1f, .max = 10.0f,
+        .defaultValue = 2.5f, .min = 0.1f, .max = 10.0f,
         .hardMin = 0.0f, // pow(near-zero base, negative) blows up the lowering target — see ARCHITECTURE.md#TunableRegistry
     }};
     // Settle-fidget threshold, lowerFactor-units/sec. See ARCHITECTURE.md#FidgetSound.
@@ -170,7 +170,7 @@ namespace ProximityLower {
         .section = "Proximity-based Lowering", .group = "Rifle Pose", .key = "MaxRollAngleDeg",
         .label = "Roll Angle",
         .description = "Roll angle applied to the weapon at full lowering",
-        .defaultValue = -20.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = -15.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kMaxPitchAngleDeg{{
         .section = "Proximity-based Lowering", .group = "Rifle Pose", .key = "MaxPitchAngleDeg",
@@ -182,25 +182,25 @@ namespace ProximityLower {
         .section = "Proximity-based Lowering", .group = "Rifle Pose", .key = "MaxYawAngleDeg",
         .label = "Yaw Angle",
         .description = "Yaw angle applied to the weapon at full lowering",
-        .defaultValue = 45.8f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = 55.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kMaxTranslateX{{
         .section = "Proximity-based Lowering", .group = "Rifle Pose", .key = "MaxTranslateX",
         .label = "X Translation",
         .description = "Units along the X direction the weapon translates at full lowering",
-        .defaultValue = 1.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = 0.00f, .min = -10.0f, .max = 10.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kMaxTranslateY{{
         .section = "Proximity-based Lowering", .group = "Rifle Pose", .key = "MaxTranslateY",
         .label = "Y Translation",
         .description = "Units along the Y direction the weapon translates at full lowering",
-        .defaultValue = -2.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = 0.00f, .min = -10.0f, .max = 10.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kMaxTranslateZ{{
         .section = "Proximity-based Lowering", .group = "Rifle Pose", .key = "MaxTranslateZ",
         .label = "Z Translation",
         .description = "Units along the Z direction the weapon translates at full lowering",
-        .defaultValue = -5.5f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = -2.5f, .min = -10.0f, .max = 10.0f,
     }};
 
     // ---- Pistol Pose. See ARCHITECTURE.md#Pistol-pose-override. ----
@@ -219,13 +219,13 @@ namespace ProximityLower {
         .section = "Proximity-based Lowering", .group = "Pistol Pose", .key = "PistolRollAngleDeg",
         .label = "Roll Angle",
         .description = "Roll angle applied to a pistol at full lowering",
-        .defaultValue = -5.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = -6.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kPistolPitchAngleDeg{{
         .section = "Proximity-based Lowering", .group = "Pistol Pose", .key = "PistolPitchAngleDeg",
         .label = "Pitch Angle",
         .description = "Pitch angle applied to a pistol at full lowering",
-        .defaultValue = 65.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = 60.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kPistolYawAngleDeg{{
         .section = "Proximity-based Lowering", .group = "Pistol Pose", .key = "PistolYawAngleDeg",
@@ -237,7 +237,7 @@ namespace ProximityLower {
         .section = "Proximity-based Lowering", .group = "Pistol Pose", .key = "PistolTranslateX",
         .label = "X Translation",
         .description = "Units along the X direction a pistol translates at full lowering",
-        .defaultValue = -1.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = 1.5f, .min = -10.0f, .max = 10.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kPistolTranslateY{{
         .section = "Proximity-based Lowering", .group = "Pistol Pose", .key = "PistolTranslateY",
@@ -249,7 +249,7 @@ namespace ProximityLower {
         .section = "Proximity-based Lowering", .group = "Pistol Pose", .key = "PistolTranslateZ",
         .label = "Z Translation",
         .description = "Units along the Z direction a pistol translates at full lowering",
-        .defaultValue = 2.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = 1.0f, .min = -10.0f, .max = 10.0f,
     }};
 
     // Water Raise Blend: alternate pose blended in as WaterRaise's raise factor rises, so lowering near a wall
@@ -269,31 +269,31 @@ namespace ProximityLower {
         .label = "Roll Angle",
         .description = "Roll angle the lowered pose blends toward as Water Raise engages, so "
             "lowering near a wall or NPC doesn't push the weapon into the water",
-        .defaultValue = -8.6f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = -22.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kProximityWaterRaisePitchDeg{{
         .section = "Proximity-based Lowering", .group = "Water Raise Blend", .key = "WaterRaisePitchDeg",
         .label = "Pitch Angle",
         .description = "Pitch angle the lowered pose blends toward as Water Raise engages",
-        .defaultValue = 0.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = 12.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kProximityWaterRaiseYawDeg{{
         .section = "Proximity-based Lowering", .group = "Water Raise Blend", .key = "WaterRaiseYawDeg",
         .label = "Yaw Angle",
         .description = "Yaw angle the lowered pose blends toward as Water Raise engages",
-        .defaultValue = 45.8f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = 55.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kProximityWaterRaiseX{{
         .section = "Proximity-based Lowering", .group = "Water Raise Blend", .key = "WaterRaiseX",
         .label = "X Translation",
         .description = "Units along the X direction the lowered pose blends toward as Water Raise engages",
-        .defaultValue = -15.0f, .min = -50.0f, .max = 50.0f,
+        .defaultValue = -2.5f, .min = -50.0f, .max = 50.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kProximityWaterRaiseY{{
         .section = "Proximity-based Lowering", .group = "Water Raise Blend", .key = "WaterRaiseY",
         .label = "Y Translation",
         .description = "Units along the Y direction the lowered pose blends toward as Water Raise engages",
-        .defaultValue = -2.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = 1.5f, .min = -10.0f, .max = 10.0f,
     }};
 
     void Install();

@@ -181,14 +181,14 @@ namespace AdrenalineJitter
 		.section = "Adrenaline Jitter", .group = "Shared Oscillator", .key = "FireSuppressMin",
 		.label = "Minimum Fire Suppression Time",
 		.description = "Seconds jitter is suppressed after firing at 1 perception",
-		.defaultValue = 1.5f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 1.0f, .min = 0.01f, .max = 10.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { KeepFireSuppressMaxAboveMin(); },
 	}};
 	inline TunableRegistry::GAHTunable<float> kFireSuppressMax{{
 		.section = "Adrenaline Jitter", .group = "Shared Oscillator", .key = "FireSuppressMax",
 		.label = "Maximum Fire Suppression Time",
 		.description = "Seconds jitter is suppressed after firing at 10 perception",
-		.defaultValue = 6.0f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 8.0f, .min = 0.01f, .max = 10.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { KeepFireSuppressMinBelowMax(); },
 	}};
 
@@ -208,7 +208,7 @@ namespace AdrenalineJitter
 		.section = "Adrenaline Jitter", .group = "Scaling", .key = "WeaponWeightBonusFrac",
 		.label = "Weapon Weight Bonus",
 		.description = "Percentage of amplitude reduction at maximum equipped weapon weight",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.55f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimArmArmorWeightBonus{{
@@ -240,7 +240,7 @@ namespace AdrenalineJitter
 		.section = "Adrenaline Jitter", .group = "Scaling", .key = "FatiguePenaltyFrac_Max",
 		.label = "Fatigue Penalty",
 		.description = "Percentage of amplitude increase at 0 AP",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimPerceptionBonus{{
@@ -294,7 +294,7 @@ namespace AdrenalineJitter
 		.section = "Adrenaline Jitter", .group = "Scaling", .key = "CrouchBonusFrac",
 		.label = "Crouch Bonus",
 		.description = "Percentage of amplitude reduction when crouched",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.65f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimPowerArmorBonus{{
@@ -310,7 +310,7 @@ namespace AdrenalineJitter
 		.section = "Adrenaline Jitter", .group = "Scaling", .key = "PowerArmorBonusFrac",
 		.label = "Power Armor Bonus",
 		.description = "Percentage of amplitude reduction while using power armor",
-		.defaultValue = 0.85f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.75f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimArmConditionPenalty{{

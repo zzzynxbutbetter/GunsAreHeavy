@@ -87,13 +87,13 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Core", .key = "CrouchTranslateX",
 		.label = "X Translation",
 		.description = "Units along the X direction the weapon should translate when crouching",
-		.defaultValue = 0.0f, .min = -10.0f, .max = 10.0f,
+		.defaultValue = -1.5f, .min = -10.0f, .max = 10.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kCrouchTranslateY{{
 		.section = "Crouch-based Lowering", .group = "Core", .key = "CrouchTranslateY",
 		.label = "Y Translation",
 		.description = "Units along the Y direction the weapon should translate when crouching",
-		.defaultValue = 2.0f, .min = -10.0f, .max = 10.0f,
+		.defaultValue = 0.00f, .min = -10.0f, .max = 10.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kCrouchTranslateVert{{
 		.section = "Crouch-based Lowering", .group = "Core", .key = "CrouchTranslateVert",
@@ -106,7 +106,7 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Core", .key = "CrouchRollAngleDeg",
 		.label = "Roll Angle",
 		.description = "Roll angle to be applied to the weapon when crouching",
-		.defaultValue = -11.5f, .min = -180.0f, .max = 180.0f,
+		.defaultValue = -12.0f, .min = -180.0f, .max = 180.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kCrouchPitchAngleDeg{{
 		.section = "Crouch-based Lowering", .group = "Core", .key = "CrouchPitchAngleDeg",
@@ -173,7 +173,7 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Scaling", .key = "FatiguePenaltyFrac",
 		.label = "Fatigue Penalty",
 		.description = "Percentage of stiffness reduction at 0 AP",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -191,7 +191,7 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Scaling", .key = "StrBonusFrac",
 		.label = "Strength Bonus",
 		.description = "Percentage of stiffness increase at 10 strength",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -209,7 +209,7 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Scaling", .key = "MovePenaltyFrac",
 		.label = "Movement Speed Penalty",
 		.description = "Percentage of stiffness reduction at maximum move speed",
-		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimPowerArmorBonus{{
@@ -225,7 +225,7 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Scaling", .key = "PowerArmorBonusFrac",
 		.label = "Power Armor Bonus",
 		.description = "Percentage of stiffness increase while using power armor",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -243,7 +243,7 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Scaling", .key = "ArmConditionPenaltyFrac",
 		.label = "Arm Limb Condition Penalty",
 		.description = "Percentage of stiffness reduction when both arms are crippled",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.70f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -261,7 +261,7 @@ namespace CrouchLower
 		.section = "Crouch-based Lowering", .group = "Scaling", .key = "CombatPressurePenaltyFrac",
 		.label = "Combat Pressure Penalty",
 		.description = "Percentage of stiffness reduction at 100% Combat Pressure",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	void Install();

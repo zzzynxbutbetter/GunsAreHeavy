@@ -26,7 +26,7 @@ namespace SprintTransition
 		.description = "Percentage of the sprint animation's weapon motion that is let through at the "
 			"instant a sprint begins. The rest is cancelled to keep the weapon steady, and that "
 			"cancelled part fades out over the entry window",
-		.defaultValue = 0.25f, .min = 0.0f, .max = 1.0f,
+		.defaultValue = 0.15f, .min = 0.0f, .max = 1.0f,
 		.hardMin = 0.0f, .hardMax = 1.0f, // clamp(blend, MinBlend, 1.0) — a value above 1 inverts the bounds
 	}};
 	inline TunableRegistry::GAHTunable<float> kSprint_BaseWindow{{
@@ -39,7 +39,7 @@ namespace SprintTransition
 		.section = "Sprint Transitions", .group = "Entry", .key = "SprintEntry_Steepness",
 		.label = "Entry Steepness",
 		.description = "How sharply the cancellation fades out around the middle of the entry window. Low values fade out gradually, high values hold the weapon steady for longer and then release it quickly",
-		.defaultValue = 5.0f, .min = 0.5f, .max = 15.0f,
+		.defaultValue = 4.25f, .min = 0.5f, .max = 15.0f,
 		.hardMin = 0.01f, // the curve exponent — non-positive flattens or inverts the fade
 	}};
 	inline TunableRegistry::GAHTunable<float> kSprintEntry_MinWindow{{
@@ -186,13 +186,13 @@ namespace SprintTransition
 		.section = "Sprint Transitions", .group = "Exit", .key = "SprintExit_BaseWindow",
 		.label = "Base Window",
 		.description = "Seconds into the exit at which the weapon is half settled, before scaling. Always starts from the full cancellation the entry transition ended with",
-		.defaultValue = 0.15f, .min = 0.01f, .max = 5.0f,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 5.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kSprintExit_Steepness{{
 		.section = "Sprint Transitions", .group = "Exit", .key = "SprintExit_Steepness",
 		.label = "Exit Steepness",
 		.description = "How sharply the weapon settles around the middle of the exit window. Low values settle gradually, high values hold and then settle quickly",
-		.defaultValue = 5.0f, .min = 0.5f, .max = 15.0f,
+		.defaultValue = 2.0f, .min = 0.5f, .max = 15.0f,
 		.hardMin = 0.01f, // the curve exponent — non-positive flattens or inverts the settle
 	}};
 	inline TunableRegistry::GAHTunable<float> kSprintExit_MinWindow{{
@@ -206,7 +206,7 @@ namespace SprintTransition
 		.section = "Sprint Transitions", .group = "Exit", .key = "SprintExit_FastSettleRate",
 		.label = "Crouch Settle Rate",
 		.description = "How much faster the exit transition plays when you are crouching, as a multiplier on time. 1 means no speedup",
-		.defaultValue = 1.6f, .min = 0.1f, .max = 10.0f,
+		.defaultValue = 1.5f, .min = 0.1f, .max = 10.0f,
 		.hardMin = 0.0f, // exitDt = dt * rate — a negative rate runs the exit timer backwards
 	}};
 

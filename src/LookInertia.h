@@ -40,7 +40,7 @@ namespace LookInertia
 		.label = "Use Bodycam-style in ADS",
 		.description = "When base mode is Conventional, blends to Bodycam-style inertia while "
 			"ADS. No effect if base mode is already Bodycam",
-		.defaultValue = false,
+		.defaultValue = true,
 		.isEnabled = [] { return !kUseBodycamMode.value; },
 	}};
 
@@ -77,14 +77,14 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Inertia", .key = "ConventionalRotGainDeg",
 		.label = "Rotation Gain",
 		.description = "Degrees of rotational lag per rad/s of look speed",
-		.defaultValue = 2.9f, .min = 0.0f, .max = 100.0f,
+		.defaultValue = 2.7f, .min = 0.0f, .max = 100.0f,
 		.isEnabled = [] { return !kUseBodycamMode.value; },
 	}};
 	inline TunableRegistry::GAHTunable<float> kConventionalMaxAngleDeg{{
 		.section = "Look Inertia", .group = "Conventional Inertia", .key = "ConventionalMaxAngleDeg",
 		.label = "Maximum Angle",
 		.description = "Maximum lag angle in degrees, output clamp",
-		.defaultValue = 16.0f, .min = 0.0f, .max = 45.0f,
+		.defaultValue = 30.0f, .min = 0.0f, .max = 45.0f,
 		.hardMin = 0.0f, // this axis's own clamp lo/hi bound — negative would invert it (UB)
 		.isEnabled = [] { return !kUseBodycamMode.value; },
 	}};
@@ -92,7 +92,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Inertia", .key = "ConventionalSpringK",
 		.label = "Yaw Spring Stiffness",
 		.description = "Spring stiffness for the yaw axis",
-		.defaultValue = 250.0f, .min = 1.0f, .max = 1000.0f,
+		.defaultValue = 270.0f, .min = 1.0f, .max = 1000.0f,
 		.hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula
 		.isEnabled = [] { return !kUseBodycamMode.value; },
 	}};
@@ -108,7 +108,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Inertia", .key = "ConventionalPitchSpringK",
 		.label = "Pitch Spring Stiffness",
 		.description = "Spring stiffness for the pitch axis",
-		.defaultValue = 170.0f, .min = 1.0f, .max = 1000.0f,
+		.defaultValue = 270.0f, .min = 1.0f, .max = 1000.0f,
 		.hardMin = 0.0f,
 		.isEnabled = [] { return !kUseBodycamMode.value; },
 	}};
@@ -156,7 +156,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Scaling (Magnitude)", .key = "ConventionalMagWeaponWeightPenaltyFrac",
 		.label = "Weapon Weight Penalty",
 		.description = "Percentage of magnitude increase at maximum equipped weapon weight",
-		.defaultValue = 1.00f, .min = 0.01f, .max = 10.00f,
+		.defaultValue = 0.70f, .min = 0.01f, .max = 10.00f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) magnitude multiplier — see ARCHITECTURE.md#TunableRegistry
 				.isEnabled = [] { return !kUseBodycamMode.value; },
 		.inlineWithPrevious = true,
@@ -186,7 +186,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Scaling (Magnitude)", .key = "ConventionalMagFatiguePenaltyFrac",
 		.label = "Fatigue Penalty",
 		.description = "Percentage of magnitude increase at 0 AP",
-		.defaultValue = 1.20f, .min = 0.01f, .max = 10.00f,
+		.defaultValue = 0.85f, .min = 0.01f, .max = 10.00f,
 		.hardMin = -1.0f,
 				.isEnabled = [] { return !kUseBodycamMode.value; },
 		.inlineWithPrevious = true,
@@ -201,7 +201,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Scaling (Magnitude)", .key = "ConventionalMagStatBonusFrac",
 		.label = "Strength Bonus",
 		.description = "Percentage of magnitude reduction at 10 strength",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.00f,
 				.isEnabled = [] { return !kUseBodycamMode.value; },
 		.inlineWithPrevious = true,
 	}};
@@ -259,7 +259,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Scaling (Magnitude)", .key = "ConventionalMagArmConditionPenaltyFrac",
 		.label = "Arm Limb Condition Penalty",
 		.description = "Percentage of magnitude increase when both arms are crippled",
-		.defaultValue = 1.20f, .min = 0.01f, .max = 10.00f,
+		.defaultValue = 1.0f, .min = 0.01f, .max = 10.00f,
 		.hardMin = -1.0f,
 				.isEnabled = [] { return !kUseBodycamMode.value; },
 		.inlineWithPrevious = true,
@@ -274,7 +274,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Conventional Scaling (Magnitude)", .key = "ConventionalMagCombatPressureFrac",
 		.label = "Combat Pressure Penalty",
 		.description = "Percentage of magnitude increase at 100% Combat Pressure",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.00f,
 		.hardMin = -1.0f, // Conventional's own shape is the unguarded (1 + frac*x) one — see ARCHITECTURE.md#TunableRegistry
 				.isEnabled = [] { return !kUseBodycamMode.value; },
 		.inlineWithPrevious = true,
@@ -458,7 +458,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamPitchDampingMult",
 		.label = "Pitch Spring Damping Zeta",
 		.description = "Damping ratio zeta for the pitch axis",
-		.defaultValue = 1.6f, .min = 0.1f, .max = 4.0f,
+		.defaultValue = 1.2f, .min = 0.1f, .max = 4.0f,
 		.hardMin = 0.0f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
@@ -496,7 +496,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamRollDampingMult",
 		.label = "Roll Spring Damping Zeta",
 		.description = "Damping ratio zeta for the roll axis",
-		.defaultValue = 1.6f, .min = 0.1f, .max = 4.0f,
+		.defaultValue = 1.2f, .min = 0.1f, .max = 4.0f,
 		.hardMin = 0.0f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
@@ -505,21 +505,21 @@ namespace LookInertia
 		.label = "Input Delay",
 		.description = "Seconds of simulated input latency for the viewing angle to respond to "
 			"mouse movement",
-		.defaultValue = 0.040f, .min = 0.0f, .max = 0.50f,
+		.defaultValue = 0.03f, .min = 0.0f, .max = 0.50f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
 	inline TunableRegistry::GAHTunable<float> kBodycamRollGainDeg{{
 		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamRollGainDeg",
 		.label = "Roll Gain",
 		.description = "Degrees of roll per rad/s of yaw look speed",
-		.defaultValue = 1.6f, .min = 0.0f, .max = 100.0f,
+		.defaultValue = 0.90f, .min = 0.0f, .max = 100.0f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
 	inline TunableRegistry::GAHTunable<float> kBodycamMaxRollAngleDeg{{
 		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamMaxRollAngleDeg",
 		.label = "Maximum Roll Angle",
 		.description = "Maximum roll angle in degrees, output clamp",
-		.defaultValue = 12.0f, .min = 0.0f, .max = 45.0f,
+		.defaultValue = 10.0f, .min = 0.0f, .max = 45.0f,
 		.hardMin = 0.0f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
@@ -528,7 +528,7 @@ namespace LookInertia
 		.label = "Viewmodel Smoothing Stiffness",
 		.description = "Filter stiffness for the viewmodel/orbit-bound copy of the lag offset. "
 			"Lower = smoother/more lag, higher = snappier/more jitter",
-		.defaultValue = 1500.0f, .min = 100.0f, .max = 3000.0f,
+		.defaultValue = 1250.0f, .min = 100.0f, .max = 3000.0f,
 		.hardMin = 0.0f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
@@ -553,7 +553,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamVelocityStiffnessFloor",
 		.label = "Velocity Stiffness Floor",
 		.description = "Minimum stiffness multiplier at near-zero look speed",
-		.defaultValue = 0.04f, .min = 0.001f, .max = 0.5f,
+		.defaultValue = 0.02f, .min = 0.001f, .max = 0.5f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
 	inline TunableRegistry::GAHTunable<float> kBodycamVelocityStiffnessAttackTau{{

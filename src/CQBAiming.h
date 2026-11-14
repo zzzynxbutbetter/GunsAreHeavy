@@ -88,14 +88,14 @@ namespace CQBAiming
 		.label = "X Translation",
 		.description = "Units along the X direction (right) the weapon should translate when the "
 			"CQB aim pose is toggled on",
-		.defaultValue = -3.0f, .min = -10.0f, .max = 10.0f,
+		.defaultValue = -3.5f, .min = -10.0f, .max = 10.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kTranslateY{{
 		.section = "CQB Aiming", .group = "Core", .key = "TranslateY",
 		.label = "Y Translation",
 		.description = "Units along the Y direction (forward) the weapon should translate when "
 			"the CQB aim pose is toggled on",
-		.defaultValue = 3.0f, .min = -10.0f, .max = 10.0f,
+		.defaultValue = 3.5f, .min = -10.0f, .max = 10.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kTranslateZ{{
 		.section = "CQB Aiming", .group = "Core", .key = "TranslateZ",
@@ -141,7 +141,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "WeightPenaltyFrac",
 		.label = "Weapon Weight Penalty",
 		.description = "Percentage of stiffness reduction at maximum equipped weapon weight",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -159,7 +159,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "ArmArmorWeightPenaltyFrac",
 		.label = "Arm Armor Weight Penalty",
 		.description = "Percentage of stiffness reduction at maximum equipped arm armor weight",
-		.defaultValue = 0.15f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -177,7 +177,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "FatiguePenaltyFrac",
 		.label = "Fatigue Penalty",
 		.description = "Percentage of stiffness reduction at 0 AP",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.65f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -195,7 +195,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "StrBonusFrac",
 		.label = "Strength Bonus",
 		.description = "Percentage of stiffness increase at 10 strength",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -213,7 +213,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "MovePenaltyFrac",
 		.label = "Movement Speed Penalty",
 		.description = "Percentage of stiffness reduction at maximum move speed",
-		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimCrouchBonus{{
@@ -229,7 +229,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "CrouchBonusFrac",
 		.label = "Crouch Bonus",
 		.description = "Percentage of stiffness increase when crouched",
-		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -247,7 +247,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "PowerArmorBonusFrac",
 		.label = "Power Armor Bonus",
 		.description = "Percentage of stiffness increase while using power armor",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -265,7 +265,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "ArmConditionPenaltyFrac",
 		.label = "Arm Limb Condition Penalty",
 		.description = "Percentage of stiffness reduction when both arms are crippled",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.70f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -283,7 +283,7 @@ namespace CQBAiming
 		.section = "CQB Aiming", .group = "Scaling", .key = "CombatPressurePenaltyFrac",
 		.label = "Combat Pressure Penalty",
 		.description = "Percentage of stiffness reduction at 100% Combat Pressure",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	void Install();

@@ -50,7 +50,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Core", .key = "SpringStiffness",
 			.label = "Translation Spring Stiffness",
 			.description = "Stiffness K for the translation spring when ADSing",
-			.defaultValue = 400.0f, .min = 1.0f, .max = 1000.0f,
+			.defaultValue = 350.0f, .min = 1.0f, .max = 1000.0f,
 			.hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula — see ARCHITECTURE.md#TunableRegistry
 			.onChanged = [](TunableRegistry::GAHTunable<float>&) {
 				InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS, BuildSpringParams());
@@ -60,7 +60,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Core", .key = "SpringDampingZeta",
 			.label = "Translation Spring Damping Zeta",
 			.description = "Damping ratio zeta for the translation spring when ADSing",
-			.defaultValue = 1.2f, .min = 0.01f, .max = 2.0f,
+			.defaultValue = 1.4f, .min = 0.01f, .max = 2.0f,
 			.hardMin = 0.0f, // negative zeta injects energy every step instead of removing it
 			.onChanged = [](TunableRegistry::GAHTunable<float>&) {
 				InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS, BuildSpringParams());
@@ -91,7 +91,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Core", .key = "SpringRotStiffness",
 			.label = "Rotation Spring Stiffness",
 			.description = "Stiffness K for the rotation spring when ADSing",
-			.defaultValue = 400.0f, .min = 1.0f, .max = 1000.0f,
+			.defaultValue = 350.0f, .min = 1.0f, .max = 1000.0f,
 			.hardMin = 0.0f,
 			.onChanged = [](TunableRegistry::GAHTunable<float>&) {
 				InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS_Rot, BuildSpringRotParams());
@@ -101,7 +101,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Core", .key = "SpringRotDampingZeta",
 			.label = "Rotation Spring Damping Zeta",
 			.description = "Damping ratio zeta for the rotation spring when ADSing",
-			.defaultValue = 1.2f, .min = 0.01f, .max = 2.0f,
+			.defaultValue = 1.4f, .min = 0.01f, .max = 2.0f,
 			.hardMin = 0.0f,
 			.onChanged = [](TunableRegistry::GAHTunable<float>&) {
 				InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS_Rot, BuildSpringRotParams());
@@ -147,7 +147,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Scaling", .key = "WeightPenaltyFrac",
 			.label = "Weapon Weight Penalty",
 			.description = "Percentage of stiffness reduction at maximum equipped weapon weight",
-			.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+			.defaultValue = 0.70f, .min = 0.01f, .max = 1.0f,
 			.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 			.inlineWithPrevious = true,
 		}};
@@ -175,7 +175,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Scaling", .key = "ArmWeightPenaltyFrac",
 			.label = "Arm Armor Weight Penalty",
 			.description = "Percentage of stiffness reduction at maximum equipped arm armor weight",
-			.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
+			.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
 			.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 			.inlineWithPrevious = true,
 		}};
@@ -229,7 +229,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Scaling", .key = "MoveSpeedPenaltyFrac",
 			.label = "Movement Speed Penalty",
 			.description = "Percentage of stiffness reduction at maximum move speed",
-			.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+			.defaultValue = 0.65f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 		}};
 
 		inline TunableRegistry::GAHTunable<bool> kSimCrouchBonus{{
@@ -263,7 +263,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Scaling", .key = "PowerArmorBonusFrac",
 			.label = "Power Armor Bonus",
 			.description = "Percentage of stiffness increase while using power armor",
-			.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
+			.defaultValue = 1.0f, .min = 0.01f, .max = 1.0f,
 			.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 			.inlineWithPrevious = true,
 		}};
@@ -281,7 +281,7 @@ namespace TransitionTuning
 			.section = "ADS Transitions", .group = "Scaling", .key = "ArmConditionPenaltyFrac",
 			.label = "Arm Limb Condition Penalty",
 			.description = "Percentage of stiffness reduction when both arms are crippled",
-			.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
+			.defaultValue = 0.85f, .min = 0.01f, .max = 1.0f,
 			.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 			.inlineWithPrevious = true,
 		}};
@@ -490,7 +490,7 @@ namespace TransitionTuning
 			.section = "Stance Transitions", .group = "Scaling", .key = "FatiguePenaltyFrac",
 			.label = "Fatigue Penalty",
 			.description = "Percentage of stiffness reduction at 0 AP",
-			.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+			.defaultValue = 0.65f, .min = 0.01f, .max = 1.0f,
 			.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 			.inlineWithPrevious = true,
 		}};

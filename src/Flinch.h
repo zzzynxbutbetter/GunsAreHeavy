@@ -177,7 +177,7 @@ namespace Flinch
 		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchMaxTrans",
 		.label = "Maximum Translation",
 		.description = "Maximum translation that can result from flinches involving ballistics",
-		.defaultValue = 15.0f, .min = 1.0f, .max = 100.0f,
+		.defaultValue = 5.0f, .min = 1.0f, .max = 100.0f,
 		.hardMin = 0.0f, // also this spring's own clamp lo/hi bound — negative would invert it (UB)
 	}};
 	inline TunableRegistry::GAHTunable<float> kFlinchMaxRot{{
@@ -444,7 +444,7 @@ namespace Flinch
 		.section = "Combat Flinch", .group = "Explosions", .key = "ExplosionMaxTransOffset",
 		.label = "Maximum Translation",
 		.description = "Maximum allowable translation in spring units from flinches involving explosions",
-		.defaultValue = 15.0f, .min = 1.0f, .max = 100.0f,
+		.defaultValue = 24.0f, .min = 1.0f, .max = 100.0f,
 		.hardMin = 0.0f, // also this spring's own clamp lo/hi bound — negative would invert it (UB)
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
 	}};
@@ -920,13 +920,13 @@ namespace Flinch
 		.section = "Combat Flinch", .group = "Vignette and Radial Blur", .key = "VignetteOverdriveAlpha",
 		.label = "Vignette Max Alpha",
 		.description = "Maximum alpha value that the vignette can be at before decaying",
-		.defaultValue = 1.2f, .min = 0.01f, .max = 2.0f,
+		.defaultValue = 1.15f, .min = 0.01f, .max = 2.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kFlinchVignetteStrength{{
 		.section = "Combat Flinch", .group = "Vignette and Radial Blur", .key = "FlinchVignetteStrength",
 		.label = "Maximum Radial Blur Strength",
 		.description = "Maximum strength on the radial blur effect that accompanies the vignette",
-		.defaultValue = 1.00f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.60f, .min = 0.01f, .max = 1.00f,
 	}};
 	// Forces GetVignetteLevel() to 1.0 so the overdrive peak can be tuned without taking damage.
 	// Works in release, unlike VignetteOverlay::kDebugForceMaxVisible.

@@ -53,33 +53,33 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Core", .key = "MaxKickYaw",
 		.label = "Maximum Yaw Kick",
 		.description = "Horizontal impulse strength applied to the recoil spring per shot, before scaling",
-		.defaultValue = 80.0f, .min = 1.0f, .max = 500.0f,
+		.defaultValue = 70.0f, .min = 1.0f, .max = 500.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxKickPitch{{
 		.section = "Procedural Recoil", .group = "Core", .key = "MaxKickPitch",
 		.label = "Maximum Pitch Kick",
 		.description = "Vertical impulse strength (muzzle rise) applied to the recoil spring per "
 			"shot, before scaling",
-		.defaultValue = 125.0f, .min = 1.0f, .max = 500.0f,
+		.defaultValue = 90.0f, .min = 1.0f, .max = 500.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxKickTransX{{
 		.section = "Procedural Recoil", .group = "Core", .key = "MaxKickTransX",
 		.label = "Maximum Translation Kick X",
 		.description = "Horizontal screen-space translation kick applied per shot. Automatic fire only",
-		.defaultValue = 12.0f, .min = 0.0f, .max = 100.0f,
+		.defaultValue = 15.0f, .min = 0.0f, .max = 100.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxKickTransZ{{
 		.section = "Procedural Recoil", .group = "Core", .key = "MaxKickTransZ",
 		.label = "Maximum Translation Kick Z",
 		.description = "Vertical screen-space translation kick applied per shot. Automatic fire only",
-		.defaultValue = 21.0f, .min = 0.0f, .max = 100.0f,
+		.defaultValue = 20.0f, .min = 0.0f, .max = 100.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kSemiAutoRecoilScale{{
 		.section = "Procedural Recoil", .group = "Core", .key = "SemiAutoRecoilScale",
 		.label = "Semi-Auto Recoil Multiplier",
 		.description = "Flat multiplier applied to the impulse of semi-automatic shots, since they "
 			"don't benefit from accumulation",
-		.defaultValue = 1.30f, .min = 0.1f, .max = 5.0f,
+		.defaultValue = 4.0f, .min = 0.1f, .max = 5.0f,
 	}};
 
 	// Negative: recoil pitches the muzzle up.
@@ -88,7 +88,7 @@ namespace ProcRecoil
 		.label = "Rotation Per Spring Unit",
 		.description = "Degrees of rotation to apply per unit of recoil spring offset. Negative so "
 			"that recoil pitches the muzzle up",
-		.defaultValue = -0.86f, .min = -10.0f, .max = -0.01f,
+		.defaultValue = -1.0f, .min = -10.0f, .max = -0.01f,
 	}};
 	inline float GetRotRadiansPerUnit() { return MathUtils::DegToRad(kRotDegreesPerUnit.value); }
 
@@ -99,7 +99,7 @@ namespace ProcRecoil
 		.description = "How much each shot's direction follows the current Fatigue Sway direction "
 			"rather than randomness. Never changes the kick's size. Sway Influence + Randomness "
 			"always total 1.0, so changing this moves Randomness",
-		.defaultValue = 0.55f, .min = 0.0f, .max = 1.0f,
+		.defaultValue = 0.35f, .min = 0.0f, .max = 1.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { SyncRandomnessToSway(); },
 	}};
 	inline TunableRegistry::GAHTunable<float> kRecoilVariance{{
@@ -108,7 +108,7 @@ namespace ProcRecoil
 		.description = "How much each shot's direction is random rather than following Fatigue Sway. "
 			"Never changes the kick's size. Sway Influence + Randomness always total 1.0, so "
 			"changing this moves Sway Influence",
-		.defaultValue = 0.45f, .min = 0.0f, .max = 1.0f,
+		.defaultValue = 0.65f, .min = 0.0f, .max = 1.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { SyncSwayToRandomness(); },
 	}};
 
@@ -135,7 +135,7 @@ namespace ProcRecoil
 		.label = "Spring Stiffness",
 		.description = "Base stiffness K for the recoil spring before scaling. Higher values "
 			"return the weapon to rest faster",
-		.defaultValue = 100.0f, .min = 1.0f, .max = 1000.0f,
+		.defaultValue = 80.0f, .min = 1.0f, .max = 1000.0f,
 		.hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula — see ARCHITECTURE.md#TunableRegistry
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { ApplyRecoilSpringParams(); },
 	}};
@@ -143,7 +143,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring", .key = "RecoilDamping",
 		.label = "Spring Damping Zeta",
 		.description = "Damping ratio zeta for the recoil spring. >1.0 ensures zero bounce",
-		.defaultValue = 1.2f, .min = 0.01f, .max = 2.0f,
+		.defaultValue = 1.0f, .min = 0.01f, .max = 2.0f,
 		.hardMin = 0.0f, // negative zeta injects energy every step instead of removing it
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { ApplyRecoilSpringParams(); },
 	}};
@@ -151,7 +151,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring", .key = "RecoilMaxOffset",
 		.label = "Spring Maximum Offset",
 		.description = "Maximum offset before the recoil spring saturates",
-		.defaultValue = 10.0f, .min = 1.0f, .max = 100.0f,
+		.defaultValue = 50.0f, .min = 1.0f, .max = 100.0f,
 		.hardMin = 0.0f, // clamp bound — a negative value inverts ClampLen's limit
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { ApplyRecoilSpringParams(); },
 	}};
@@ -178,7 +178,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "WeaponWeightRecoilPenaltyFrac",
 		.label = "Weapon Weight Penalty",
 		.description = "Percentage of kick increase at maximum equipped weapon weight",
-		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulseArmArmorWeight{{
@@ -191,7 +191,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "ArmArmorWeightRecoilPenaltyFrac",
 		.label = "Arm Armor Weight Penalty",
 		.description = "Percentage of kick increase at maximum equipped arm armor weight",
-		.defaultValue = 0.15f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulseFatigue{{
@@ -204,7 +204,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "FatigueRecoilPenaltyFrac",
 		.label = "Fatigue Penalty",
 		.description = "Percentage of kick increase at 0 AP",
-		.defaultValue = 0.75f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulseStr{{
@@ -217,7 +217,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "StrRecoilBonusFrac",
 		.label = "Strength Bonus",
 		.description = "Percentage of kick reduction at 10 Strength",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.70f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulseMove{{
@@ -230,7 +230,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "RecoilSpeedPenaltyFrac",
 		.label = "Movement Speed Penalty",
 		.description = "Percentage of kick increase at maximum move speed",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.45f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulseCrouch{{
@@ -243,7 +243,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "CrouchRecoilBonusFrac",
 		.label = "Crouch Bonus",
 		.description = "Percentage of kick reduction while crouched",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulsePowerArmor{{
@@ -256,7 +256,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "PowerArmorRecoilBonusFrac",
 		.label = "Power Armor Bonus",
 		.description = "Percentage of kick reduction while using power armor",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.85f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulseArmCondition{{
@@ -269,7 +269,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "ArmConditionRecoilPenaltyFrac",
 		.label = "Arm Limb Condition Penalty",
 		.description = "Percentage of kick increase when both arms are crippled",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimImpulseCombatPressure{{
@@ -282,7 +282,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Impulse Scaling", .key = "CombatPressureRecoilPenaltyFrac",
 		.label = "Combat Pressure Penalty",
 		.description = "Percentage of kick increase at 100% Combat Pressure",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.15f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	// ---- Spring Stiffness Scaling: per-frame recoil-spring K-scale (GetStiffnessMults below).
@@ -293,7 +293,7 @@ namespace ProcRecoil
 		.label = "Weapon Weight Curve Exponent",
 		.description = "Exponent to apply to the weapon weight penalty. >1 means moderate weapon "
 			"weights affect the stiffness more",
-		.defaultValue = 1.5f, .min = 0.01f, .max = 2.0f,
+		.defaultValue = 1.25f, .min = 0.01f, .max = 2.0f,
 		.hardMin = 0.0f, // pow(0, negative) = Inf when the weapon lerp is 0
 	}};
 
@@ -307,7 +307,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilWeightPenaltyFrac",
 		.label = "Weapon Weight Penalty",
 		.description = "Percentage of stiffness reduction at maximum equipped weapon weight",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -322,7 +322,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilArmArmorWeightPenaltyFrac",
 		.label = "Arm Armor Weight Penalty",
 		.description = "Percentage of stiffness reduction at maximum equipped arm armor weight",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -337,7 +337,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilFatiguePenaltyFrac",
 		.label = "Fatigue Penalty",
 		.description = "Percentage of stiffness reduction at 0 AP",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -352,7 +352,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilStrBonusFrac",
 		.label = "Strength Bonus",
 		.description = "Percentage of stiffness increase at 10 Strength",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.75f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -367,7 +367,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilMovePenaltyFrac",
 		.label = "Movement Speed Penalty",
 		.description = "Percentage of stiffness reduction at maximum move speed",
-		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimStiffCrouch{{
@@ -380,7 +380,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilCrouchBonusFrac",
 		.label = "Crouch Bonus",
 		.description = "Percentage of stiffness increase while crouched",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -395,7 +395,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilPowerArmorBonusFrac",
 		.label = "Power Armor Bonus",
 		.description = "Percentage of stiffness increase while using power armor",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
 		.hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -410,7 +410,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilArmConditionPenaltyFrac",
 		.label = "Arm Limb Condition Penalty",
 		.description = "Percentage of stiffness reduction when both arms are crippled",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
 		.hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
 		.inlineWithPrevious = true,
 	}};
@@ -425,7 +425,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Spring Stiffness Scaling", .key = "RecoilCombatPressurePenaltyFrac",
 		.label = "Combat Pressure Penalty",
 		.description = "Percentage of stiffness reduction at 100% Combat Pressure",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	// ---- Recoil Accumulation (automatic weapons only) ----
@@ -459,7 +459,7 @@ namespace ProcRecoil
 		.section = "Procedural Recoil", .group = "Recoil Accumulation", .key = "RecoilAccumRisePerShot",
 		.label = "Rise Per Shot",
 		.description = "Nominal accumulation gained per automatic shot, before scaling",
-		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kRecoilAccumDecayRate{{
 		.section = "Procedural Recoil", .group = "Recoil Accumulation", .key = "RecoilAccumDecayRate",

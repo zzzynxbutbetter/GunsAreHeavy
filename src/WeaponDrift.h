@@ -45,42 +45,42 @@ namespace WeaponDrift
 		.section = "Weapon Drift", .group = "Core", .key = "MaxTransX",
 		.label = "Maximum X Translation",
 		.description = "Maximum units of lateral drift",
-		.defaultValue = 0.8f, .min = 0.0f, .max = 10.0f,
+		.defaultValue = 1.25f, .min = 0.0f, .max = 10.0f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxTransY{{
 		.section = "Weapon Drift", .group = "Core", .key = "MaxTransY",
 		.label = "Maximum Y Translation",
 		.description = "Maximum units of depth (forward/back) drift",
-		.defaultValue = 2.0f, .min = 0.0f, .max = 10.0f,
+		.defaultValue = 0.75f, .min = 0.0f, .max = 10.0f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxTransZ{{
 		.section = "Weapon Drift", .group = "Core", .key = "MaxTransZ",
 		.label = "Maximum Z Translation",
 		.description = "Maximum units of vertical drift",
-		.defaultValue = 0.7f, .min = 0.0f, .max = 10.0f,
+		.defaultValue = 0.75f, .min = 0.0f, .max = 10.0f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxRollDeg{{
 		.section = "Weapon Drift", .group = "Core", .key = "MaxRollDeg",
 		.label = "Maximum Roll",
 		.description = "Maximum degrees of roll drift",
-		.defaultValue = 1.7f, .min = 0.0f, .max = 45.0f,
+		.defaultValue = 2.5f, .min = 0.0f, .max = 45.0f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxPitchDeg{{
 		.section = "Weapon Drift", .group = "Core", .key = "MaxPitchDeg",
 		.label = "Maximum Pitch",
 		.description = "Maximum degrees of pitch drift",
-		.defaultValue = 0.86f, .min = 0.0f, .max = 45.0f,
+		.defaultValue = 0.50f, .min = 0.0f, .max = 45.0f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxYawDeg{{
 		.section = "Weapon Drift", .group = "Core", .key = "MaxYawDeg",
 		.label = "Maximum Yaw",
 		.description = "Maximum degrees of yaw drift",
-		.defaultValue = 0.86f, .min = 0.0f, .max = 45.0f,
+		.defaultValue = 0.50f, .min = 0.0f, .max = 45.0f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kBlendInSpeed{{
@@ -97,7 +97,7 @@ namespace WeaponDrift
 		.section = "Weapon Drift", .group = "Timing", .key = "MinCycleTime",
 		.label = "Minimum Cycle Time",
 		.description = "Shortest time in seconds a single axis can take to complete one full drift cycle. Can't exceed Maximum Cycle Time",
-		.defaultValue = 20.0f, .min = 1.0f, .max = 300.0f,
+		.defaultValue = 30.0f, .min = 1.0f, .max = 300.0f,
 		.hardMin = 0.1f, // 1 / cycle time — zero divides by zero
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { ClampCycleTimes(true); },
 	}};
@@ -105,7 +105,7 @@ namespace WeaponDrift
 		.section = "Weapon Drift", .group = "Timing", .key = "MaxCycleTime",
 		.label = "Maximum Cycle Time",
 		.description = "Longest time in seconds a single axis can take to complete one full drift cycle. Can't go below Minimum Cycle Time",
-		.defaultValue = 40.0f, .min = 1.0f, .max = 300.0f,
+		.defaultValue = 50.0f, .min = 1.0f, .max = 300.0f,
 		.hardMin = 0.1f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { ClampCycleTimes(false); },
 	}};
@@ -113,7 +113,7 @@ namespace WeaponDrift
 		.section = "Weapon Drift", .group = "Timing", .key = "DriftTimerMin",
 		.label = "Cycle Change Minimum Interval",
 		.description = "Shortest time in seconds before an axis picks a new random cycle time to drift toward. Can't exceed the maximum interval",
-		.defaultValue = 3.0f, .min = 0.1f, .max = 120.0f,
+		.defaultValue = 8.0f, .min = 0.1f, .max = 120.0f,
 		.hardMin = 0.01f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { ClampDriftTimers(true); },
 	}};
@@ -121,7 +121,7 @@ namespace WeaponDrift
 		.section = "Weapon Drift", .group = "Timing", .key = "DriftTimerMax",
 		.label = "Cycle Change Maximum Interval",
 		.description = "Longest time in seconds before an axis picks a new random cycle time to drift toward. Can't go below the minimum interval",
-		.defaultValue = 20.0f, .min = 0.1f, .max = 120.0f,
+		.defaultValue = 30.0f, .min = 0.1f, .max = 120.0f,
 		.hardMin = 0.01f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { ClampDriftTimers(false); },
 	}};
@@ -129,14 +129,14 @@ namespace WeaponDrift
 		.section = "Weapon Drift", .group = "Timing", .key = "FreqLerpRate",
 		.label = "Cycle Change Rate",
 		.description = "How quickly an axis eases toward its newly picked cycle time. Low values make the speed change gradually",
-		.defaultValue = 0.04f, .min = 0.001f, .max = 1.0f,
+		.defaultValue = 0.25f, .min = 0.001f, .max = 1.0f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kRampFraction{{
 		.section = "Weapon Drift", .group = "Timing", .key = "RampFraction",
 		.label = "Ramp Fraction",
 		.description = "Share of each drift cycle spent moving between the two extremes. The rest is spent holding at them. At 0.5 there is no hold, only constant movement",
-		.defaultValue = 0.05f, .min = 0.0f, .max = 0.5f,
+		.defaultValue = 0.50f, .min = 0.0f, .max = 0.5f,
 		.hardMin = 0.0f, .hardMax = 0.5f, // ramps past half a cycle overlap in TrapezoidWave
 	}};
 

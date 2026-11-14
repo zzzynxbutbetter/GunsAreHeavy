@@ -149,14 +149,14 @@ namespace WetShiver
 		.section = "Wet Shiver", .group = "Rain", .key = "RainRampToMaxSeconds",
 		.label = "Rain Ramp Time",
 		.description = "Seconds of continuous exposure after the grace period to reach full shiver",
-		.defaultValue = 20.0f, .min = 1.0f, .max = 120.0f,
+		.defaultValue = 25.0f, .min = 1.0f, .max = 120.0f,
 		.hardMin = 0.01f, // dt / ramp — zero divides by zero
 	}};
 	inline TunableRegistry::GAHTunable<float> kRainCooldownSeconds{{
 		.section = "Wet Shiver", .group = "Rain", .key = "RainCooldownSeconds",
 		.label = "Rain Cooldown",
 		.description = "Seconds for the shiver to fade from full to nothing once out of the rain",
-		.defaultValue = 60.0f, .min = 1.0f, .max = 600.0f,
+		.defaultValue = 120.0f, .min = 1.0f, .max = 600.0f,
 		.hardMin = 0.01f, // dt / cooldown — zero divides by zero
 	}};
 	inline TunableRegistry::GAHTunable<float> kShelterScanRadius{{
@@ -192,7 +192,7 @@ namespace WetShiver
 		.label = "Water Ramp Time",
 		.description = "Seconds at full submersion after the grace period to reach full shiver. "
 			"Shallower water takes proportionally longer",
-		.defaultValue = 5.0f, .min = 1.0f, .max = 120.0f,
+		.defaultValue = 8.0f, .min = 1.0f, .max = 120.0f,
 		.hardMin = 0.01f, // dt / ramp — zero divides by zero
 	}};
 	inline TunableRegistry::GAHTunable<float> kWaterCooldownSeconds{{
@@ -200,7 +200,7 @@ namespace WetShiver
 		.label = "Water Cooldown",
 		.description = "Seconds for the shiver to fade from full to nothing once out of the water. "
 			"Fading starts from however high it got",
-		.defaultValue = 120.0f, .min = 1.0f, .max = 600.0f,
+		.defaultValue = 300.0f, .min = 1.0f, .max = 600.0f,
 		.hardMin = 0.01f, // dt / cooldown — zero divides by zero
 	}};
 

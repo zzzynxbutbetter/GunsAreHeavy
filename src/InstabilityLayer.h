@@ -59,14 +59,14 @@ namespace InstabilityLayer
 		.section = "Instability Layer", .group = "Core", .key = "OscFreqRoll",
 		.label = "Roll Frequency",
 		.description = "Frequency for the roll oscillator",
-		.defaultValue = 1.18f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 1.4f, .min = 0.01f, .max = 10.0f,
 		.hardMin = -1000.0f, .hardMax = 1000.0f, // std::fmod(Inf, kTwoPi) = NaN — keep finite
 	}};
 	inline TunableRegistry::GAHTunable<float> kOscFreqPitch{{
 		.section = "Instability Layer", .group = "Core", .key = "OscFreqPitch",
 		.label = "Pitch Frequency",
 		.description = "Frequency for the pitch oscillator",
-		.defaultValue = 0.87f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 1.15f, .min = 0.01f, .max = 10.0f,
 		.hardMin = -1000.0f, .hardMax = 1000.0f, // std::fmod(Inf, kTwoPi) = NaN — keep finite
 	}};
 	inline TunableRegistry::GAHTunable<float> kOscFreqYaw{{
@@ -81,19 +81,19 @@ namespace InstabilityLayer
 		.section = "Instability Layer", .group = "Core", .key = "MaxOscRollDeg",
 		.label = "Maximum Roll",
 		.description = "Maximum roll angle in degrees that the weapon can sway in while it moves",
-		.defaultValue = 3.0f, .min = 0.01f, .max = 100.0f,
+		.defaultValue = 3.4f, .min = 0.01f, .max = 100.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxOscPitchDeg{{
 		.section = "Instability Layer", .group = "Core", .key = "MaxOscPitchDeg",
 		.label = "Maximum Pitch",
 		.description = "Maximum pitch angle in degrees that the weapon can sway in while it moves",
-		.defaultValue = 2.5f, .min = 0.01f, .max = 100.0f,
+		.defaultValue = 3.8f, .min = 0.01f, .max = 100.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kMaxOscYawDeg{{
 		.section = "Instability Layer", .group = "Core", .key = "MaxOscYawDeg",
 		.label = "Maximum Yaw",
 		.description = "Maximum yaw angle in degrees that the weapon can sway in while it moves",
-		.defaultValue = 3.0f, .min = 0.01f, .max = 100.0f,
+		.defaultValue = 4.4f, .min = 0.01f, .max = 100.0f,
 	}};
 
 	// Weighting: per-system weight applied before combining (1.0 = unchanged, >1 exaggerates, <1 damps). While Simulate
@@ -109,7 +109,7 @@ namespace InstabilityLayer
 		.section = "Instability Layer", .group = "Weighting", .key = "WeightReloadADSHold",
 		.label = "ADS Reloading",
 		.description = "Weighting multiplier for ADS Reloading. 1 is equivalent to nominal sway",
-		.defaultValue = 1.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 2.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightADSFollower{{
@@ -150,7 +150,7 @@ namespace InstabilityLayer
 		.label = "Animation Modulation (Chambering)",
 		.description = "Weighting multiplier for chambering animations in Animation Speed "
 			"Modulation. 1 is equivalent to nominal sway",
-		.defaultValue = 1.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 1.5f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightClipSpeedReload{{
@@ -235,7 +235,7 @@ namespace InstabilityLayer
 		.label = "Combat Flinch Explosions",
 		.description = "Weighting multiplier for Combat Flinch from explosions. >1 is stronger "
 			"than nominal sway",
-		.defaultValue = 1.5f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 3.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightJumpImpulse{{
@@ -248,7 +248,7 @@ namespace InstabilityLayer
 		.section = "Instability Layer", .group = "Weighting", .key = "WeightJumpImpulse",
 		.label = "Jump Impulses",
 		.description = "Weighting multiplier for Jump Impulses. >1 is stronger than nominal sway",
-		.defaultValue = 3.5f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 7.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightLeanPositioning{{
@@ -262,7 +262,7 @@ namespace InstabilityLayer
 		.label = "Lean Repositioning",
 		.description = "Weighting multiplier for Lean Repositioning. >1 is stronger than nominal "
 			"sway",
-		.defaultValue = 2.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 1.5f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightLookInertia{{
@@ -290,7 +290,7 @@ namespace InstabilityLayer
 		.label = "Pitch-based Leveling",
 		.description = "Weighting multiplier for Pitch-based Leveling. <1 is weaker than nominal "
 			"sway",
-		.defaultValue = 0.6f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 1.5f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightProximityLower{{
@@ -318,7 +318,7 @@ namespace InstabilityLayer
 		.label = "Speed-based Lowering",
 		.description = "Weighting multiplier for Movement Speed-based Lowering. >1 is stronger "
 			"than nominal sway",
-		.defaultValue = 2.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 3.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightSprintTransition{{
@@ -346,7 +346,7 @@ namespace InstabilityLayer
 		.label = "Strafing Tilt",
 		.description = "Weighting multiplier for the \"tilting when strafing\" component of "
 			"Speed-based Lowering. 1 is equivalent to nominal sway",
-		.defaultValue = 1.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 1.5f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightWaterRaise{{
@@ -360,7 +360,7 @@ namespace InstabilityLayer
 		.label = "Water-based Raise/Level",
 		.description = "Weighting multiplier for Water-based Raising and Leveling. 1 is "
 			"equivalent to nominal sway",
-		.defaultValue = 1.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 3.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimWeightWeaponDrift{{
@@ -374,7 +374,7 @@ namespace InstabilityLayer
 		.label = "Idle Weapon Drift",
 		.description = "Weighting multiplier for Idle Weapon Drift. >1 is stronger than nominal "
 			"sway",
-		.defaultValue = 2.5f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
+		.defaultValue = 2.0f, .min = 0.01f, .max = 10.0f, .inlineWithPrevious = true,
 	}};
 
 	// Scaling (Magnitude): multiplies the max roll/pitch/yaw, with its own isolation pool separate from Tau.
@@ -420,7 +420,7 @@ namespace InstabilityLayer
 		.section = "Instability Layer", .group = "Scaling (Magnitude)", .key = "MagFatiguePenalty",
 		.label = "Fatigue Penalty",
 		.description = "How much more visible sway occurs during weapon motion at 0 AP",
-		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.85f, .min = 0.01f, .max = 1.0f,
 		.inlineWithPrevious = true,
 	}};
 
@@ -449,7 +449,7 @@ namespace InstabilityLayer
 		.label = "Movement Speed Penalty",
 		.description = "How much more visible sway occurs during weapon motion at maximum move "
 			"speed",
-		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
 		.inlineWithPrevious = true,
 	}};
 

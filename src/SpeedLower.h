@@ -73,7 +73,7 @@ namespace SpeedLower
         .label = "Speed Smoothing Rate",
         .description = "How quickly the speed used for lowering follows your actual movement speed. "
             "Higher values react faster, lower values smooth out sudden changes in speed",
-        .defaultValue = 8.0f, .min = 0.1f, .max = 60.0f,
+        .defaultValue = 6.0f, .min = 0.1f, .max = 60.0f,
         .hardMin = 0.0f, // a negative rate makes the smoothed speed diverge instead of settling
     }};
 
@@ -83,7 +83,7 @@ namespace SpeedLower
         .label = "Maximum Strafe Shift",
         .description = "Units the weapon shifts sideways at full movement speed while strafing, in "
             "the direction of the strafe. Applies to both poses",
-        .defaultValue = 3.0f, .min = 0.0f, .max = 20.0f,
+        .defaultValue = 4.0f, .min = 0.0f, .max = 20.0f,
         .hardMin = 0.0f, // symmetric clamp bound (±1.5x) — a negative value inverts it (std::clamp lo > hi)
     }};
 
@@ -102,7 +102,7 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Rifle Pose", .key = "MaxRollAngleDeg",
         .label = "Roll Angle",
         .description = "Roll angle applied to the weapon at full lowering",
-        .defaultValue = -9.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = -18.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kMaxPitchAngleDeg{{
         .section = "Speed-based Lowering", .group = "Rifle Pose", .key = "MaxPitchAngleDeg",
@@ -114,19 +114,19 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Rifle Pose", .key = "MaxYawAngleDeg",
         .label = "Yaw Angle",
         .description = "Yaw angle applied to the weapon at full lowering",
-        .defaultValue = 6.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = 2.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kMaxTranslateY{{
         .section = "Speed-based Lowering", .group = "Rifle Pose", .key = "MaxTranslateY",
         .label = "Y Translation",
         .description = "Units along the Y direction the weapon translates at full lowering",
-        .defaultValue = 0.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = -1.25f, .min = -10.0f, .max = 10.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kMaxTranslateVert{{
         .section = "Speed-based Lowering", .group = "Rifle Pose", .key = "MaxTranslateVert",
         .label = "Vertical Translation",
         .description = "Units up or down the weapon translates at full lowering",
-        .defaultValue = -1.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = -0.80f, .min = -10.0f, .max = 10.0f,
     }};
 
     // ---- Pistol Pose. See ARCHITECTURE.md#Pistol-pose-override. ----
@@ -144,19 +144,19 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Pistol Pose", .key = "PistolRollAngleDeg",
         .label = "Roll Angle",
         .description = "Roll angle applied to a pistol at full lowering",
-        .defaultValue = -5.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = -8.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kPistolPitchAngleDeg{{
         .section = "Speed-based Lowering", .group = "Pistol Pose", .key = "PistolPitchAngleDeg",
         .label = "Pitch Angle",
         .description = "Pitch angle applied to a pistol at full lowering",
-        .defaultValue = -5.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = -4.0f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kPistolYawAngleDeg{{
         .section = "Speed-based Lowering", .group = "Pistol Pose", .key = "PistolYawAngleDeg",
         .label = "Yaw Angle",
         .description = "Yaw angle applied to a pistol at full lowering",
-        .defaultValue = 2.0f, .min = -180.0f, .max = 180.0f,
+        .defaultValue = 1.5f, .min = -180.0f, .max = 180.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kPistolTranslateY{{
         .section = "Speed-based Lowering", .group = "Pistol Pose", .key = "PistolTranslateY",
@@ -215,7 +215,7 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Scaling", .key = "WeightPenaltyFrac",
         .label = "Weapon Weight Penalty",
         .description = "Percentage of stiffness reduction at maximum equipped weapon weight",
-        .defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier — see ARCHITECTURE.md#TunableRegistry
         .inlineWithPrevious = true,
     }};
@@ -231,7 +231,7 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Scaling", .key = "ArmArmorWeightPenaltyFrac",
         .label = "Arm Armor Weight Penalty",
         .description = "Percentage of stiffness reduction at maximum equipped arm armor weight",
-        .defaultValue = 0.15f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -247,7 +247,7 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Scaling", .key = "FatiguePenaltyFrac",
         .label = "Fatigue Penalty",
         .description = "Percentage of stiffness reduction at 0 AP",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.65f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -263,7 +263,7 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Scaling", .key = "StrBonusFrac",
         .label = "Strength Bonus",
         .description = "Percentage of stiffness increase at 10 Strength",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.55f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -295,7 +295,7 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Scaling", .key = "PowerArmorBonusFrac",
         .label = "Power Armor Bonus",
         .description = "Percentage of stiffness increase while using power armor",
-        .defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -311,7 +311,7 @@ namespace SpeedLower
         .section = "Speed-based Lowering", .group = "Scaling", .key = "ArmConditionPenaltyFrac",
         .label = "Arm Limb Condition Penalty",
         .description = "Percentage of stiffness reduction when both arms are crippled",
-        .defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.70f, .min = 0.01f, .max = 1.0f,
         .hardMax = 1.0f, // feeds an unguarded (1 - frac*x) K multiplier
         .inlineWithPrevious = true,
     }};
@@ -328,7 +328,7 @@ namespace SpeedLower
         .label = "Combat Pressure Bonus",
         .description = "Percentage of stiffness increase at 100% Combat Pressure, so the weapon "
             "follows movement more tightly under fire",
-        .defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+        .defaultValue = 0.65f, .min = 0.01f, .max = 1.0f,
         .hardMin = -1.0f, // feeds an unguarded (1 + frac*x) K multiplier
         .inlineWithPrevious = true,
     }};

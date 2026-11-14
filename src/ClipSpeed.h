@@ -45,7 +45,7 @@ namespace ClipSpeed
 		.label = "Initial Playback Speed",
 		.description = "Animation playback will always start from this initial rate relative to "
 			"the normal (1.0) playback speed.",
-		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kChamberBaseWindow{{
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberBaseWindow",
@@ -67,7 +67,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberWeightWindowPenalty",
 		.label = "Weapon Weight Penalty",
 		.description = "Seconds to add to the window at maximum equipped weapon weight",
-		.defaultValue = 0.12f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberArmWeightPenalty{{
@@ -80,7 +80,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberArmWeightWindowPenalty",
 		.label = "Arm Armor Weight Penalty",
 		.description = "Seconds to add to the window at maximum equipped arm armor weight",
-		.defaultValue = 0.06f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberFatiguePenalty{{
@@ -93,7 +93,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberFatigueWindowPenalty",
 		.label = "Fatigue Penalty",
 		.description = "Seconds to add to the window at 0 AP",
-		.defaultValue = 0.12f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberStrengthBonus{{
@@ -106,7 +106,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberStrengthWindowBonus",
 		.label = "Strength Bonus",
 		.description = "Seconds to remove from the window at 10 Strength",
-		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberMoveSpeedPenalty{{
@@ -119,7 +119,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberMoveWindowPenalty",
 		.label = "Movement Speed Penalty",
 		.description = "Seconds to add to the window at maximum move speed",
-		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberCrouchBonus{{
@@ -132,7 +132,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberCrouchWindowBonus",
 		.label = "Crouch Bonus",
 		.description = "Seconds to remove from the window when crouched",
-		.defaultValue = 0.06f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberPowerArmorBonus{{
@@ -145,7 +145,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberPowerArmorWindowBonus",
 		.label = "Power Armor Bonus",
 		.description = "Seconds to remove from the window while using power armor",
-		.defaultValue = 0.12f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberArmConditionPenalty{{
@@ -158,7 +158,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberArmConditionWindowPenalty",
 		.label = "Arm Limb Condition Penalty",
 		.description = "Seconds to add to the window when both arms are crippled",
-		.defaultValue = 0.15f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.45f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimChamberCombatPressurePenalty{{
@@ -171,7 +171,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Chambering", .key = "ChamberCombatPressureWindowPenalty",
 		.label = "Combat Pressure Bonus",
 		.description = "Seconds to add to the window at 100% Combat Pressure",
-		.defaultValue = 0.12f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	// Drawing/Sheathing
@@ -229,7 +229,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Drawing/Sheathing", .key = "DrawArmWeightWindowPenalty",
 		.label = "Arm Armor Weight Penalty",
 		.description = "Seconds to add to the window at maximum equipped arm armor weight",
-		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.05f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimDrawFatiguePenalty{{
@@ -242,7 +242,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Drawing/Sheathing", .key = "DrawFatigueWindowPenalty",
 		.label = "Fatigue Penalty",
 		.description = "Seconds to add to the window at 0 AP",
-		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
 	}};
 
 	inline TunableRegistry::GAHTunable<bool> kSimDrawStrengthBonus{{
@@ -352,7 +352,7 @@ namespace ClipSpeed
 		.label = "Chambering Dip Base Probability",
 		.description = "Base probability for a dip in playback speed to occur when chambering at "
 			"no combat pressure",
-		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
 		.isEnabled = [] { return kChamberDipEnabled.value; },
 	}};
 	inline TunableRegistry::GAHTunable<float> kChamberDipMaxChance{{
@@ -400,7 +400,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMaxWidth",
 		.label = "Stressed Chambering Dip Width",
 		.description = "Maximum possible dip width, at maximum combat pressure",
-		.defaultValue = 0.015f, .min = 0.001f, .max = 0.100f,
+		.defaultValue = 0.045f, .min = 0.001f, .max = 0.100f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -415,7 +415,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMinDepth",
 		.label = "Calm Chambering Dip Depth",
 		.description = "Minimum possible dip depth, at no combat pressure",
-		.defaultValue = 0.65f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.80f, .min = 0.01f, .max = 1.00f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 	inline TunableRegistry::GAHTunable<bool> kSimChamberDipStressedDepth{{
@@ -429,7 +429,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMaxDepth",
 		.label = "Stressed Chambering Dip Depth",
 		.description = "Maximum possible dip depth, at maximum combat pressure",
-		.defaultValue = 0.85f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.60f, .min = 0.01f, .max = 1.00f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -447,7 +447,7 @@ namespace ClipSpeed
 		.description = "Keeps dips from occurring at the first and last x% of the animation's duration",
 		// Max stays below 0.5: RollDips uses it as a uniform_real_distribution(margin, 1.0-margin) bound, which inverts
 		// at >= 0.5. See ARCHITECTURE.md#ClipSpeed.
-		.defaultValue = 0.20f, .min = 0.01f, .max = 0.49f,
+		.defaultValue = 0.25f, .min = 0.01f, .max = 0.49f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -463,7 +463,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMinSpacing",
 		.label = "Minimum Chambering Dip Spacing",
 		.description = "Minimum % of the animation's duration in which two dips may occur",
-		.defaultValue = 0.15f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -471,7 +471,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalBaseChance",
 		.label = "Chambering Reversal Base Probability",
 		.description = "Base probability for a reversal to occur when chambering at no combat pressure",
-		.defaultValue = 0.25f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
 		.isEnabled = [] { return kChamberDipEnabled.value; },
 	}};
 	inline TunableRegistry::GAHTunable<float> kChamberReversalMaxChance{{
@@ -493,7 +493,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalMinDuration",
 		.label = "Calm Chambering Reversal Duration",
 		.description = "Minimum duration in seconds a reversal can last when chambering at no combat pressure",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 1.0f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 	inline TunableRegistry::GAHTunable<bool> kSimChamberReversalStressedDuration{{
@@ -522,7 +522,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalMinSpeedMult",
 		.label = "Calm Chambering Reversal Playback Speed",
 		.description = "Playback speed of the reversal at no combat pressure",
-		.defaultValue = -0.9f, .min = -2.0f, .max = -0.1f,
+		.defaultValue = -0.80f, .min = -2.0f, .max = -0.1f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 	inline TunableRegistry::GAHTunable<bool> kSimChamberReversalStressedSpeed{{
@@ -594,7 +594,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "DrawDipMinWidth",
 		.label = "Calm Draw/Sheathe Dip Width",
 		.description = "Minimum possible dip width, at no combat pressure",
-		.defaultValue = 0.010f, .min = 0.001f, .max = 0.100f,
+		.defaultValue = 0.015f, .min = 0.001f, .max = 0.100f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 	inline TunableRegistry::GAHTunable<bool> kSimDrawDipStressedWidth{{
@@ -608,7 +608,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "DrawDipMaxWidth",
 		.label = "Stressed Draw/Sheathe Dip Width",
 		.description = "Maximum possible dip width, at maximum combat pressure",
-		.defaultValue = 0.015f, .min = 0.001f, .max = 0.100f,
+		.defaultValue = 0.045f, .min = 0.001f, .max = 0.100f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -623,7 +623,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "DrawDipMinDepth",
 		.label = "Calm Draw/Sheathe Dip Depth",
 		.description = "Minimum possible dip depth, at no combat pressure",
-		.defaultValue = 0.40f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.65f, .min = 0.01f, .max = 1.00f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 	inline TunableRegistry::GAHTunable<bool> kSimDrawDipStressedDepth{{
@@ -637,7 +637,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "DrawDipMaxDepth",
 		.label = "Stressed Draw/Sheathe Dip Depth",
 		.description = "Maximum possible dip depth, at maximum combat pressure",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.65f, .min = 0.01f, .max = 1.00f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 

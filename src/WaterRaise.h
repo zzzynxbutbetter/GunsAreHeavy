@@ -41,7 +41,7 @@ namespace WaterRaise
         .label = "Raise Pose Z Range",
         .description = "How many game units the weapon has to be raised by for the raise pose below "
             "(roll, pitch, yaw and X/Y translation) to be fully applied",
-        .defaultValue = 10.0f, .min = 1.0f, .max = 100.0f,
+        .defaultValue = 12.0f, .min = 1.0f, .max = 100.0f,
         .hardMin = 0.01f, // raiseZ / range — zero divides by zero
     }};
     inline TunableRegistry::GAHTunable<float> kLevelFactorGain{{
@@ -67,7 +67,7 @@ namespace WaterRaise
         .section = "Water Raise", .group = "Raise Pose", .key = "RaiseRollAngleDeg",
         .label = "Roll",
         .description = "Degrees of roll at full raise",
-        .defaultValue = -20.0f, .min = -90.0f, .max = 90.0f,
+        .defaultValue = -25.0f, .min = -90.0f, .max = 90.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kRaisePitchAngleDeg{{
         .section = "Water Raise", .group = "Raise Pose", .key = "RaisePitchAngleDeg",
@@ -85,13 +85,13 @@ namespace WaterRaise
         .section = "Water Raise", .group = "Raise Pose", .key = "RaiseTranslateX",
         .label = "X Translation",
         .description = "Units along the X direction the weapon translates at full raise",
-        .defaultValue = 0.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = 1.5f, .min = -10.0f, .max = 10.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kRaiseTranslateY{{
         .section = "Water Raise", .group = "Raise Pose", .key = "RaiseTranslateY",
         .label = "Y Translation",
         .description = "Units along the Y direction the weapon translates at full raise",
-        .defaultValue = 2.0f, .min = -10.0f, .max = 10.0f,
+        .defaultValue = 0.00f, .min = -10.0f, .max = 10.0f,
     }};
 
     // ---- Spring (shared by both channels — see ARCHITECTURE.md#WaterRaise) ----

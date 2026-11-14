@@ -64,7 +64,7 @@ namespace ProximityBrace
         .label = "Buff Blend Rate",
         .description = "Rate at which the brace bonuses blend in and out when the active brace "
             "type changes. Higher values are snappier",
-        .defaultValue = 6.0f, .min = 0.1f, .max = 60.0f,
+        .defaultValue = 2.0f, .min = 0.1f, .max = 60.0f,
         .hardMin = 0.0f, // a negative rate makes the first-order blend diverge instead of settle
     }};
 
@@ -129,7 +129,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Ledge Brace", .key = "LedgeRecoil",
         .label = "Recoil Reduction",
         .description = "Percentage of Procedural Recoil impulse reduction while braced on a ledge",
-        .defaultValue = 0.40f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.70f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimLedgeSway{{
@@ -143,7 +143,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Ledge Brace", .key = "LedgeSway",
         .label = "Sway Reduction",
         .description = "Percentage of Fatigue Sway amplitude reduction while braced on a ledge",
-        .defaultValue = 0.40f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.85f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimLedgeJitter{{
@@ -201,7 +201,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Corner Brace", .key = "CornerRecoil",
         .label = "Recoil Reduction",
         .description = "Percentage of Procedural Recoil impulse reduction while braced in a corner",
-        .defaultValue = 0.25f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.60f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimCornerSway{{
@@ -215,7 +215,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Corner Brace", .key = "CornerSway",
         .label = "Sway Reduction",
         .description = "Percentage of Fatigue Sway amplitude reduction while braced in a corner",
-        .defaultValue = 0.25f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.60f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimCornerJitter{{
@@ -229,7 +229,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Corner Brace", .key = "CornerJitter",
         .label = "Jitter Reduction",
         .description = "Percentage of Adrenaline Jitter amplitude reduction while braced in a corner",
-        .defaultValue = 0.60f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.55f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimCornerFlinch{{
@@ -243,7 +243,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Corner Brace", .key = "CornerFlinch",
         .label = "Flinch Reduction",
         .description = "Percentage of Combat Flinch magnitude reduction while braced in a corner",
-        .defaultValue = 0.20f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.50f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimCornerShiver{{
@@ -257,7 +257,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Corner Brace", .key = "CornerShiver",
         .label = "Shiver Reduction",
         .description = "Percentage of Wet Shiver amplitude reduction while braced in a corner",
-        .defaultValue = 0.60f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.55f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
 
@@ -273,7 +273,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Side Wall Brace", .key = "WallRecoil",
         .label = "Recoil Reduction",
         .description = "Percentage of Procedural Recoil impulse reduction while braced against a side wall",
-        .defaultValue = 0.10f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.25f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallSway{{
@@ -287,7 +287,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Side Wall Brace", .key = "WallSway",
         .label = "Sway Reduction",
         .description = "Percentage of Fatigue Sway amplitude reduction while braced against a side wall",
-        .defaultValue = 0.10f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.35f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallJitter{{
@@ -301,7 +301,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Side Wall Brace", .key = "WallJitter",
         .label = "Jitter Reduction",
         .description = "Percentage of Adrenaline Jitter amplitude reduction while braced against a side wall",
-        .defaultValue = 0.30f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.45f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallFlinch{{
@@ -315,7 +315,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Side Wall Brace", .key = "WallFlinch",
         .label = "Flinch Reduction",
         .description = "Percentage of Combat Flinch magnitude reduction while braced against a side wall",
-        .defaultValue = 0.10f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.30f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallShiver{{
@@ -329,7 +329,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Side Wall Brace", .key = "WallShiver",
         .label = "Shiver Reduction",
         .description = "Percentage of Wet Shiver amplitude reduction while braced against a side wall",
-        .defaultValue = 0.30f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.45f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
 
@@ -345,7 +345,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Rear Wall Brace", .key = "WallBackRecoil",
         .label = "Recoil Reduction",
         .description = "Percentage of Procedural Recoil impulse reduction while braced with your back against a wall",
-        .defaultValue = 0.17f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.40f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallBackSway{{
@@ -359,7 +359,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Rear Wall Brace", .key = "WallBackSway",
         .label = "Sway Reduction",
         .description = "Percentage of Fatigue Sway amplitude reduction while braced with your back against a wall",
-        .defaultValue = 0.17f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.50f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallBackJitter{{
@@ -373,7 +373,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Rear Wall Brace", .key = "WallBackJitter",
         .label = "Jitter Reduction",
         .description = "Percentage of Adrenaline Jitter amplitude reduction while braced with your back against a wall",
-        .defaultValue = 0.40f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.50f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallBackFlinch{{
@@ -387,7 +387,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Rear Wall Brace", .key = "WallBackFlinch",
         .label = "Flinch Reduction",
         .description = "Percentage of Combat Flinch magnitude reduction while braced with your back against a wall",
-        .defaultValue = 0.15f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.40f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
     inline TunableRegistry::GAHTunable<bool> kSimWallBackShiver{{
@@ -401,7 +401,7 @@ namespace ProximityBrace
         .section = "Proximity Brace", .group = "Rear Wall Brace", .key = "WallBackShiver",
         .label = "Shiver Reduction",
         .description = "Percentage of Wet Shiver amplitude reduction while braced with your back against a wall",
-        .defaultValue = 0.40f, .min = 0.0f, .max = 1.0f,
+        .defaultValue = 0.50f, .min = 0.0f, .max = 1.0f,
         .inlineWithPrevious = true,
     }};
 
