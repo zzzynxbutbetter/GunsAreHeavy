@@ -9,8 +9,6 @@ namespace
 {
     using namespace StrafeRoll;  // tuning constants now live in StrafeRoll.h
 
-    static constexpr float kMaxRollAngle = MathUtils::DegToRad(kMaxRollAngleDeg);
-
     static float s_rollFactor   = 0.f;
     static float s_rollVelocity = 0.f;
 
@@ -21,6 +19,14 @@ namespace
 
 namespace StrafeRoll
 {
+    // Turning either simulate toggle ON drives it true and its sibling false; turning one OFF clears
+    // both. Direct .value writes never re-trigger onChanged.
+    void SyncSimStrafe(bool a_value, bool a_isRight)
+    {
+        kSimStrafeLeft.value  = a_value && !a_isRight;
+        kSimStrafeRight.value = a_value && a_isRight;
+    }
+
     void Install()
     {
         Reset();
@@ -29,15 +35,16 @@ namespace StrafeRoll
 
     void Tick(float dt)
     {
-        if (!kEnabled) return;
+        if (!kEnabled.value) return;
 
-        float target = MovementScaling::GetStrafeFactor();
-        target *= SpecialScaling::GetLoweringMagnitudeMult();
+        const bool simStrafe = kSimStrafeLeft.value || kSimStrafeRight.value;
+        float target = simStrafe ? (kSimStrafeRight.value ? 1.0f : -1.0f)
+                                 : MovementScaling::GetStrafeFactor() * SpecialScaling::GetLoweringMagnitudeMult();
 
-        const float c = MathUtils::CriticalDamping(kSpringK, kDampingRatio);
+        const float c = MathUtils::CriticalDamping(kSpringK.value, kDampingRatio.value);
 
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-            const float accel = kSpringK * (target - s_rollFactor) - c * s_rollVelocity;
+            const float accel = kSpringK.value * (target - s_rollFactor) - c * s_rollVelocity;
             s_rollVelocity += accel * stepDt;
             s_rollFactor += s_rollVelocity * stepDt;
         });
@@ -46,9 +53,9 @@ namespace StrafeRoll
 
         // Eases the orbit/legacy split gradually instead of snapping the instant ADS toggles.
         const float blendTarget = RaiseSuppression::IsADSActive() ? 1.f : 0.f;
-        const float blendC = MathUtils::CriticalDamping(kAdsBlendSpringK, 1.0f); // zeta=1.0, not kDampingRatio
+        const float blendC = MathUtils::CriticalDamping(kAdsBlendSpringK.value, 1.0f); // zeta=1.0, not kDampingRatio
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-            const float accel = kAdsBlendSpringK * (blendTarget - s_adsBlend) - blendC * s_adsBlendVel;
+            const float accel = kAdsBlendSpringK.value * (blendTarget - s_adsBlend) - blendC * s_adsBlendVel;
             s_adsBlendVel += accel * stepDt;
             s_adsBlend    += s_adsBlendVel * stepDt;
         });
@@ -65,18 +72,16 @@ namespace StrafeRoll
 
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outOrbitRotate, RE::NiMatrix3& outLegacyRotate)
     {
-        if (!kEnabled) {
+        if (!kEnabled.value) {
             outTranslate = { 0.f, 0.f, 0.f };
             outOrbitRotate.MakeIdentity();
             outLegacyRotate.MakeIdentity();
             return;
         }
 
-        // In MathUtils::GetCameraRotationMatrix:
-        // 1st param (roll)  -> rotation around X (Pitch up/down)
-        // 2nd param (pitch) -> rotation around Z (Tilt left/right)
-        // 3rd param (yaw)   -> rotation around Y (Yaw left/right)
-        float roll = s_rollFactor * kMaxRollAngle;
+        // MathUtils::GetCameraRotationMatrix parameters: 1st (roll) rotates around X (pitch up/down), 2nd (pitch) around Z
+        // (tilt left/right), 3rd (yaw) around Y (yaw left/right).
+        float roll = s_rollFactor * MathUtils::DegToRad(kMaxRollAngleDeg.value);
 
         outOrbitRotate  = MathUtils::GetCameraRotationMatrix(roll * (1.f - s_adsBlend), 0.f, 0.f);
         outLegacyRotate = MathUtils::GetCameraRotationMatrix(roll * s_adsBlend, 0.f, 0.f);
@@ -89,17 +94,17 @@ namespace StrafeRoll
 		float rawStrafe = MovementScaling::GetStrafeFactor();
 		float mag = SpecialScaling::GetLoweringMagnitudeMult();
 		float target = rawStrafe * mag;
-		const float c = MathUtils::CriticalDamping(kSpringK, kDampingRatio);
-		float roll = s_rollFactor * kMaxRollAngle;
+		const float c = MathUtils::CriticalDamping(kSpringK.value, kDampingRatio.value);
+		float roll = s_rollFactor * MathUtils::DegToRad(kMaxRollAngleDeg.value);
 
 		return DebugData{
 			.rollFactor = s_rollFactor,
 			.rollVelocity = s_rollVelocity,
 			.target = target,
 			.rollAngle = roll,
-			.stiffnessK = kSpringK,
+			.stiffnessK = kSpringK.value,
 			.dampingC = c,
-			.maxRollAngle = kMaxRollAngle,
+			.maxRollAngle = MathUtils::DegToRad(kMaxRollAngleDeg.value),
 			.rawStrafeFactor = rawStrafe,
 			.magMult = mag,
 			.adsBlend = s_adsBlend

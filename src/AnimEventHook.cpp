@@ -37,10 +37,10 @@ namespace
 {
 	void ConfigureSprings()
 	{
-		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS, TransitionTuning::ADS::kSpring);
-		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS_Rot, TransitionTuning::ADS::kSpringRot);
-		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kStance, TransitionTuning::Stance::kSpring);
-		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kStance_Rot, TransitionTuning::Stance::kSpringRot);
+		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS, TransitionTuning::ADS::BuildSpringParams());
+		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kADS_Rot, TransitionTuning::ADS::BuildSpringRotParams());
+		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kStance, TransitionTuning::Stance::BuildSpringParams());
+		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kStance_Rot, TransitionTuning::Stance::BuildSpringRotParams());
 	}
 }
 

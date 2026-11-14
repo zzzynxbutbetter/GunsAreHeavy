@@ -13,8 +13,7 @@
 
 namespace
 {
-	static LookInertia::Params s_params{};
-	static LookInertia::Mode   s_mode = LookInertia::Mode::kConventional;
+	using namespace LookInertia;
 
 	struct AxisSpring
 	{
@@ -87,17 +86,14 @@ namespace
 	// asymmetric attack/release tau — see ARCHITECTURE.md#LookInertia.
 	static float s_velMagSmoothed = 0.f;
 
-	// Dedicated ADS fade spring — fixed ~0.35s settle toward s_params.adsMult. See ARCHITECTURE.md#LookInertia.
+	// Dedicated ADS fade spring — fixed ~0.35s settle toward kConventionalAdsMult. See ARCHITECTURE.md#LookInertia.
 	static float s_adsFade    = 1.f;
 	static float s_adsFadeVel = 0.f;
-	static constexpr float kAdsFadeSpringK = 180.f; // matches LeanPositioning's kAdsFadeSpringK
 
-	// ADS Bodycam-blend (see SetBodycamInADS). s_bodycamBlendWeight is a critically-damped 0..1
+	// ADS Bodycam-blend (see kBodycamInADS). s_bodycamBlendWeight is a critically-damped 0..1
 	// spring for how much of Bodycam's simulation blends into the output.
-	static bool  s_bodycamInADSEnabled   = false;
 	static float s_bodycamBlendWeight    = 0.f;
 	static float s_bodycamBlendWeightVel = 0.f;
-	static constexpr float kBodycamBlendSpringK = 180.f; // matches kAdsFadeSpringK
 
 	// Settle fidget — see ARCHITECTURE.md#FidgetSound.
 	static MathUtils::NumericVelocityTracker s_bodycamFidgetTracker{};
@@ -110,8 +106,103 @@ namespace
 		return isBodycamBranch ? SpecialScaling::GetAgilityLerp() : SpecialScaling::GetStrengthLerp();
 	}
 
-	// Breakdown returned by GetMagnitudeScale/GetStiffnessScale below (same pattern as CQBAiming's
-	// SpringKBreakdown / InertiaUpdate's SpringScaleData).
+	// Live inputs for each group's ComputeXScale, isolated per group (four independent pools).
+	// See ARCHITECTURE.md#LookInertia.
+	struct ContributorInputs
+	{
+		float weaponLerp = 0.f;
+		float armArmorLerp = 0.f; // arm-armor for Conventional, TOTAL armor for Bodycam — see callers
+		float statLerp = 0.f;     // Strength (Conventional) or Agility (Bodycam)
+		float fatigueFactor = 1.f;
+		float armCond = 1.f;
+		float speedFactor = 0.f;
+		float crouchBlend = 0.f;
+		float combatPressure = 0.f;
+		bool  inPowerArmor = false;
+	};
+
+	ContributorInputs ComputeConvMagInputs()
+	{
+		const bool anySim = kSimConvMagWeaponWeightPenalty || kSimConvMagArmArmorWeightPenalty ||
+			kSimConvMagFatiguePenalty || kSimConvMagStrBonus || kSimConvMagMovePenalty ||
+			kSimConvMagCrouchBonus || kSimConvMagPowerArmorBonus || kSimConvMagArmConditionPenalty ||
+			kSimConvMagCombatPressurePenalty;
+
+		ContributorInputs in;
+		in.weaponLerp = kSimConvMagWeaponWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		in.armArmorLerp = kSimConvMagArmArmorWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		in.fatigueFactor = kSimConvMagFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+		in.statLerp = kSimConvMagStrBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		in.speedFactor = kSimConvMagMovePenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+		in.crouchBlend = kSimConvMagCrouchBonus ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+		in.inPowerArmor = kSimConvMagPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.armCond = kSimConvMagArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		in.combatPressure = kSimConvMagCombatPressurePenalty ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		return in;
+	}
+
+	ContributorInputs ComputeConvStiffInputs()
+	{
+		const bool anySim = kSimConvStiffWeaponWeightPenalty || kSimConvStiffArmArmorWeightPenalty ||
+			kSimConvStiffFatiguePenalty || kSimConvStiffStrBonus || kSimConvStiffMovePenalty ||
+			kSimConvStiffCrouchBonus || kSimConvStiffPowerArmorBonus || kSimConvStiffArmConditionPenalty ||
+			kSimConvStiffCombatPressurePenalty;
+
+		ContributorInputs in;
+		in.weaponLerp = kSimConvStiffWeaponWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		in.armArmorLerp = kSimConvStiffArmArmorWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		in.fatigueFactor = kSimConvStiffFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+		in.statLerp = kSimConvStiffStrBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		in.speedFactor = kSimConvStiffMovePenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+		in.crouchBlend = kSimConvStiffCrouchBonus ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+		in.inPowerArmor = kSimConvStiffPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.armCond = kSimConvStiffArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		in.combatPressure = kSimConvStiffCombatPressurePenalty ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		return in;
+	}
+
+	ContributorInputs ComputeBodyMagInputs()
+	{
+		const bool anySim = kSimBodyMagWeaponWeightPenalty || kSimBodyMagArmArmorWeightPenalty ||
+			kSimBodyMagFatiguePenalty || kSimBodyMagAgiBonus || kSimBodyMagMovePenalty ||
+			kSimBodyMagCrouchBonus || kSimBodyMagPowerArmorBonus || kSimBodyMagArmConditionPenalty ||
+			kSimBodyMagCombatPressureBonus;
+
+		ContributorInputs in;
+		in.weaponLerp = kSimBodyMagWeaponWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		in.armArmorLerp = kSimBodyMagArmArmorWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetTotalArmorWeightLerp());
+		in.fatigueFactor = kSimBodyMagFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+		in.statLerp = kSimBodyMagAgiBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetAgilityLerp());
+		in.speedFactor = kSimBodyMagMovePenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+		in.crouchBlend = kSimBodyMagCrouchBonus ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+		in.inPowerArmor = kSimBodyMagPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.armCond = kSimBodyMagArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		in.combatPressure = kSimBodyMagCombatPressureBonus ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		return in;
+	}
+
+	ContributorInputs ComputeBodyStiffInputs()
+	{
+		const bool anySim = kSimBodyStiffWeaponWeightPenalty || kSimBodyStiffArmArmorWeightPenalty ||
+			kSimBodyStiffFatiguePenalty || kSimBodyStiffAgiBonus || kSimBodyStiffMovePenalty ||
+			kSimBodyStiffCrouchBonus || kSimBodyStiffPowerArmorBonus || kSimBodyStiffArmConditionPenalty ||
+			kSimBodyStiffCombatPressureBonus;
+
+		ContributorInputs in;
+		in.weaponLerp = kSimBodyStiffWeaponWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		in.armArmorLerp = kSimBodyStiffArmArmorWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetTotalArmorWeightLerp());
+		in.fatigueFactor = kSimBodyStiffFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+		in.statLerp = kSimBodyStiffAgiBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetAgilityLerp());
+		in.speedFactor = kSimBodyStiffMovePenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+		in.crouchBlend = kSimBodyStiffCrouchBonus ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+		in.inPowerArmor = kSimBodyStiffPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.armCond = kSimBodyStiffArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		in.combatPressure = kSimBodyStiffCombatPressureBonus ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		return in;
+	}
+
+	// Breakdown returned by every GetXScale below (same pattern as CQBAiming's SpringKBreakdown /
+	// InertiaUpdate's SpringScaleData).
 	struct ScaleBreakdown
 	{
 		float total = 1.f;
@@ -120,79 +211,92 @@ namespace
 		      velocityMult = 1.f, velocityLerp = 0.f;
 	};
 
-	// Scales the TARGET MAGNITUDE (same mechanism as adsMult). Params/isBodycamBranch are explicit
-	// so Conventional and Bodycam can be scaled independently in the same frame during the ADS blend.
-	ScaleBreakdown GetMagnitudeScale(const LookInertia::Params& params, bool isBodycamBranch)
+	// Scales the target magnitude (like adsMult). Arm armor is now its own tunable instead of folded into
+	// the weapon term. See ARCHITECTURE.md#LookInertia.
+	ScaleBreakdown GetConventionalMagnitudeScale(const ContributorInputs& in)
 	{
-		const float fKSpring = FatigueSystem::GetSpringControlFactor();
-		const float armCond  = FatigueSystem::GetArmConditionFactor();
-		const float statLerp = GetStatLerp(isBodycamBranch);
-		const float weaponCurve = std::pow(WeightScaling::GetWeaponWeightLerp(), 1.5f);
-		const float speedFactor = MovementScaling::GetSpeedFactor();
-		const float crouchBlend = MovementScaling::GetCrouchBlend();
-		const float combatPressure = Flinch::GetCombatPressure();
-		const bool  inPowerArmor = SpecialScaling::IsInPowerArmor();
+		const float weaponCurve = std::pow(in.weaponLerp, 1.5f);
 
 		ScaleBreakdown b{};
-		b.weightMult  = 1.0f + params.magWeightPenaltyFrac * weaponCurve;
-		if (isBodycamBranch) {
-			b.weightMult *= MathUtils::Lerp(1.0f, 1.4f, WeightScaling::GetTotalArmorWeightLerp());
-		} else {
-			b.weightMult *= MathUtils::Lerp(1.0f, 1.4f, WeightScaling::GetArmArmorWeightLerp());
-		}
-		b.fatigueMult = 1.0f + params.magFatiguePenaltyFrac * (1.0f - fKSpring);
-		b.condMult    = 1.0f + params.magArmConditionPenaltyFrac * (1.0f - armCond);
-		b.statMult    = MathUtils::LinearPenaltyKMult(statLerp, params.magStatBonusFrac);
-		b.moveMult    = 1.0f + params.magMovePenaltyFrac * speedFactor;
-		b.crouchMult  = MathUtils::LinearPenaltyKMult(crouchBlend, params.magCrouchBonusFrac);
-		// Combat pressure flips shape between modes — see ARCHITECTURE.md#LookInertia.
-		b.combatPressureMult = isBodycamBranch
-			? MathUtils::LinearPenaltyKMult(combatPressure, params.magCombatPressureFrac)
-			: 1.0f + params.magCombatPressureFrac * combatPressure;
-		b.powerArmorMult = inPowerArmor ? (1.0f - params.magPowerArmorBonusFrac) : 1.0f;
+		b.weightMult = (1.0f + kConventionalMagWeaponWeightPenaltyFrac * weaponCurve)
+		             * (1.0f + kConventionalMagArmArmorWeightPenaltyFrac * in.armArmorLerp);
+		b.fatigueMult = 1.0f + kConventionalMagFatiguePenaltyFrac * (1.0f - in.fatigueFactor);
+		b.condMult    = 1.0f + kConventionalMagArmConditionPenaltyFrac * (1.0f - in.armCond);
+		b.statMult    = MathUtils::LinearPenaltyKMult(in.statLerp, kConventionalMagStatBonusFrac);
+		b.moveMult    = 1.0f + kConventionalMagMovePenaltyFrac * in.speedFactor;
+		b.crouchMult  = MathUtils::LinearPenaltyKMult(in.crouchBlend, kConventionalMagCrouchBonusFrac);
+		b.combatPressureMult = 1.0f + kConventionalMagCombatPressureFrac * in.combatPressure;
+		b.powerArmorMult = in.inPowerArmor ? (1.0f - kConventionalMagPowerArmorBonusFrac) : 1.0f;
 
 		b.total = b.weightMult * b.statMult * b.fatigueMult * b.condMult
 		        * b.moveMult * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
 		return b;
 	}
 
-	// Scales SPRING STIFFNESS with the standard penalty shape (1 - frac*driver); independent of
-	// (and stacks with) GetMagnitudeScale's own scaling. See GetMagnitudeScale re: the explicit
-	// Params/isBodycamBranch parameters.
-	ScaleBreakdown GetStiffnessScale(const LookInertia::Params& params, bool isBodycamBranch)
+	ScaleBreakdown GetBodycamMagnitudeScale(const ContributorInputs& in)
 	{
-		const float fKSpring = FatigueSystem::GetSpringControlFactor();
-		const float armCond  = FatigueSystem::GetArmConditionFactor();
-		const float statLerp = GetStatLerp(isBodycamBranch);
-		const float weaponCurve = std::pow(WeightScaling::GetWeaponWeightLerp(), 1.5f);
-		const float speedFactor = MovementScaling::GetSpeedFactor();
-		const float crouchBlend = MovementScaling::GetCrouchBlend();
-		const float combatPressure = Flinch::GetCombatPressure();
-		const bool  inPowerArmor = SpecialScaling::IsInPowerArmor();
+		const float weaponCurve = std::pow(in.weaponLerp, 1.5f);
 
 		ScaleBreakdown b{};
-		b.weightMult  = MathUtils::LinearPenaltyKMult(weaponCurve, params.stiffWeightPenaltyFrac);
-		if (isBodycamBranch) {
-			b.weightMult *= MathUtils::Lerp(1.0f, 0.6f, WeightScaling::GetTotalArmorWeightLerp());
-		} else {
-			b.weightMult *= MathUtils::Lerp(1.0f, 0.6f, WeightScaling::GetArmArmorWeightLerp());
-		}
-		b.fatigueMult = MathUtils::LinearPenaltyKMult(1.0f - fKSpring, params.stiffFatiguePenaltyFrac);
-		b.condMult    = MathUtils::LinearPenaltyKMult(1.0f - armCond, params.stiffArmConditionPenaltyFrac);
-		b.statMult    = 1.0f + params.stiffStatBonusFrac * statLerp;
-		b.moveMult    = MathUtils::LinearPenaltyKMult(speedFactor, params.stiffMovePenaltyFrac);
-		b.crouchMult  = 1.0f + params.stiffCrouchBonusFrac * crouchBlend;
+		b.weightMult = (1.0f + kBodycamMagWeaponWeightPenaltyFrac * weaponCurve)
+		             * (1.0f + kBodycamMagArmArmorWeightPenaltyFrac * in.armArmorLerp);
+		b.fatigueMult = 1.0f + kBodycamMagFatiguePenaltyFrac * (1.0f - in.fatigueFactor);
+		b.condMult    = 1.0f + kBodycamMagArmConditionPenaltyFrac * (1.0f - in.armCond);
+		b.statMult    = MathUtils::LinearPenaltyKMult(in.statLerp, kBodycamMagStatBonusFrac);
+		b.moveMult    = 1.0f + kBodycamMagMovePenaltyFrac * in.speedFactor;
+		b.crouchMult  = MathUtils::LinearPenaltyKMult(in.crouchBlend, kBodycamMagCrouchBonusFrac);
 		// Combat pressure flips shape between modes — see ARCHITECTURE.md#LookInertia.
-		b.combatPressureMult = isBodycamBranch
-			? 1.0f + params.stiffCombatPressureFrac * combatPressure
-			: MathUtils::LinearPenaltyKMult(combatPressure, params.stiffCombatPressureFrac);
-		b.powerArmorMult = inPowerArmor ? (1.0f + params.stiffPowerArmorBonusFrac) : 1.0f;
+		b.combatPressureMult = MathUtils::LinearPenaltyKMult(in.combatPressure, kBodycamMagCombatPressureFrac);
+		b.powerArmorMult = in.inPowerArmor ? (1.0f - kBodycamMagPowerArmorBonusFrac) : 1.0f;
 
-		// Bodycam-only, yaw/pitch only (excluded from b.total, so roll never sees it). See
-		// ARCHITECTURE.md#LookInertia for the curve shape and why roll is excluded.
-		b.velocityLerp = MathUtils::InverseLerp(0.f, params.velocityStiffnessRefSpeed, s_velMagSmoothed);
-		const float velocityCurve = std::pow(b.velocityLerp, (std::max)(params.stiffVelocityCurveExp, 0.01f));
-		b.velocityMult = MathUtils::Lerp(params.velocityStiffnessFloor, 1.0f, velocityCurve);
+		b.total = b.weightMult * b.statMult * b.fatigueMult * b.condMult
+		        * b.moveMult * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
+		return b;
+	}
+
+	// Scales spring stiffness with the standard penalty shape (1 - frac*driver); stacks with the magnitude
+	// scale. Arm armor is its own LinearPenaltyKMult-guarded tunable.
+	ScaleBreakdown GetConventionalStiffnessScale(const ContributorInputs& in)
+	{
+		const float weaponCurve = std::pow(in.weaponLerp, 1.5f);
+
+		ScaleBreakdown b{};
+		b.weightMult = MathUtils::LinearPenaltyKMult(weaponCurve, kConventionalStiffWeaponWeightPenaltyFrac)
+		             * MathUtils::LinearPenaltyKMult(in.armArmorLerp, kConventionalStiffArmArmorWeightPenaltyFrac);
+		b.fatigueMult = MathUtils::LinearPenaltyKMult(1.0f - in.fatigueFactor, kConventionalStiffFatiguePenaltyFrac);
+		b.condMult    = MathUtils::LinearPenaltyKMult(1.0f - in.armCond, kConventionalStiffArmConditionPenaltyFrac);
+		b.statMult    = 1.0f + kConventionalStiffStatBonusFrac * in.statLerp;
+		b.moveMult    = MathUtils::LinearPenaltyKMult(in.speedFactor, kConventionalStiffMovePenaltyFrac);
+		b.crouchMult  = 1.0f + kConventionalStiffCrouchBonusFrac * in.crouchBlend;
+		// Combat pressure flips shape between modes — see ARCHITECTURE.md#LookInertia.
+		b.combatPressureMult = MathUtils::LinearPenaltyKMult(in.combatPressure, kConventionalStiffCombatPressureFrac);
+		b.powerArmorMult = in.inPowerArmor ? (1.0f + kConventionalStiffPowerArmorBonusFrac) : 1.0f;
+
+		b.total = b.weightMult * b.statMult * b.fatigueMult * b.condMult
+		        * b.moveMult * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
+		return b;
+	}
+
+	// Bodycam's own stiffness scale additionally computes the velocity-driven driver (yaw/pitch
+	// only — see ARCHITECTURE.md#LookInertia for the curve shape and why roll is excluded).
+	ScaleBreakdown GetBodycamStiffnessScale(const ContributorInputs& in, float velMagSmoothed)
+	{
+		const float weaponCurve = std::pow(in.weaponLerp, 1.5f);
+
+		ScaleBreakdown b{};
+		b.weightMult = MathUtils::LinearPenaltyKMult(weaponCurve, kBodycamStiffWeaponWeightPenaltyFrac)
+		             * MathUtils::LinearPenaltyKMult(in.armArmorLerp, kBodycamStiffArmArmorWeightPenaltyFrac);
+		b.fatigueMult = MathUtils::LinearPenaltyKMult(1.0f - in.fatigueFactor, kBodycamStiffFatiguePenaltyFrac);
+		b.condMult    = MathUtils::LinearPenaltyKMult(1.0f - in.armCond, kBodycamStiffArmConditionPenaltyFrac);
+		b.statMult    = 1.0f + kBodycamStiffStatBonusFrac * in.statLerp;
+		b.moveMult    = MathUtils::LinearPenaltyKMult(in.speedFactor, kBodycamStiffMovePenaltyFrac);
+		b.crouchMult  = 1.0f + kBodycamStiffCrouchBonusFrac * in.crouchBlend;
+		b.combatPressureMult = 1.0f + kBodycamStiffCombatPressureFrac * in.combatPressure;
+		b.powerArmorMult = in.inPowerArmor ? (1.0f + kBodycamStiffPowerArmorBonusFrac) : 1.0f;
+
+		b.velocityLerp = MathUtils::InverseLerp(0.f, kBodycamVelocityStiffnessRefSpeed, velMagSmoothed);
+		const float velocityCurve = std::pow(b.velocityLerp, (std::max)(kBodycamStiffVelocityCurveExp.value, 0.01f));
+		b.velocityMult = MathUtils::Lerp(kBodycamVelocityStiffnessFloor, 1.0f, velocityCurve);
 
 		b.total = b.weightMult * b.statMult * b.fatigueMult * b.condMult
 		        * b.moveMult * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
@@ -214,36 +318,14 @@ namespace LookInertia
 		F4SE::log::info("LookInertia::Install - ready");
 	}
 
-	void SetParams(const Params& params)
-	{
-		s_params = params;
-	}
-
-	Params GetParams()
-	{
-		return s_params;
-	}
-
-	void SetMode(Mode mode)
-	{
-		s_mode = mode;
-		SetParams(mode == Mode::kBodycam ? kBodycamDefaults : kConventionalDefaults);
-		Reset();
-	}
-
 	Mode GetMode()
 	{
-		return s_mode;
-	}
-
-	void SetBodycamInADS(bool enabled)
-	{
-		s_bodycamInADSEnabled = enabled;
+		return kUseBodycamMode.value ? Mode::kBodycam : Mode::kConventional;
 	}
 
 	bool GetBodycamInADS()
 	{
-		return s_bodycamInADSEnabled;
+		return kBodycamInADS.value;
 	}
 
 	void Tick(float dt)
@@ -264,12 +346,15 @@ namespace LookInertia
 			return;
 		}
 
+		const bool isBodycamMode = kUseBodycamMode.value;
+
 		// Yaw/pitch stay separate scalar channels, differenced independently (never composed into a
 		// matrix and decomposed back) — keeps the effect heading-independent.
 		const float yawDeltaRaw   = MathUtils::NormalizeAngle(curYaw - s_lastYaw);
 		const float pitchDeltaRaw = MathUtils::NormalizeAngle(curPitch - s_lastPitch);
-		s_yawVelRaw   = std::clamp(yawDeltaRaw / dt, -s_params.maxAngularVelocity, s_params.maxAngularVelocity);
-		s_pitchVelRaw = std::clamp(pitchDeltaRaw / dt, -s_params.maxAngularVelocity, s_params.maxAngularVelocity);
+		const float maxAngularVelocity = isBodycamMode ? kBodycamMaxAngularVelocity.value : kConventionalMaxAngularVelocity.value;
+		s_yawVelRaw   = std::clamp(yawDeltaRaw / dt, -maxAngularVelocity, maxAngularVelocity);
+		s_pitchVelRaw = std::clamp(pitchDeltaRaw / dt, -maxAngularVelocity, maxAngularVelocity);
 		s_lastYaw   = curYaw;
 		s_lastPitch = curPitch;
 
@@ -277,29 +362,30 @@ namespace LookInertia
 		s_unwrappedYaw   += yawDeltaRaw;
 		s_unwrappedPitch += pitchDeltaRaw;
 
-		const float smoothAlpha = 1.0f - std::exp(-dt / (std::max)(s_params.velocitySmoothingTau, 0.001f));
+		const float velocitySmoothingTau = isBodycamMode ? kBodycamVelocitySmoothingTau.value : kConventionalVelocitySmoothingTau.value;
+		const float smoothAlpha = 1.0f - std::exp(-dt / (std::max)(velocitySmoothingTau, 0.001f));
 		s_yawVelSmoothed   = MathUtils::Lerp(s_yawVelSmoothed, s_yawVelRaw, smoothAlpha);
 		s_pitchVelSmoothed = MathUtils::Lerp(s_pitchVelSmoothed, s_pitchVelRaw, smoothAlpha);
 
 		// ---- ADS fade (s_adsFade) — scoped to the Conventional branch's target magnitude only. ----
 		{
-			const float adsFadeTarget = RaiseSuppression::IsADSActive() ? s_params.adsMult : 1.0f;
-			const float adsFadeC = 2.f * std::sqrt(kAdsFadeSpringK);
+			const float adsFadeTarget = RaiseSuppression::IsADSActive() ? kConventionalAdsMult.value : 1.0f;
+			const float adsFadeC = 2.f * std::sqrt(kAdsFadeSpringK.value);
 			MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-				MathUtils::StepSpring(adsFadeTarget, s_adsFade, s_adsFadeVel, kAdsFadeSpringK, adsFadeC, stepDt);
+				MathUtils::StepSpring(adsFadeTarget, s_adsFade, s_adsFadeVel, kAdsFadeSpringK.value, adsFadeC, stepDt);
 			});
 			s_adsFade = std::clamp(s_adsFade, 0.f, 1.f);
 		}
 
 		// Not mutually exclusive during the ADS blend — see ARCHITECTURE.md#LookInertia.
-		const bool tickConventionalBranch  = (s_mode == Mode::kConventional);
-		const bool adsBlendActive    = s_bodycamInADSEnabled && tickConventionalBranch;
-		const bool tickBodycamBranch = (s_mode == Mode::kBodycam) || adsBlendActive;
+		const bool tickConventionalBranch = !isBodycamMode;
+		const bool adsBlendActive    = kBodycamInADS.value && tickConventionalBranch;
+		const bool tickBodycamBranch = isBodycamMode || adsBlendActive;
 		{
 			const float blendTarget = (adsBlendActive && RaiseSuppression::IsADSActive()) ? 1.f : 0.f;
-			const float blendC = 2.f * std::sqrt(kBodycamBlendSpringK);
+			const float blendC = 2.f * std::sqrt(kBodycamBlendSpringK.value);
 			MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-				MathUtils::StepSpring(blendTarget, s_bodycamBlendWeight, s_bodycamBlendWeightVel, kBodycamBlendSpringK, blendC, stepDt);
+				MathUtils::StepSpring(blendTarget, s_bodycamBlendWeight, s_bodycamBlendWeightVel, kBodycamBlendSpringK.value, blendC, stepDt);
 			});
 			s_bodycamBlendWeight = std::clamp(s_bodycamBlendWeight, 0.f, 1.f);
 			if (!adsBlendActive) {
@@ -309,44 +395,41 @@ namespace LookInertia
 			}
 		}
 
-		// ---- Bodycam branch: ticks for native Bodycam mode OR the ADS-blend simulation. ----
+		// Bodycam branch: runs for native Bodycam mode or the ADS-blend simulation; both read the same live
+		// Bodycam tunables. See ARCHITECTURE.md#LookInertia.
 		if (tickBodycamBranch) {
-			// ADS-blend simulation always uses fixed kBodycamDefaults, not live-tunable s_params.
-			const bool nativeBodycam = (s_mode == Mode::kBodycam);
-			const LookInertia::Params& bodycamParams = nativeBodycam ? s_params : kBodycamDefaults;
-
-			// Feeds GetStiffnessScale's velocity-stiffness driver. Asymmetric attack/release, same
-			// idiom as kHoldAttackTau's envelopes — see ARCHITECTURE.md#LookInertia.
+			// Feeds GetBodycamStiffnessScale's velocity-stiffness driver. Asymmetric attack/release,
+			// same idiom as kHoldAttackTau's envelopes — see ARCHITECTURE.md#LookInertia.
 			{
 				const float velMagRaw = std::hypot(s_yawVelSmoothed, s_pitchVelSmoothed);
 				const bool  rising = velMagRaw >= s_velMagSmoothed;
-				const float tau = rising ? bodycamParams.velocityStiffnessAttackTau : bodycamParams.velocityStiffnessReleaseTau;
+				const float tau = rising ? kBodycamVelocityStiffnessAttackTau.value : kBodycamVelocityStiffnessReleaseTau.value;
 				const float velStiffAlpha = 1.0f - std::exp(-dt / (std::max)(tau, 0.001f));
 				s_velMagSmoothed = MathUtils::Lerp(s_velMagSmoothed, velMagRaw, velStiffAlpha);
 			}
 
-			const auto mag = GetMagnitudeScale(bodycamParams, true);
+			const auto mag = GetBodycamMagnitudeScale(ComputeBodyMagInputs());
 			const float magnitudeMult = mag.total;
-			// s_adsFade only applies in native mode; kBodycamDefaults.adsMult is 1.0f so it'd be a no-op anyway.
-			const float totalMult = nativeBodycam ? magnitudeMult * s_adsFade : magnitudeMult;
+			// s_adsFade only applies in native mode; kBodycamAdsMult defaults to 1.0f so it'd be a no-op anyway.
+			const float totalMult = isBodycamMode ? magnitudeMult * s_adsFade : magnitudeMult;
 
-			const auto stiff = GetStiffnessScale(bodycamParams, true);
+			const auto stiff = GetBodycamStiffnessScale(ComputeBodyStiffInputs(), s_velMagSmoothed);
 			const float stiffnessScale = stiff.total;
 
 			// Yaw/pitch alone also get the velocity-driven penalty (stiff.velocityMult) — deliberately
-			// not applied to roll's stiffness. See GetStiffnessScale's velocity-driver comment.
-			const float effectiveK      = bodycamParams.springK * stiffnessScale * stiff.velocityMult;
-			const float effectiveC      = 2.0f * bodycamParams.dampingMult * std::sqrt(effectiveK);
-			const float effectivePitchK = bodycamParams.pitchSpringK * stiffnessScale * stiff.velocityMult;
-			const float effectivePitchC = 2.0f * bodycamParams.pitchDampingMult * std::sqrt(effectivePitchK);
-			const float effectiveRollK  = bodycamParams.rollSpringK * stiffnessScale;
-			const float effectiveRollC  = 2.0f * bodycamParams.rollDampingMult * std::sqrt(effectiveRollK);
-			const float effectiveMaxAngle = bodycamParams.maxAngle * totalMult;
+			// not applied to roll's stiffness. See GetBodycamStiffnessScale's velocity-driver comment.
+			const float effectiveK      = kBodycamSpringK.value * stiffnessScale * stiff.velocityMult;
+			const float effectiveC      = 2.0f * kBodycamDampingMult.value * std::sqrt(effectiveK);
+			const float effectivePitchK = kBodycamPitchSpringK.value * stiffnessScale * stiff.velocityMult;
+			const float effectivePitchC = 2.0f * kBodycamPitchDampingMult.value * std::sqrt(effectivePitchK);
+			const float effectiveRollK  = kBodycamRollSpringK.value * stiffnessScale;
+			const float effectiveRollC  = 2.0f * kBodycamRollDampingMult.value * std::sqrt(effectiveRollK);
+			const float effectiveMaxAngle = MathUtils::DegToRad(kBodycamMaxAngleDeg.value) * totalMult;
 
 			// Spring target = gap between camera-now and the delayed hold sample — see ARCHITECTURE.md#LookInertia.
 			s_delayClock += dt;
-			const float delayedYaw   = PushAndSampleDelayed(s_turnDelayBuf, s_delayClock, s_unwrappedYaw, bodycamParams.inputDelay);
-			const float delayedPitch = PushAndSampleDelayed(s_pitchDelayBuf, s_delayClock, s_unwrappedPitch, bodycamParams.inputDelay);
+			const float delayedYaw   = PushAndSampleDelayed(s_turnDelayBuf, s_delayClock, s_unwrappedYaw, kBodycamInputDelay.value);
+			const float delayedPitch = PushAndSampleDelayed(s_pitchDelayBuf, s_delayClock, s_unwrappedPitch, kBodycamInputDelay.value);
 			const float turnRotTarget  = std::clamp((s_unwrappedYaw - delayedYaw)   * totalMult, -effectiveMaxAngle, effectiveMaxAngle);
 			const float pitchRotTarget = std::clamp((s_unwrappedPitch - delayedPitch) * totalMult, -effectiveMaxAngle, effectiveMaxAngle);
 
@@ -370,8 +453,8 @@ namespace LookInertia
 			ApplyEnvelope(s_pitchRotNeg, (std::max)(-pitchRotTarget, 0.f), effectivePitchK, effectivePitchC);
 
 			// Independent of the undershoot-lag hold envelopes above.
-			const float effectiveRollGain     = bodycamParams.rollGain * totalMult;
-			const float effectiveMaxRollAngle = bodycamParams.maxRollAngle * totalMult;
+			const float effectiveRollGain     = MathUtils::DegToRad(kBodycamRollGainDeg.value) * totalMult;
+			const float effectiveMaxRollAngle = MathUtils::DegToRad(kBodycamMaxRollAngleDeg.value) * totalMult;
 			const float rollTarget = std::clamp(s_yawVelSmoothed * effectiveRollGain, -effectiveMaxRollAngle, effectiveMaxRollAngle);
 			MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
 				IntegrateAxis(s_rollRot, rollTarget, effectiveRollK, effectiveRollC, effectiveMaxRollAngle, stepDt);
@@ -381,7 +464,7 @@ namespace LookInertia
 			{
 				const float rawBodycamYaw   = s_turnRotPos.offset  - s_turnRotNeg.offset;
 				const float rawBodycamPitch = s_pitchRotPos.offset - s_pitchRotNeg.offset;
-				const float viewK = bodycamParams.viewmodelSmoothingK;
+				const float viewK = kBodycamViewmodelSmoothingK.value;
 				const float viewC = 2.f * std::sqrt(viewK);
 				MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
 					IntegrateAxis(s_bodycamViewYaw,   rawBodycamYaw,   viewK, viewC, effectiveMaxAngle, stepDt);
@@ -390,25 +473,25 @@ namespace LookInertia
 			}
 		}
 
-		// ---- Conventional branch (always uses live-tunable s_params) ----
+		// ---- Conventional branch (always uses live-tunable Conventional-page values) ----
 		if (tickConventionalBranch) {
-			const auto mag = GetMagnitudeScale(s_params, false);
+			const auto mag = GetConventionalMagnitudeScale(ComputeConvMagInputs());
 			const float magnitudeMult = mag.total;
 			const float totalMult     = magnitudeMult * s_adsFade;
 
-			const auto stiff = GetStiffnessScale(s_params, false);
+			const auto stiff = GetConventionalStiffnessScale(ComputeConvStiffInputs());
 			const float stiffnessScale = stiff.total;
 
 			// Heavier/fatigued/weaker-armed -> softer spring (slower settle); Strength -> stiffer.
-			const float effectiveK = s_params.springK * stiffnessScale;
-			const float effectiveC = 2.0f * s_params.dampingMult * std::sqrt(effectiveK);
-			const float effectivePitchK = s_params.pitchSpringK * stiffnessScale;
-			const float effectivePitchC = 2.0f * s_params.pitchDampingMult * std::sqrt(effectivePitchK);
+			const float effectiveK = kConventionalSpringK.value * stiffnessScale;
+			const float effectiveC = 2.0f * kConventionalDampingMult.value * std::sqrt(effectiveK);
+			const float effectivePitchK = kConventionalPitchSpringK.value * stiffnessScale;
+			const float effectivePitchC = 2.0f * kConventionalPitchDampingMult.value * std::sqrt(effectivePitchK);
 
 			// Gain and clamp ceiling both scale with totalMult, so swing genuinely grows/shrinks
 			// rather than just reaching the same fixed cap faster/slower.
-			const float effectiveRotGain      = s_params.rotGain * totalMult;
-			const float effectiveMaxAngle     = s_params.maxAngle * totalMult;
+			const float effectiveRotGain      = MathUtils::DegToRad(kConventionalRotGainDeg.value) * totalMult;
+			const float effectiveMaxAngle     = MathUtils::DegToRad(kConventionalMaxAngleDeg.value) * totalMult;
 
 			const float turnRotTarget  = std::clamp(s_yawVelSmoothed   * effectiveRotGain, -effectiveMaxAngle, effectiveMaxAngle);
 			const float pitchRotTarget = std::clamp(s_pitchVelSmoothed * effectiveRotGain, -effectiveMaxAngle, effectiveMaxAngle);
@@ -419,7 +502,7 @@ namespace LookInertia
 		}
 
 		// Settle fidget — see ARCHITECTURE.md#FidgetSound.
-		if (s_mode == Mode::kBodycam) {
+		if (isBodycamMode) {
 			const float bodycamYaw   = s_turnRotPos.offset  - s_turnRotNeg.offset;
 			const float bodycamPitch = s_pitchRotPos.offset - s_pitchRotNeg.offset;
 			const float mag = std::hypot(bodycamYaw, bodycamPitch);
@@ -457,7 +540,7 @@ namespace LookInertia
 		s_adsFade    = 1.f;
 		s_adsFadeVel = 0.f;
 
-		// s_bodycamInADSEnabled deliberately not reset here — user/overlay toggle, survives SetMode().
+		// kBodycamInADS deliberately not reset here — user/menu toggle, survives Reset().
 		s_bodycamBlendWeight    = 0.f;
 		s_bodycamBlendWeightVel = 0.f;
 
@@ -474,7 +557,7 @@ namespace LookInertia
 			return;
 		}
 
-		if (s_mode == LookInertia::Mode::kBodycam) {
+		if (kUseBodycamMode.value) {
 			// Feeds the orbit path — uses the smoothed s_bodycamViewYaw/Pitch copy, not the raw
 			// offset GetStanceLagContribution reads. See ARCHITECTURE.md#LookInertia.
 			outRotate = MathUtils::GetCameraRotationMatrix(
@@ -503,7 +586,7 @@ namespace LookInertia
 			return;
 		}
 
-		if (s_mode == LookInertia::Mode::kBodycam) {
+		if (kUseBodycamMode.value) {
 			// Negated sign relative to GetNodeContribution — see ARCHITECTURE.md#LookInertia.
 			const float bodycamYaw   = s_turnRotPos.offset  - s_turnRotNeg.offset;
 			const float bodycamPitch = s_pitchRotPos.offset - s_pitchRotNeg.offset;
@@ -523,21 +606,29 @@ namespace LookInertia
 #ifdef GUNSAREHEAVY_OVERLAY
 	DebugData GetDebugData()
 	{
-		const bool isBodycam = (s_mode == LookInertia::Mode::kBodycam);
+		const bool isBodycam = kUseBodycamMode.value;
 
-		const auto mag = GetMagnitudeScale(s_params, isBodycam);
+		const auto mag = isBodycam ? GetBodycamMagnitudeScale(ComputeBodyMagInputs()) : GetConventionalMagnitudeScale(ComputeConvMagInputs());
 		const float magnitudeMult = mag.total;
 		const float totalMult     = magnitudeMult * s_adsFade;
 
-		const auto stiff = GetStiffnessScale(s_params, isBodycam);
+		const auto stiff = isBodycam ? GetBodycamStiffnessScale(ComputeBodyStiffInputs(), s_velMagSmoothed) : GetConventionalStiffnessScale(ComputeConvStiffInputs());
 		const float stiffnessScale = stiff.total;
 		// Mirrors Tick()'s Bodycam branch: velocity penalty hits yaw/pitch only, never roll.
-		const float effectiveK    = s_params.springK * stiffnessScale * stiff.velocityMult;
-		const float effectiveC    = 2.0f * s_params.dampingMult * std::sqrt(effectiveK);
-		const float effectivePitchK = s_params.pitchSpringK * stiffnessScale * stiff.velocityMult;
-		const float effectivePitchC = 2.0f * s_params.pitchDampingMult * std::sqrt(effectivePitchK);
-		const float effectiveRollK  = s_params.rollSpringK * stiffnessScale;
-		const float effectiveRollC  = 2.0f * s_params.rollDampingMult * std::sqrt(effectiveRollK);
+		const float springK      = isBodycam ? kBodycamSpringK.value : kConventionalSpringK.value;
+		const float dampingMult  = isBodycam ? kBodycamDampingMult.value : kConventionalDampingMult.value;
+		const float pitchSpringK = isBodycam ? kBodycamPitchSpringK.value : kConventionalPitchSpringK.value;
+		const float pitchDampingMult = isBodycam ? kBodycamPitchDampingMult.value : kConventionalPitchDampingMult.value;
+		const float rollSpringK  = kBodycamRollSpringK.value;
+		const float rollDampingMult = kBodycamRollDampingMult.value;
+		const float maxAngle     = MathUtils::DegToRad(isBodycam ? kBodycamMaxAngleDeg.value : kConventionalMaxAngleDeg.value);
+
+		const float effectiveK    = springK * stiffnessScale * stiff.velocityMult;
+		const float effectiveC    = 2.0f * dampingMult * std::sqrt(effectiveK);
+		const float effectivePitchK = pitchSpringK * stiffnessScale * stiff.velocityMult;
+		const float effectivePitchC = 2.0f * pitchDampingMult * std::sqrt(effectivePitchK);
+		const float effectiveRollK  = rollSpringK * stiffnessScale;
+		const float effectiveRollC  = 2.0f * rollDampingMult * std::sqrt(effectiveRollK);
 
 		// Mirrors GetNodeContribution/GetStanceLagContribution's blend math for display purposes.
 		const float w = s_bodycamBlendWeight;
@@ -545,7 +636,7 @@ namespace LookInertia
 		const float bodycamPitch = s_pitchRotPos.offset - s_pitchRotNeg.offset;
 		float blendedNodeRoll = 0.f, blendedNodePitch = 0.f, blendedNodeYaw = 0.f;
 		float blendedStanceRoll = 0.f, blendedStancePitch = 0.f, blendedStanceYaw = 0.f;
-		if (s_mode == LookInertia::Mode::kBodycam) {
+		if (isBodycam) {
 			blendedNodeRoll   = s_rollRot.offset;
 			blendedNodePitch  = -s_bodycamViewPitch.offset;
 			blendedNodeYaw    = -s_bodycamViewYaw.offset;
@@ -562,16 +653,16 @@ namespace LookInertia
 		}
 
 		return DebugData{
-			.mode = s_mode,
+			.mode = isBodycam ? Mode::kBodycam : Mode::kConventional,
 			.yawVelRaw = s_yawVelRaw,
 			.yawVelSmoothed = s_yawVelSmoothed,
 			.pitchVelRaw = s_pitchVelRaw,
 			.pitchVelSmoothed = s_pitchVelSmoothed,
 
 			// Native Bodycam never writes s_turnRot/s_pitchRot — report the pos/neg envelope readout instead.
-			.yawRotOffset = (s_mode == LookInertia::Mode::kBodycam) ? bodycamYaw : s_turnRot.offset,
+			.yawRotOffset = isBodycam ? bodycamYaw : s_turnRot.offset,
 			.yawRotVelocity = s_turnRot.velocity,
-			.pitchRotOffset = (s_mode == LookInertia::Mode::kBodycam) ? bodycamPitch : s_pitchRot.offset,
+			.pitchRotOffset = isBodycam ? bodycamPitch : s_pitchRot.offset,
 			.pitchRotVelocity = s_pitchRot.velocity,
 			.rollRotOffset = s_rollRot.offset,   // Bodycam only; stays 0 in Conventional.
 			.rollRotVelocity = s_rollRot.velocity,
@@ -582,7 +673,7 @@ namespace LookInertia
 			.pitchDampingC = effectivePitchC,
 			.rollStiffnessK = effectiveRollK,
 			.rollDampingC = effectiveRollC,
-			.maxAngle = s_params.maxAngle * totalMult,
+			.maxAngle = maxAngle * totalMult,
 
 			.magnitudeMult = magnitudeMult,
 			.weightMult = mag.weightMult,
@@ -607,7 +698,7 @@ namespace LookInertia
 			.stiffnessVelocityMult = stiff.velocityMult,
 			.velocityLerp = stiff.velocityLerp,
 
-			.bodycamInADSEnabled = s_bodycamInADSEnabled,
+			.bodycamInADSEnabled = kBodycamInADS.value,
 			.bodycamBlendWeight  = s_bodycamBlendWeight,
 
 			.blendedNodeRoll  = blendedNodeRoll,

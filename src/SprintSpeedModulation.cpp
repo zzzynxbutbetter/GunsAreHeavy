@@ -15,19 +15,26 @@ namespace
 	static float s_appliedModifier    = 0.f;
 	static float s_preSprintSpeedMult = 0.f;
 	static bool  s_prevSprinting      = false;
+	static float s_noticeTimer        = 0.f; // throttles the live ramp-time info message
 
 	constexpr auto kTemporary = static_cast<RE::ACTOR_VALUE_MODIFIER>(2); // positive delta adds, negative removes
 
 	inline float GetRampTime()
 	{
-		const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
-		const float armorLerp  = WeightScaling::GetTotalArmorWeightLerp();
-		const float agiLerp    = SpecialScaling::GetAgilityLerp();
-		const float apRatio    = FatigueSystem::GetAPRatio();
-		const float legCond    = FatigueSystem::GetLegConditionFactor();
-		const float crouchBlend    = MovementScaling::GetCrouchBlend();
-		const float combatPressure = Flinch::GetCombatPressure();
-		const bool  inPowerArmor   = SpecialScaling::IsInPowerArmor();
+		// Ground-truth isolation: while ANY Scaling simulate toggle is on, every other term reads
+		// neutral instead of live game state. See ARCHITECTURE.md#SprintSpeedModulation.
+		const bool anySim = kSimWeaponWeightPenalty || kSimArmorWeightPenalty || kSimFatiguePenalty ||
+			kSimAgilityBonus || kSimCrouchPenalty || kSimPowerArmorBonus || kSimLegConditionPenalty ||
+			kSimCombatPressurePenalty;
+
+		const float weaponLerp     = kSimWeaponWeightPenalty  ? 1.f : (anySim ? 0.f : WeightScaling::GetWeaponWeightLerp());
+		const float armorLerp      = kSimArmorWeightPenalty   ? 1.f : (anySim ? 0.f : WeightScaling::GetTotalArmorWeightLerp());
+		const float agiLerp        = kSimAgilityBonus         ? 1.f : (anySim ? 0.f : SpecialScaling::GetAgilityLerp());
+		const float apRatio        = kSimFatiguePenalty       ? 0.f : (anySim ? 1.f : FatigueSystem::GetAPRatio());
+		const float legCond        = kSimLegConditionPenalty  ? 0.f : (anySim ? 1.f : FatigueSystem::GetLegConditionFactor());
+		const float crouchBlend    = kSimCrouchPenalty        ? 1.f : (anySim ? 0.f : MovementScaling::GetCrouchBlend());
+		const float combatPressure = kSimCombatPressurePenalty ? 1.f : (anySim ? 0.f : Flinch::GetCombatPressure());
+		const bool  inPowerArmor   = kSimPowerArmorBonus      || (!anySim && SpecialScaling::IsInPowerArmor());
 
 		// No movement-speed term here — Update()'s pre-warm block already credits pre-sprint
 		// speed via s_linearProgress, so a term here would double-count it.
@@ -40,7 +47,7 @@ namespace
 		        + crouchBlend     * kCrouchRampPenalty_Seconds
 		        + combatPressure  * kCombatPressureRampPenalty_Seconds
 		        - (inPowerArmor ? kPowerArmorRampBonus_Seconds : 0.f);
-		return (std::max)(kMinRampTime, T);
+		return (std::max)(kMinRampTime.value, T);
 	}
 
 	void RemoveModifier(RE::PlayerCharacter* a_player, RE::ActorValueInfo* a_avSpeedMult)
@@ -59,6 +66,15 @@ namespace SprintSpeedModulation
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		auto* avs    = RE::ActorValue::GetSingleton();
 		if (!player || !avs || !avs->speedMult) return;
+
+		// Live info message under Base Ramp Time: the ramp time the current stats/settings produce.
+		s_noticeTimer -= dt;
+		if (s_noticeTimer <= 0.f) {
+			s_noticeTimer = 0.25f;
+			char text[64];
+			std::snprintf(text, sizeof(text), "Current ramp time: %.2f s", GetRampTime());
+			kBaseRampTime.SetNotice(TunableRegistry::Severity::kInfo, text);
+		}
 
 		if (!kEnabled) {
 			RemoveModifier(player, avs->speedMult);
@@ -90,7 +106,7 @@ namespace SprintSpeedModulation
 		if (isSprinting) {
 			s_linearProgress = (std::min)(1.f, s_linearProgress + dt / rampTime);
 		} else {
-			s_linearProgress = (std::max)(0.f, s_linearProgress - dt / (std::max)(0.05f, kDecayWindow));
+			s_linearProgress = (std::max)(0.f, s_linearProgress - dt / (std::max)(0.05f, kDecayWindow.value));
 		}
 
 		// Blends effective SpeedMult from runEquivSM toward naturalSM as blend approaches 1;

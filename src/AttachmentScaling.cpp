@@ -30,7 +30,7 @@ namespace
 #endif
 
         auto* player = RE::PlayerCharacter::GetSingleton();
-        if (player && player->currentProcess && player->currentProcess->middleHigh) {
+        if (AttachmentScaling::kEnabled && player && player->currentProcess && player->currentProcess->middleHigh) {
             for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
                 if (equip.item.object && equip.item.object->IsWeapon()) {
                     auto* weapon = static_cast<RE::TESObjectWEAP*>(equip.item.object);
@@ -45,18 +45,25 @@ namespace
                         const float instMaxDegPerShot = instAim->aimModelData.aimModelRecoilMaxDegPerShot;
                         const float instMinDegPerShot = instAim->aimModelData.aimModelRecoilMinDegPerShot;
 
+                        // Order the Min/Max pair before the clamps below: std::clamp needs lo <= hi, and a crossed pair from the
+                        // menu would misbehave. See ARCHITECTURE.md#AttachmentScaling.
+                        const float scaleLo = std::min(
+                            static_cast<float>(AttachmentScaling::kAttachmentScaleMin),
+                            static_cast<float>(AttachmentScaling::kAttachmentScaleMax));
+                        const float scaleHi = std::max(
+                            static_cast<float>(AttachmentScaling::kAttachmentScaleMin),
+                            static_cast<float>(AttachmentScaling::kAttachmentScaleMax));
+
                         const float maxRatio = baseMaxDegPerShot > 0.f ? instMaxDegPerShot / baseMaxDegPerShot : 1.0f;
                         const float minRatio = baseMinDegPerShot > 0.f ? instMinDegPerShot / baseMinDegPerShot : 1.0f;
-                        recoilImpulseScale = std::clamp((maxRatio + minRatio) * 0.5f,
-                            AttachmentScaling::kAttachmentScaleMin, AttachmentScaling::kAttachmentScaleMax);
+                        recoilImpulseScale = std::clamp((maxRatio + minRatio) * 0.5f, scaleLo, scaleHi);
 
                         const std::uint32_t baseShotsForRunaway = baseAim->aimModelData.aimModelRecoilShotsForRunaway;
                         const std::uint32_t instShotsForRunaway = instAim->aimModelData.aimModelRecoilShotsForRunaway;
 
                         const float runawayDelta = static_cast<float>(instShotsForRunaway) - static_cast<float>(baseShotsForRunaway);
                         const float denom = std::max(0.1f, 1.0f + AttachmentScaling::kRunawayAccumScaleFrac * runawayDelta);
-                        recoilAccumScale = std::clamp(1.0f / denom,
-                            AttachmentScaling::kAttachmentScaleMin, AttachmentScaling::kAttachmentScaleMax);
+                        recoilAccumScale = std::clamp(1.0f / denom, scaleLo, scaleHi);
 
 #ifdef GUNSAREHEAVY_OVERLAY
                         baseMax = baseMaxDegPerShot;
@@ -83,6 +90,21 @@ namespace
         s_baseShotsForRunaway = baseRunaway;
         s_instShotsForRunaway = instRunaway;
 #endif
+    }
+}
+
+// Called from kAttachmentScaleMin/Max's onChanged to keep the pair from crossing. Direct .value write,
+// so the sibling's onChanged doesn't re-fire.
+void AttachmentScaling::KeepScaleMaxAboveMin()
+{
+    if (kAttachmentScaleMax.value < kAttachmentScaleMin.value) {
+        kAttachmentScaleMax.value = kAttachmentScaleMin.value;
+    }
+}
+void AttachmentScaling::KeepScaleMinBelowMax()
+{
+    if (kAttachmentScaleMin.value > kAttachmentScaleMax.value) {
+        kAttachmentScaleMin.value = kAttachmentScaleMax.value;
     }
 }
 

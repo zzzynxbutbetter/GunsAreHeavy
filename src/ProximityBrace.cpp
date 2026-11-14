@@ -3,19 +3,62 @@
 #include "MathUtils.h"
 #include "RaycastUtils.h"
 #include <algorithm>
+#include <array>
 
 namespace
 {
     using namespace ProximityBrace;  // tuning constants now live in ProximityBrace.h
 
     // ── Runtime state ─────────────────────────────────────────────
-    // Derived sentinel (largest probe range) — not a tuning knob, kept local.
-    static constexpr float kNoHit = std::max({ kFwdDist, kCornerDist, kWallDist, kLedgeFaceDist });
+    // Derived sentinel (largest probe range) — not a tuning knob. Runtime since the ranges are tunable.
+    float NoHitDist() noexcept
+    {
+        return (std::max)({ kFwdDist.value, kCornerDist.value, kWallDist.value, kLedgeFaceDist.value });
+    }
 
     struct SlotResult {
         bool  hit  = false;
-        float dist = kNoHit;
+        float dist = 0.0f; // set to NoHitDist() by Reset()/SetADS()
     };
+
+    // Every Simulate toggle, grouped by the brace type it forces. ch[] is indexed by SystemType.
+    struct SimGroup {
+        ProximityBrace::BraceType type;
+        TunableRegistry::GAHTunable<bool>* core;
+        TunableRegistry::GAHTunable<bool>* ch[5];
+    };
+
+    const std::array<SimGroup, 4>& SimGroups()
+    {
+        using BT = ProximityBrace::BraceType;
+        static const std::array<SimGroup, 4> groups{ {
+            { BT::kLedge,    &kSimLedge,    { &kSimLedgeRecoil,    &kSimLedgeSway,    &kSimLedgeJitter,    &kSimLedgeFlinch,    &kSimLedgeShiver } },
+            { BT::kCorner,   &kSimCorner,   { &kSimCornerRecoil,   &kSimCornerSway,   &kSimCornerJitter,   &kSimCornerFlinch,   &kSimCornerShiver } },
+            { BT::kWall,     &kSimWall,     { &kSimWallRecoil,     &kSimWallSway,     &kSimWallJitter,     &kSimWallFlinch,     &kSimWallShiver } },
+            { BT::kWallBack, &kSimWallBack, { &kSimWallBackRecoil, &kSimWallBackSway, &kSimWallBackJitter, &kSimWallBackFlinch, &kSimWallBackShiver } },
+        } };
+        return groups;
+    }
+
+    // Only one brace type can be active, so any sim of a different type is turned off. Direct .value
+    // writes (not setNumeric) so the siblings' own onChanged doesn't re-fire.
+    void ClearSimsExcept(ProximityBrace::BraceType a_keep)
+    {
+        for (const auto& g : SimGroups()) {
+            if (g.type == a_keep) continue;
+            g.core->value = false;
+            for (auto* c : g.ch) c->value = false;
+        }
+    }
+
+    ProximityBrace::BraceType GetSimulatedBrace() noexcept
+    {
+        for (const auto& g : SimGroups()) {
+            if (g.core->value) return g.type;
+            for (const auto* c : g.ch) if (c->value) return g.type;
+        }
+        return ProximityBrace::BraceType::kNone;
+    }
 
     // One slot probed per tick, spreading raycast cost across frames. Index cycles 0-7: slot 5
     // (ledge) spans three ticks (face/clear/drop phases), all writing s_slots[5].
@@ -206,9 +249,7 @@ namespace
     }
 }
 
-// ============================================================
-//  Public API
-// ============================================================
+// Public API
 
 namespace ProximityBrace
 {
@@ -218,9 +259,27 @@ namespace ProximityBrace
         F4SE::log::info("ProximityBrace::Install - ready");
     }
 
+    void SelectSimulatedBrace(BraceType a_type, bool a_on)
+    {
+        if (a_on) ClearSimsExcept(a_type);
+    }
+
+    void SelectSimulatedChannel(BraceType a_type, bool a_on)
+    {
+        if (a_on) ClearSimsExcept(a_type);
+    }
+
+    bool IsSystemSimulated(SystemType a_system)
+    {
+        for (const auto& g : SimGroups()) {
+            if (g.ch[static_cast<int>(a_system)]->value) return true;
+        }
+        return false;
+    }
+
     void Reset()
     {
-        for (auto& s : s_slots) { s.hit = false; s.dist = kNoHit; }
+        for (auto& s : s_slots) { s.hit = false; s.dist = NoHitDist(); }
         s_slotIndex    = 0;
         s_warmupSlots  = 0;
         for (int i = 0; i < 5; ++i) {
@@ -239,7 +298,7 @@ namespace ProximityBrace
         s_adsActive = active;
         if (!active) {
             // Clear slot results and warmup so stale data does not persist into the next ADS session
-            for (auto& s : s_slots) { s.hit = false; s.dist = kNoHit; }
+            for (auto& s : s_slots) { s.hit = false; s.dist = NoHitDist(); }
             s_warmupSlots = 0;
             s_slotIndex   = 0;
             s_ledgeDropHitDist = RaycastUtils::kNoHit;
@@ -251,10 +310,18 @@ namespace ProximityBrace
 
     void Tick(float dt)
     {
-        if (!kEnabled) return;
+        if (!kEnabled) {
+            // Zero rather than freeze, so a disable mid-brace doesn't leave the last buff applied.
+            s_currentBrace = BraceType::kNone;
+            for (float& b : s_buffFactor) b = 0.0f;
+            return;
+        }
 
         s_diagFrame++;
-        if (s_adsActive) {
+        // Simulated brace bypasses the ADS gate, raycasts and warm-up entirely.
+        if (const BraceType simBrace = GetSimulatedBrace(); simBrace != BraceType::kNone) {
+            s_currentBrace = simBrace;
+        } else if (s_adsActive) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             if (player) {
                 auto* cam     = RE::PlayerCamera::GetSingleton();

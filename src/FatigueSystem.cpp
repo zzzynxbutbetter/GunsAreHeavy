@@ -6,11 +6,11 @@
 #include "SpecialScaling.h"
 #include "SharedTuning.h"
 #include "MathUtils.h"
+#include "InputBlockHooks.h"
+#include "Flinch.h"
 #include <algorithm>
 
-// ============================================================
-//  Tuning constants
-// ============================================================
+// Tuning constants
 namespace
 {
 	// AP drain/regen state machine while ADS (standing/crouching x stationary/moving) — see
@@ -22,9 +22,7 @@ namespace
 	static bool  s_prevJumping   = false;
 	static float s_frozenAP      = -1.f; // AP level we're holding at while stationary ADS; -1 = inactive
 
-	static float s_cachedControlFactor       = 1.0f;
-	static float s_cachedSpringControlFactor = 1.0f;
-	static float s_cachedStabilityFactor     = 1.0f;
+	static float s_cachedControlFactor = 1.0f;
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	static float s_dbgCurrentAP = 0.f;
@@ -37,17 +35,18 @@ namespace
 	static float s_dbgBaseJumpHeight = -1.f;
 	static float s_dbgCurrentJumpHeight = -1.f;
 	static float s_dbgJumpCost = 0.f;
-	static float s_dbgWeightMult = 1.f;
+	static float s_dbgWeaponMult = 1.f;
+	static float s_dbgArmorMult = 1.f;
 	static float s_dbgFatigueMult = 1.f;
 	static float s_dbgStrMult = 1.f;
 	static float s_dbgSpeedMult = 1.f;
+	static float s_dbgPowerArmorMult = 1.f;
 	static float s_dbgLegMult = 1.f;
+	static float s_dbgCombatPressureMult = 1.f;
 #endif
 
-	// ---- Action Points actor value — retrieved via the ActorValue singleton ----
-	// GetFormByID<ActorValueInfo>(0x2D86) returns null in this CommonLibF4 build;
-	// the singleton holds direct named pointers to every AVI, which is both safer
-	// and faster (no form-map lookup each call).
+	// Action Points actor value via the ActorValue singleton: GetFormByID<ActorValueInfo>(0x2D86) is null in this
+	// CommonLibF4 build, and the singleton's named pointers are safer and faster.
 	static RE::ActorValueInfo* GetAPActorValue()
 	{
 		return RE::ActorValue::GetSingleton()->actionPoints;
@@ -90,19 +89,30 @@ namespace
 		const float apRatio = FatigueSystem::GetAPRatio();
 		const float endMod = SpecialScaling::GetFatigueCurveModifier();
 
-		// Low END -> higher power -> faster stiffness drop.
+		// Low END gives a higher power and a faster stiffness drop. Raw curve; each consumer shapes its own penalty.
+		// See ARCHITECTURE.md#FatigueSystem.
 		const float controlPower = 1.0f + (1.5f * (1.0f - endMod));
-		s_cachedControlFactor = 1.0f - kControlPenaltyFrac_Max * std::pow(1.0f - apRatio, 1.0f / controlPower);
-		s_cachedSpringControlFactor = 1.0f - kSpringControlPenaltyFrac_Max * std::pow(1.0f - apRatio, 1.0f / controlPower);
-
-		// Higher power = "cliff" effect where sway only kicks in at low AP.
-		const float stabilityPower = kStabilityOnsetCurveExp * endMod;
-		const float t = 1.0f - apRatio;
-		const float stabilityRatio = 1.0f - std::pow(std::clamp(t, 0.0f, 1.0f), stabilityPower);
-		s_cachedStabilityFactor = stabilityRatio;
+		s_cachedControlFactor = 1.0f - std::pow(1.0f - apRatio, 1.0f / controlPower);
 
 		// Arm condition deliberately not folded in — these are pure AP/END signals; consumers
 		// apply GetArmConditionFactor() themselves via their own discrete constant.
+	}
+
+	// The ADS group's isolation pool. Crouch joins it for isolation only; it is applied separately
+	// via ComputeCrouchDrainMult().
+	bool AnyDrainScalingSim()
+	{
+		return kSimDrainWeaponPenalty || kSimDrainArmorPenalty || kSimDrainEnduranceBonus || kSimDrainCrouchBonus;
+	}
+
+	// Crouch Bonus term: separate from GetDrainScale() but in the same isolation pool, and independent of
+	// s_adsActive. Not reused by DrainAP()'s regen branch, which is real-state only.
+	float ComputeCrouchDrainMult()
+	{
+		const bool simCrouch = kSimDrainCrouchBonus;
+		const bool anySim = AnyDrainScalingSim();
+		const bool crouching = simCrouch ? true : (anySim ? false : MovementScaling::IsCrouching());
+		return crouching ? FatigueSystem::kCrouchFatigueRateFrac : 1.0f;
 	}
 
 	// Target AP/s drain for the current ADS + movement state; 0 when stationary (freeze handled in DrainAP).
@@ -118,9 +128,7 @@ namespace
 		if (drain <= 0.f) return 0.f;
 
 		drain *= FatigueSystem::GetDrainScale();
-
-		const float crouchFatigueMult = MovementScaling::IsCrouching() ? FatigueSystem::kCrouchFatigueRateFrac : 1.0f;
-		drain *= crouchFatigueMult;
+		drain *= ComputeCrouchDrainMult();
 
 		return drain;
 	}
@@ -195,16 +203,29 @@ namespace
 	}
 }
 
-// ============================================================
-//  Public API
-// ============================================================
+// Public API
 
-// Combined AP-drain multiplier: weapon + total-armor weight penalties * Endurance reduction.
+void FatigueSystem::TriggerSyntheticJump()
+{
+	InputBlockHooks::RequestSyntheticJumpPress();
+}
+
+// Combined AP-drain-rate multiplier: weapon + full-armor weight penalties * Endurance bonus.
+// Ground-truth isolated by the ADS group's own Simulate toggles — see AnyDrainScalingSim() above.
 float FatigueSystem::GetDrainScale()
 {
-	const float weaponMult = 1.0f + kDrainWeaponPenaltyFrac_Heavy * WeightScaling::GetWeaponWeightLerp();
-	const float armorMult  = 1.0f + kDrainArmorPenaltyFrac_Heavy * WeightScaling::GetTotalArmorWeightLerp();
-	const float endMult    = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kEndDrainBonusFrac_Max * SpecialScaling::GetEnduranceLerp());
+	const bool simWeapon = kSimDrainWeaponPenalty;
+	const bool simArmor  = kSimDrainArmorPenalty;
+	const bool simEnd    = kSimDrainEnduranceBonus;
+	const bool anySim    = AnyDrainScalingSim();
+
+	const float weaponLerp = simWeapon ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+	const float armorLerp  = simArmor  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetTotalArmorWeightLerp());
+	const float endLerp    = simEnd    ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetEnduranceLerp());
+
+	const float weaponMult = 1.0f + kDrainWeaponPenaltyFrac_Heavy * weaponLerp;
+	const float armorMult  = 1.0f + kDrainArmorPenaltyFrac_Heavy * armorLerp;
+	const float endMult    = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kEndDrainBonusFrac_Max * endLerp);
 	return std::clamp(weaponMult * armorMult * endMult, SharedTuning::kMinScale, SharedTuning::kMaxScale);
 }
 
@@ -222,11 +243,14 @@ void FatigueSystem::Install()
 	s_dbgBaseJumpHeight = -1.f;
 	s_dbgCurrentJumpHeight = -1.f;
 	s_dbgJumpCost = 0.f;
-	s_dbgWeightMult = 1.f;
+	s_dbgWeaponMult = 1.f;
+	s_dbgArmorMult = 1.f;
 	s_dbgFatigueMult = 1.f;
 	s_dbgStrMult = 1.f;
 	s_dbgSpeedMult = 1.f;
+	s_dbgPowerArmorMult = 1.f;
 	s_dbgLegMult = 1.f;
+	s_dbgCombatPressureMult = 1.f;
 #endif
 
 	F4SE::log::info("FatigueSystem::Install - ready");
@@ -262,36 +286,64 @@ void FatigueSystem::Tick(float a_dt)
 			}
 			s_prevJumping = isJumping;
 
-			const float weightLerp = (WeightScaling::GetWeaponWeightLerp() + WeightScaling::GetTotalArmorWeightLerp()) * 0.5f;
+			// Ground-truth isolation: while any Jumping-group simulate toggle is on, every other term reads neutral.
+			// See ARCHITECTURE.md#FatigueSystem.
+			const bool simWeapon         = kSimJumpWeaponWeightPenalty;
+			const bool simArmor          = kSimJumpArmorWeightPenalty;
+			const bool simFatigue        = kSimJumpFatiguePenalty;
+			const bool simStr            = kSimJumpStrBonus;
+			const bool simSpeed          = kSimJumpSpeedBonus;
+			const bool simPowerArmor     = kSimJumpPowerArmorBonus;
+			const bool simLeg            = kSimJumpLegConditionPenalty;
+			const bool simCombatPressure = kSimJumpCombatPressurePenalty;
+			const bool anySim = simWeapon || simArmor || simFatigue || simStr || simSpeed ||
+				simPowerArmor || simLeg || simCombatPressure;
 
-			const float t = 1.0f - apRatio;
+			const float weaponLerp = simWeapon ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+			const float armorLerp  = simArmor  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetTotalArmorWeightLerp());
+			// apRatioEff feeds the fatigue curve below — 0.0 (fully exhausted) when simulated, 1.0
+			// (full AP, no-op) while some OTHER term is isolated, else the real live ratio.
+			const float apRatioEff = simFatigue ? 0.0f : (anySim ? 1.0f : apRatio);
+			const float strLerp    = simStr    ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+			const bool  inPowerArmor = simPowerArmor || (!anySim && SpecialScaling::IsInPowerArmor());
+			const float legCond    = simLeg    ? 0.0f : (anySim ? 1.0f : GetLegConditionFactor());
+			const float combatPressure = simCombatPressure ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+
+			const float t = 1.0f - apRatioEff;
 			const float fatigueCurve = 1.0f - std::pow(std::clamp(t, 0.0f, 1.0f), kJumpHeightFatigueCurveExp);
 
-			const float weightMult = 1.0f - kJumpHeightPenaltyFrac_Weight * weightLerp;
+			const float weaponMult = 1.0f - kJumpHeightPenaltyFrac_Weapon * weaponLerp;
+			const float armorMult = 1.0f - kJumpHeightPenaltyFrac_Armor * armorLerp;
 			const float fatigueMult = 1.0f - kJumpHeightPenaltyFrac_Fatigue * (1.0f - fatigueCurve);
-			const float strMult = 1.0f + (kJumpHeightBonusFrac_Str * SpecialScaling::GetStrengthLerp());
+			const float strMult = 1.0f + (kJumpHeightBonusFrac_Str * strLerp);
 
 			const float currentSpeed = MovementScaling::GetCurrentSpeed();
 			const float refSpeed = MovementScaling::GetRefSpeed();
-			const float speedRatio = (refSpeed > 0.0f) ? std::clamp(currentSpeed / refSpeed, 0.0f, 1.0f) : 1.0f;
+			const float speedRatioReal = (refSpeed > 0.0f) ? std::clamp(currentSpeed / refSpeed, 0.0f, 1.0f) : 1.0f;
+			const float speedRatio = simSpeed ? 1.0f : (anySim ? 0.0f : speedRatioReal);
 			const float speedCurve = std::pow(speedRatio, kJumpHeightSpeedCurveExp);
 			const float speedMult = 1.0f + (kJumpHeightBonusFrac_Speed * speedCurve);
 
-			const float legCond = GetLegConditionFactor();
+			const float powerArmorMult = inPowerArmor ? (1.0f + kJumpHeightBonusFrac_PowerArmor) : 1.0f;
 			const float legMult = 1.0f - kJumpHeightPenaltyFrac_Leg * (1.0f - legCond);
+			const float combatPressureMult = 1.0f - kJumpHeightPenaltyFrac_CombatPressure * combatPressure;
 
-			charController->jumpHeight = baseJumpHeight * weightMult * fatigueMult * strMult * speedMult * legMult;
+			charController->jumpHeight = baseJumpHeight * weaponMult * armorMult * fatigueMult * strMult
+				* speedMult * powerArmorMult * legMult * combatPressureMult;
 
 #ifdef GUNSAREHEAVY_OVERLAY
 			s_dbgIsJumping = isJumping;
 			s_dbgBaseJumpHeight = baseJumpHeight;
 			s_dbgCurrentJumpHeight = charController->jumpHeight;
 			s_dbgJumpCost = kBaseJumpAPCost * FatigueSystem::GetDrainScale();
-			s_dbgWeightMult = weightMult;
+			s_dbgWeaponMult = weaponMult;
+			s_dbgArmorMult = armorMult;
 			s_dbgFatigueMult = fatigueMult;
 			s_dbgStrMult = strMult;
 			s_dbgSpeedMult = speedMult;
+			s_dbgPowerArmorMult = powerArmorMult;
 			s_dbgLegMult = legMult;
+			s_dbgCombatPressureMult = combatPressureMult;
 #endif
 		} else {
 #ifdef GUNSAREHEAVY_OVERLAY
@@ -339,9 +391,7 @@ float FatigueSystem::GetAPRatio()
 	return std::clamp(currentAP / maxAP, 0.f, 1.f);
 }
 
-float FatigueSystem::GetControlFactor()       { return s_cachedControlFactor; }
-float FatigueSystem::GetSpringControlFactor() { return s_cachedSpringControlFactor; }
-float FatigueSystem::GetStabilityFactor()     { return s_cachedStabilityFactor; }
+float FatigueSystem::GetControlFactor() { return s_cachedControlFactor; }
 
 float FatigueSystem::GetArmConditionFactor()
 {
@@ -378,20 +428,23 @@ FatigueSystem::DebugData FatigueSystem::GetDebugData()
 		.effectiveDrainRate = s_dbgEffectiveDrainRate,
 		.vanillaRegenRate = s_dbgVanillaRegenRate,
 		.activeCrouchRegen = s_dbgActiveCrouchRegen,
+		.drainScale = FatigueSystem::GetDrainScale(),
+		.crouchDrainMult = ComputeCrouchDrainMult(),
 		.controlFactor = s_cachedControlFactor,
-		.springControlFactor = s_cachedSpringControlFactor,
-		.stabilityFactor = s_cachedStabilityFactor,
 		.armCondition = GetArmConditionFactor(),
 		.legCondition = GetLegConditionFactor(),
 		.isJumping = s_dbgIsJumping,
 		.baseJumpHeight = s_dbgBaseJumpHeight,
 		.currentJumpHeight = s_dbgCurrentJumpHeight,
 		.jumpCost = s_dbgJumpCost,
-		.weightMult = s_dbgWeightMult,
+		.weaponMult = s_dbgWeaponMult,
+		.armorMult = s_dbgArmorMult,
 		.fatigueMult = s_dbgFatigueMult,
 		.strMult = s_dbgStrMult,
 		.speedMult = s_dbgSpeedMult,
-		.legMult = s_dbgLegMult
+		.powerArmorMult = s_dbgPowerArmorMult,
+		.legMult = s_dbgLegMult,
+		.combatPressureMult = s_dbgCombatPressureMult
 	};
 }
 #endif

@@ -2,9 +2,7 @@
 
 namespace SpecialScaling
 {
-	// -------------------------------------------------------
-	//  Public API
-	// -------------------------------------------------------
+	// Public API
 	
 	void Install();
 	void Update(); // Refreshes stat cache. Called by InertiaUpdate.
@@ -13,9 +11,6 @@ namespace SpecialScaling
 	float GetStrengthLerp();
 	float GetAgilityLerp();
 	float GetEnduranceLerp();
-
-	// --- Strength Scaling ---
-	float GetInertiaImpulseMult();   // Reduction to event impulse kick magnitude (per-shot recoil, explosions, adrenaline jitter)
 
 	// --- Endurance Scaling ---
 	float GetFatigueCurveModifier(); // Adjustment to the fatigue onset curve (dual-consumer: FatigueSystem + FatigueOscillator)
@@ -28,6 +23,9 @@ namespace SpecialScaling
 
 	// --- Global Helpers ---
 	bool IsInPowerArmor();
+	// Applies the cached lerps' stat curve to an arbitrary raw stat [1,10], for simulate tooling that must not touch
+	// real state (e.g. AdrenalineJitter's Simulate Perception Rank).
+	float ComputeStatCurve(float a_statValue);
 
 	// --- Perk Reads (raw ranks/flags only — owning features hold the tuning) ---
 	// Sniper (Fallout4.esm 0004C92A/B/C): highest rank currently owned, 0-3.
@@ -51,12 +49,10 @@ namespace SpecialScaling
 		float endLerp = 0.f;
 		float perLerp = 0.f;
 		
-		float impulseMult = 0.f;
 		float curveModifier = 0.f;
 		float loweringMult = 0.f;
 
 		// Limits
-		float strImpulseBonusFrac_Max = 0.f;
 		float endCurveBonusFrac_Max = 0.f;
 		float agiLoweringBonusFrac_Max = 0.f;
 	};

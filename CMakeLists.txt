@@ -15,6 +15,9 @@ add_subdirectory(extern/CommonLibF4/CommonLibF4)
 # ---- MinHook (RIP-relative-aware x64 function hooking) ----
 find_package(minhook CONFIG REQUIRED)
 
+# ---- SimpleIni (header-only, no CMake config target — needs an explicit include dir) ----
+find_path(SIMPLEINI_INCLUDE_DIRS "SimpleIni.h" REQUIRED)
+
 # ---- Source files ----
 set(SOURCES
     src/main.cpp
@@ -43,6 +46,7 @@ set(SOURCES
     src/VignetteOverlay.cpp
     src/FidgetSound.cpp
     src/AdrenalineJitter.cpp
+    src/TransitionTuning.cpp
     src/ProximityBrace.cpp
     src/RaycastUtils.cpp
     src/ClipSpeed.cpp
@@ -60,6 +64,8 @@ set(SOURCES
     src/CQBAiming.cpp
     src/InstabilityLayer.cpp
     src/ViewmodelDoFShader.cpp
+    src/TunableRegistry.cpp
+    src/F4SEMenuFrameworkIntegration.cpp
 )
 
 set(HEADERS
@@ -92,6 +98,8 @@ set(HEADERS
     src/VignetteOverlay.h
     src/FidgetSound.h
     src/AdrenalineJitter.h
+    src/TransitionTuning.h
+    src/Misc.h
     src/ProximityBrace.h
     src/RaycastUtils.h
     src/ClipSpeed.h
@@ -109,12 +117,17 @@ set(HEADERS
     src/CQBAiming.h
     src/InstabilityLayer.h
     src/ViewmodelDoFShader.h
+    src/F4SEMenuFramework.h
+    src/TunableRegistry.h
+    src/F4SEMenuFrameworkIntegration.h
 )
 
 # ---- Plugin DLL ----
 add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
 
 target_include_directories(${PROJECT_NAME} PRIVATE src)
+
+target_include_directories(${PROJECT_NAME} PRIVATE ${SIMPLEINI_INCLUDE_DIRS})
 
 target_link_libraries(${PROJECT_NAME}
     PRIVATE

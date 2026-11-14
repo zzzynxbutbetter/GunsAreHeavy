@@ -1,25 +1,79 @@
 #pragma once
+#include "TunableRegistry.h"
 
 namespace StrafeRoll
 {
-    // Master enable switch for this feature. When false, Tick() short-circuits and
-    // GetNodeContribution() returns zero/identity. Maps 1:1 to a future MCM toggle.
-    inline bool kEnabled = true;
+    // Forward-declared so the simulate toggles' onChanged callbacks can reference it by name.
+    void SyncSimStrafe(bool a_value, bool a_isRight);
 
-    // ---- Tuning constants ----
-    inline constexpr float kMaxRollAngleDeg = 15.0f; // max roll magnitude at strafeFactor == 1
-    inline constexpr float kSpringK      = 30.0f;   // strafeFactor smoothing spring stiffness
-    inline constexpr float kDampingRatio = 1.1f;    // over-damped zeta (C = 2*zeta*sqrt(K))
+    // Tuning: see ARCHITECTURE.md#StrafeRoll.
 
-    inline constexpr float kAdsBlendSpringK = 180.0f; // critically-damped, matches LookInertia's kAdsFadeSpringK
+    // Master switch. When false, Tick() short-circuits and GetNodeContribution() returns
+    // zero/identity. Also grays out every other entry on this page.
+    inline TunableRegistry::GAHTunable<bool> kEnabled{{
+        .section = "Strafe Roll", .group = "Core", .key = "Enabled", .label = "Enabled",
+        .description = "Master switch. When off, no strafe roll is applied, and every other "
+            "setting on this page (including Simulate toggles) is grayed out.",
+        .defaultValue = true,
+    }};
+
+    // ---- Simulate toggle pair: hold the roll target at full strafe regardless of real movement.
+    // Mutually exclusive — see SyncSimStrafe. ----
+    inline TunableRegistry::GAHTunable<bool> kSimStrafeLeft{{
+        .section = "Strafe Roll", .group = "Core", .key = "SimStrafeLeft",
+        .label = "Simulate Strafing Left",
+        .description = "Holds the roll target at full strafe to the left for preview, regardless "
+            "of actual movement. Turning this on turns Simulate Strafing Right off.",
+        .defaultValue = false, .transient = true,
+        .onChanged = [](TunableRegistry::GAHTunable<bool>& self) { SyncSimStrafe(self.value, false); },
+    }};
+    inline TunableRegistry::GAHTunable<bool> kSimStrafeRight{{
+        .section = "Strafe Roll", .group = "Core", .key = "SimStrafeRight",
+        .label = "Simulate Strafing Right",
+        .description = "Holds the roll target at full strafe to the right for preview, regardless "
+            "of actual movement. Turning this on turns Simulate Strafing Left off.",
+        .defaultValue = false, .transient = true,
+        .onChanged = [](TunableRegistry::GAHTunable<bool>& self) { SyncSimStrafe(self.value, true); },
+        .inlineWithPrevious = true,
+    }};
+
+    inline TunableRegistry::GAHTunable<float> kMaxRollAngleDeg{{
+        .section = "Strafe Roll", .group = "Core", .key = "MaxRollAngleDeg",
+        .label = "Maximum Roll Angle",
+        .description = "Degrees the weapon rolls at full strafe speed",
+        .defaultValue = 15.0f, .min = 0.0f, .max = 45.0f,
+    }};
+    inline TunableRegistry::GAHTunable<float> kSpringK{{
+        .section = "Strafe Roll", .group = "Core", .key = "SpringK",
+        .label = "Spring Stiffness",
+        .description = "Stiffness of the spring that smooths the roll as you start or stop strafing",
+        .defaultValue = 30.0f, .min = 1.0f, .max = 1000.0f,
+        .hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula — see ARCHITECTURE.md#TunableRegistry
+    }};
+    inline TunableRegistry::GAHTunable<float> kDampingRatio{{
+        .section = "Strafe Roll", .group = "Core", .key = "DampingRatio",
+        .label = "Spring Damping Ratio",
+        .description = "Damping ratio zeta of the roll spring. Above 1 settles without overshoot, "
+            "below 1 overshoots and wobbles",
+        .defaultValue = 1.1f, .min = 0.1f, .max = 2.0f,
+        .hardMin = 0.0f, // negative zeta injects energy every step instead of removing it
+    }};
+    inline TunableRegistry::GAHTunable<float> kAdsBlendSpringK{{
+        .section = "Strafe Roll", .group = "Core", .key = "AdsBlendSpringK",
+        .label = "ADS Blend Spring Stiffness",
+        .description = "Spring stiffness for easing the roll between its hip-fire path (which drifts "
+            "the camera sideways) and its ADS path (which keeps iron sights aligned) when aiming "
+            "down sights",
+        .defaultValue = 180.0f, .min = 1.0f, .max = 1000.0f,
+        .hardMin = 0.0f, // negative K feeds sqrt() in the damping-C formula — see ARCHITECTURE.md#TunableRegistry
+    }};
 
     void Install();
     void Tick(float dt);
     void Reset();
 
-    // Splits the total roll angle by the ADS blend: outOrbitRotate gets roll*(1-blend) (orbit-pivot
-    // path, drifts the camera laterally — fine for hip-fire), outLegacyRotate gets roll*blend
-    // (camera-local, needed in ADS to keep iron sights aligned). The two recombine to the same total.
+    // Splits the roll by the ADS blend: outOrbitRotate gets roll*(1-blend) (orbit path, fine for hip-fire), outLegacyRotate gets
+    // roll*blend (camera-local, keeps iron sights aligned in ADS). They recombine to the same total.
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outOrbitRotate, RE::NiMatrix3& outLegacyRotate);
 
 #ifdef GUNSAREHEAVY_OVERLAY

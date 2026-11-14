@@ -13,13 +13,6 @@ namespace
 {
 	using namespace LeanPositioning;  // lean-max tuning constants now live in LeanPositioning.h
 
-	static constexpr float kRightMaxRoll  = MathUtils::DegToRad(kRightMaxRollDeg);
-	static constexpr float kRightMaxPitch = MathUtils::DegToRad(kRightMaxPitchDeg);
-	static constexpr float kRightMaxYaw   = MathUtils::DegToRad(kRightMaxYawDeg);
-	static constexpr float kLeftMaxRoll  = MathUtils::DegToRad(kLeftMaxRollDeg);
-	static constexpr float kLeftMaxPitch = MathUtils::DegToRad(kLeftMaxPitchDeg);
-	static constexpr float kLeftMaxYaw   = MathUtils::DegToRad(kLeftMaxYawDeg);
-
 	static float s_leanMaxRad      = MathUtils::DegToRad(kDefaultLeanMaxDeg);
 	static float s_springOffset    = 0.f;  // signed [-1, +1]; spring-smoothed lean factor
 	static float s_springVelocity  = 0.f;
@@ -72,6 +65,48 @@ namespace
 
 namespace LeanPositioning
 {
+	// Left/Right are opposite extremes of one factor, never both on. Direct .value writes skip
+	// onChanged, same as FatigueOscillator::SyncSimApRatio.
+	void SyncSimLean(bool a_leftValue, bool a_rightValue)
+	{
+		if (a_leftValue) {
+			kSimLeanRight.value = false;
+		}
+		if (a_rightValue) {
+			kSimLeanLeft.value = false;
+		}
+	}
+
+	// With kLockLeftRight on, pushes the negative of a_newValue into the other side of the pair.
+	// Direct .value write, so the sibling's onChanged doesn't re-fire.
+	void SyncLeanPair(LeanAxis a_axis, bool a_fromLeft, float a_newValue)
+	{
+		if (!kLockLeftRight) {
+			return;
+		}
+		const float negated = -a_newValue;
+		switch (a_axis) {
+		case LeanAxis::kRoll:
+			(a_fromLeft ? kRightMaxRollDeg : kLeftMaxRollDeg).value = negated;
+			break;
+		case LeanAxis::kPitch:
+			(a_fromLeft ? kRightMaxPitchDeg : kLeftMaxPitchDeg).value = negated;
+			break;
+		case LeanAxis::kYaw:
+			(a_fromLeft ? kRightMaxYawDeg : kLeftMaxYawDeg).value = negated;
+			break;
+		case LeanAxis::kTransX:
+			(a_fromLeft ? kRightTransX : kLeftTransX).value = negated;
+			break;
+		case LeanAxis::kTransY:
+			(a_fromLeft ? kRightTransY : kLeftTransY).value = negated;
+			break;
+		case LeanAxis::kTransZ:
+			(a_fromLeft ? kRightTransZ : kLeftTransZ).value = negated;
+			break;
+		}
+	}
+
 	void Install()
 	{
 		const float leanMaxDeg = ReadLeanMaxDeg();
@@ -99,7 +134,12 @@ namespace LeanPositioning
 		});
 		s_adsFade = std::clamp(s_adsFade, 0.f, 1.f);
 
-		s_springOffset = std::clamp(smoothedLeanRollRad / s_leanMaxRad, -1.f, 1.f) * s_adsFade;
+		// Simulate toggles force the pre-fade lean input, so ADS/proximity/relaxed fades still apply on top.
+		// Signs are swapped to match what is seen in-game. See ARCHITECTURE.md#LeanPositioning.
+		const float leanInput = kSimLeanLeft ? 1.0f
+			: (kSimLeanRight ? -1.0f : std::clamp(smoothedLeanRollRad / s_leanMaxRad, -1.f, 1.f));
+
+		s_springOffset = leanInput * s_adsFade;
 		s_springVelocity = 0.f; // no integrated spring here — direct proportional readout;
 								 // smoothing already happens upstream in GetSmoothedLeanRollRad()
 
@@ -135,17 +175,17 @@ namespace LeanPositioning
 		float roll, pitch, yaw, tx, ty, tz;
 
 		if (s_factor >= 0.f) {
-			roll  = s_factor * kRightMaxRoll;
-			pitch = s_factor * kRightMaxPitch;
-			yaw   = s_factor * kRightMaxYaw;
+			roll  = s_factor * MathUtils::DegToRad(kRightMaxRollDeg.value);
+			pitch = s_factor * MathUtils::DegToRad(kRightMaxPitchDeg.value);
+			yaw   = s_factor * MathUtils::DegToRad(kRightMaxYawDeg.value);
 			tx    = s_factor * kRightTransX;
 			ty    = s_factor * kRightTransY;
 			tz    = s_factor * kRightTransZ;
 		} else {
 			const float f = -s_factor;
-			roll  = f * kLeftMaxRoll;
-			pitch = f * kLeftMaxPitch;
-			yaw   = f * kLeftMaxYaw;
+			roll  = f * MathUtils::DegToRad(kLeftMaxRollDeg.value);
+			pitch = f * MathUtils::DegToRad(kLeftMaxPitchDeg.value);
+			yaw   = f * MathUtils::DegToRad(kLeftMaxYawDeg.value);
 			tx    = f * kLeftTransX;
 			ty    = f * kLeftTransY;
 			tz    = f * kLeftTransZ;
@@ -186,9 +226,9 @@ namespace LeanPositioning
 			.maxTransX = kRightTransX,
 			.maxTransY = kRightTransY,
 			.maxTransZ = kRightTransZ,
-			.maxRollAngle = kRightMaxRoll,
-			.maxPitchAngle = kRightMaxPitch,
-			.maxYawAngle = kRightMaxYaw
+			.maxRollAngle = MathUtils::DegToRad(kRightMaxRollDeg.value),
+			.maxPitchAngle = MathUtils::DegToRad(kRightMaxPitchDeg.value),
+			.maxYawAngle = MathUtils::DegToRad(kRightMaxYawDeg.value)
 		};
 	}
 #endif

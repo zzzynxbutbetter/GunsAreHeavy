@@ -4,6 +4,12 @@
 #include "MathUtils.h"
 #include "InputBlockHooks.h"
 #include "CameraHooks.h"
+#include "AmmoUtils.h"
+#include "AnimEventHook.h"
+#include "TransitionTuning.h"
+#include "FovSmoothing.h"
+#include "MotionLimits.h"
+#include "RaiseSuppression.h"
 
 namespace
 {
@@ -147,12 +153,165 @@ namespace
 		s_prevRawNaturalMovementSpeed = natural;
 		s_lastFrameBaseFrac           = baseFrac;
 	}
+
+	// "Simulate Reload While Aiming" state machine (see ARCHITECTURE.md#ReloadADSHold). The button only sets
+	// s_simRequested on the menu thread; game-state changes happen in TickSimulation().
+	enum class SimStage { kIdle, kEnteringADS, kAwaitingReload };
+
+	static std::atomic<bool> s_simRequested{ false };
+	static SimStage       s_simStage = SimStage::kIdle;
+	static float          s_simStageTimer = 0.f;
+	static float          s_simTotalTimer = 0.f;
+	static float          s_simAdsSettledTimer = 0.f; // time the ADS transition has been fully settled
+	static float          s_simIdleTimer = 0.f;      // time spent with no reload/hold activity after the press
+	static bool           s_simReloadSeen = false;
+	static float          s_simNoticeTimer = -1.f;
+	static std::uint32_t  s_simOrigMag = 0;          // magazine count before any adjustment
+	static std::uint32_t  s_simOrigReserve = 0;
+	static std::uint32_t  s_simPrepMag = 0;          // magazine count right after the pre-reload adjustment
+	static RE::BGSEquipIndex s_simEquipIndex{};
+
+	static constexpr float kSimNoticeSec          = 5.0f;
+	static constexpr float kSimEnterADSTimeoutSec = 3.0f;
+	static constexpr float kSimADSSettleSec       = 0.1f; // dwell after the ADS transition reads settled
+	static constexpr float kSimStartTimeoutSec    = 2.5f;
+	static constexpr float kSimTotalTimeoutSec    = 20.0f;
+	static constexpr float kSimIdleLoadedSec      = 0.4f; // reload + hold over, rounds confirmed loaded
+	static constexpr float kSimIdleUnloadedSec    = 1.0f; // reload seen but nothing loaded (interrupted)
+
+	void SimNotice(TunableRegistry::Severity a_severity, const char* a_text)
+	{
+		kSimReloadWhileAiming.SetNotice(a_severity, a_text);
+		s_simNoticeTimer = kSimNoticeSec;
+	}
+
+	// The synthetic hold flag is shared with ADS Transitions' and FOV Smoothing's Hold Aim toggles —
+	// only release it if neither of them still wants it.
+	void ReleaseSimulatedAim()
+	{
+		if (!TransitionTuning::ADS::kSimHoldAim.value && !FovSmoothing::kSimHoldAim.value) {
+			InputBlockHooks::RequestSyntheticADSHoldRelease();
+		}
+	}
+
+	// Restores total ammo to what it was before the simulation, apart from what a real reload moved into the magazine.
+	// See ARCHITECTURE.md#ReloadADSHold.
+	void RestoreSimulatedAmmo()
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		auto* process = player ? player->currentProcess : nullptr;
+		if (!process) return;
+		auto* ammo = process->GetCurrentAmmo(s_simEquipIndex);
+		if (!ammo) return;
+
+		const std::uint32_t target = s_simOrigMag + s_simOrigReserve;
+		std::uint32_t mag = AmmoUtils::GetCurrentAmmoCount(process, s_simEquipIndex);
+		const bool reloaded = mag > s_simPrepMag;
+		std::uint32_t total = mag + AmmoUtils::GetReserveCount(player, ammo);
+
+		if (total < target) {
+			AmmoUtils::GiveAmmo(player, ammo, static_cast<std::int32_t>(target - total));
+		} else if (total > target) {
+			std::uint32_t surplus = total - target;
+			const std::uint32_t fromMag = (std::min)(surplus, mag);
+			if (fromMag > 0) {
+				mag -= fromMag;
+				AmmoUtils::SetCurrentAmmoCount(process, s_simEquipIndex, mag);
+				surplus -= fromMag;
+			}
+			if (surplus > 0) {
+				AmmoUtils::SetCurrentAmmoCount(process, s_simEquipIndex, mag + surplus);
+				AmmoUtils::SetCurrentAmmoCount(process, s_simEquipIndex, mag);
+			}
+		}
+
+		if (!reloaded) {
+			mag = AmmoUtils::GetCurrentAmmoCount(process, s_simEquipIndex);
+			if (mag < s_simOrigMag) {
+				AmmoUtils::SetCurrentAmmoCount(process, s_simEquipIndex, s_simOrigMag);
+			}
+		}
+	}
+
+	void FinishSimulation()
+	{
+		ReleaseSimulatedAim();
+		RestoreSimulatedAmmo();
+		s_simStage = SimStage::kIdle;
+	}
+
+	void FailSimulation(const char* a_reason)
+	{
+		SimNotice(TunableRegistry::Severity::kError, a_reason);
+		FinishSimulation();
+	}
+
+	void StartSimulation()
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->currentProcess) return;
+
+		if (!AnimEventHook::IsWeaponDrawn()) {
+			SimNotice(TunableRegistry::Severity::kError, "No weapon is drawn.");
+			return;
+		}
+		if (AnimEventHook::IsMeleeEquipped()) {
+			SimNotice(TunableRegistry::Severity::kError, "A melee weapon is equipped.");
+			return;
+		}
+		RE::BGSObjectInstance item;
+		RE::BGSEquipIndex equipIndex{};
+		if (!AmmoUtils::FindEquippedWeapon(player, item, equipIndex)) {
+			SimNotice(TunableRegistry::Severity::kError, "No weapon is equipped.");
+			return;
+		}
+		auto* process = player->currentProcess;
+		auto* ammo = process->GetCurrentAmmo(equipIndex);
+		if (!ammo) {
+			SimNotice(TunableRegistry::Severity::kError, "The equipped weapon doesn't use ammo.");
+			return;
+		}
+
+		s_simEquipIndex = equipIndex;
+		s_simOrigMag = AmmoUtils::GetCurrentAmmoCount(process, equipIndex);
+		s_simOrigReserve = AmmoUtils::GetReserveCount(player, ammo);
+
+		// A reload can't start on a full magazine, or with nothing in reserve to reload with.
+		const std::uint32_t capacity = AmmoUtils::GetMagazineCapacity(item);
+		if (capacity > 0 && s_simOrigMag >= capacity) {
+			AmmoUtils::SetCurrentAmmoCount(process, equipIndex, s_simOrigMag - 1);
+		}
+		if (AmmoUtils::GetReserveCount(player, ammo) == 0) {
+			AmmoUtils::GiveAmmo(player, ammo, 1);
+		}
+		s_simPrepMag = AmmoUtils::GetCurrentAmmoCount(process, equipIndex);
+
+		kSimReloadWhileAiming.ClearNotice();
+		s_simNoticeTimer = -1.f;
+		s_simStageTimer = 0.f;
+		s_simTotalTimer = 0.f;
+		s_simIdleTimer = 0.f;
+		s_simAdsSettledTimer = 0.f;
+		s_simReloadSeen = false;
+		s_simStage = SimStage::kEnteringADS;
+		InputBlockHooks::RequestSyntheticADSHoldPress();
+	}
+
+	void AbortSimulation()
+	{
+		s_simRequested.store(false);
+		if (s_simStage != SimStage::kIdle) {
+			FinishSimulation();
+		}
+	}
 }
 
 namespace ReloadADSHold
 {
 	void Reset()
 	{
+		AbortSimulation();
+
 		s_active        = false;
 		s_pendingBegin  = false;
 		s_pendingEnd    = false;
@@ -196,6 +355,89 @@ namespace ReloadADSHold
 		InertiaUpdate::ResetReloadHoldFollower();
 	}
 
+	void RequestSimulatedReload()
+	{
+		s_simRequested.store(true);
+	}
+
+	bool IsSimulationRunning()
+	{
+		return s_simRequested.load() || s_simStage != SimStage::kIdle;
+	}
+
+	bool IsBypassingADSFollower()
+	{
+		return s_simStage == SimStage::kEnteringADS;
+	}
+
+	void TickSimulation(float dt)
+	{
+		if (s_simNoticeTimer >= 0.f) {
+			s_simNoticeTimer -= dt;
+			if (s_simNoticeTimer < 0.f) {
+				kSimReloadWhileAiming.ClearNotice();
+			}
+		}
+
+		if (s_simStage == SimStage::kIdle) {
+			if (s_simRequested.exchange(false) && kEnabled) {
+				StartSimulation();
+			}
+			return;
+		}
+
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!kEnabled || !player || !player->currentProcess) {
+			AbortSimulation();
+			return;
+		}
+
+		s_simStageTimer += dt;
+		s_simTotalTimer += dt;
+		if (s_simTotalTimer >= kSimTotalTimeoutSec) {
+			FailSimulation("The simulated reload timed out.");
+			return;
+		}
+
+		if (s_simStage == SimStage::kEnteringADS) {
+			// Wait for the ADS transition to finish, not just gunState reading "aiming" (it flips at the start,
+			// so reloading then would cut the transition short).
+			const bool aiming = player->gunState == 6 || player->gunState == 8;
+			const bool adsSettled = aiming && RaiseSuppression::IsADSActive() && !CameraHooks::IsADSTracking();
+			s_simAdsSettledTimer = adsSettled ? s_simAdsSettledTimer + dt : 0.f;
+			if (s_simAdsSettledTimer >= kSimADSSettleSec) {
+				InputBlockHooks::RequestSyntheticReadyWeaponPress();  // a short ReadyWeapon press reloads a drawn weapon
+				s_simStage = SimStage::kAwaitingReload;
+				s_simStageTimer = 0.f;
+			} else if (s_simStageTimer >= kSimEnterADSTimeoutSec) {
+				FailSimulation("Could not enter ADS to reload from.");
+			}
+			return;
+		}
+
+		// kAwaitingReload: confirm via the magazine count, never by assuming the press landed.
+		const bool loaded = AmmoUtils::GetCurrentAmmoCount(player->currentProcess, s_simEquipIndex) > s_simPrepMag;
+		const bool busy = AnimEventHook::IsReloading() || s_active || s_exiting;
+		if (busy || loaded) {
+			s_simReloadSeen = true;
+		}
+		if (!s_simReloadSeen) {
+			if (s_simStageTimer >= kSimStartTimeoutSec) {
+				FailSimulation("The weapon did not reload.");
+			}
+			return;
+		}
+
+		s_simIdleTimer = busy ? 0.f : s_simIdleTimer + dt;
+		if (s_simIdleTimer >= (loaded ? kSimIdleLoadedSec : kSimIdleUnloadedSec)) {
+			if (loaded) {
+				FinishSimulation();
+			} else {
+				FailSimulation("The reload was interrupted.");
+			}
+		}
+	}
+
 	void Begin()  { s_pendingBegin  = true; }
 	void End()    { s_pendingEnd    = true; }
 	void CancelForPlayerRelease() { s_pendingCancel = true; }
@@ -224,8 +466,10 @@ namespace ReloadADSHold
 	bool Update(const RE::NiPoint3& relPosScreen, const RE::NiMatrix3& relRotMatrix,
 		const RE::NiPoint3& a_lastFrameRelPos, const RE::NiMatrix3& a_lastFrameRelRotMatrix,
 		const RE::NiPoint3& a_camPosWorld, const RE::NiPoint3& a_lastFrameCamPosWorld,
-		const RE::NiMatrix3& a_camRenderRot, float dt)
+		const RE::NiMatrix3& a_camRenderRot, float dt, const RE::NiPoint3& a_stanceDeltaScreen)
 	{
+		const float rotLimit = MotionLimits::RotSpikeRad();
+
 		if (!kEnabled) {
 			if (s_active || s_exiting) {
 				Reset();
@@ -362,10 +606,10 @@ namespace ReloadADSHold
 					transDev.z - s_oldExitTransDev.z
 				};
 				const RE::NiPoint3 rotDelta = MathUtils::GetAngleDelta(relRotEuler, s_oldExitRelRot);
-				transOk = MathUtils::LenSq(transDelta) < kTeleportDistSqThreshold;
-				rotOk   = std::abs(rotDelta.x) < 0.5f &&
-				          std::abs(rotDelta.y) < 0.5f &&
-				          std::abs(rotDelta.z) < 0.5f;
+				transOk = MathUtils::LenSq(RE::NiPoint3{ transDelta.x + a_stanceDeltaScreen.x, transDelta.y + a_stanceDeltaScreen.y, transDelta.z + a_stanceDeltaScreen.z }) < MotionLimits::kTeleportDistSq;
+				rotOk   = std::abs(rotDelta.x) < rotLimit &&
+				          std::abs(rotDelta.y) < rotLimit &&
+				          std::abs(rotDelta.z) < rotLimit;
 			}
 
 			if (transOk && rotOk) {
@@ -449,10 +693,10 @@ namespace ReloadADSHold
 					transDev.z - s_oldTransDev.z
 				};
 				rotDelta = MathUtils::GetAngleDelta(relRotEuler, s_oldRelRot);
-				transOk = MathUtils::LenSq(transDelta) < kTeleportDistSqThreshold;
-				rotOk   = std::abs(rotDelta.x) < 0.5f &&
-				          std::abs(rotDelta.y) < 0.5f &&
-				          std::abs(rotDelta.z) < 0.5f;
+				transOk = MathUtils::LenSq(RE::NiPoint3{ transDelta.x + a_stanceDeltaScreen.x, transDelta.y + a_stanceDeltaScreen.y, transDelta.z + a_stanceDeltaScreen.z }) < MotionLimits::kTeleportDistSq;
+				rotOk   = std::abs(rotDelta.x) < rotLimit &&
+				          std::abs(rotDelta.y) < rotLimit &&
+				          std::abs(rotDelta.z) < rotLimit;
 			}
 
 			if (transOk && rotOk) {

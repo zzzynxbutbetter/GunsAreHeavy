@@ -18,11 +18,8 @@ namespace
 {
 	using namespace WetShiver;
 
-	// -------------------------------------------------------
-	//  Live state (also the serialized payload)
-	// -------------------------------------------------------
-	// "Grace" model via a single "soak" integrator per source, in [0, maxGrace]. See
-	// ARCHITECTURE.md#WetShiver for the full accumulate/decay/hold-zone rationale.
+	// Live state (also the serialized payload): a "soak" integrator per source in [0, maxGrace] implements the grace model.
+	// See ARCHITECTURE.md#WetShiver.
 	struct State
 	{
 		float rainEnv = 0.f;                          // [0,1] rain envelope
@@ -201,7 +198,7 @@ namespace
 				const float ddy = pos.y - ref->data.location.y;
 				const float ddz = pos.z - ref->data.location.z;
 				const float dist = std::sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-				if (dist > kShelterScanRadius) continue;
+				if (dist > kShelterScanRadius.value) continue;
 
 				++s_dbgAspcCount;
 
@@ -284,7 +281,7 @@ namespace
 
 	[[nodiscard]] bool IsExposedToRain()
 	{
-		return IsRainyWeatherActive() && !IsSheltered();
+		return kSimRain.value || (IsRainyWeatherActive() && !IsSheltered());
 	}
 
 	// Havok -> game unit conversion for waterHeight/actorHeight — see ARCHITECTURE.md#WetShiver.
@@ -343,14 +340,12 @@ namespace
 
 	[[nodiscard]] float GetSubmersionFraction() { return SampleWater().frac; }
 
-	// -------------------------------------------------------
-	//  Grace-gated envelope update (shared by rain and water)
-	// -------------------------------------------------------
-	// soak rises while active, falls while inactive (clamped to [0, maxGrace]). See
-	// ARCHITECTURE.md#WetShiver for the accumulate/decay/hold-zone rationale.
+	// Grace-gated envelope update shared by rain and water: soak rises while active and falls while inactive, clamped to
+	// [0, maxGrace]. See ARCHITECTURE.md#WetShiver.
 	void TickGrace(float& a_env, float& a_soak, bool a_active, float a_dt,
 	               float a_rampUpSeconds, float a_cooldownSeconds, float a_maxGrace, float a_accumScale)
 	{
+		a_soak = std::min(a_soak, a_maxGrace);  // grace slider may have been lowered since last tick
 		if (a_active) {
 			a_soak = std::min(a_maxGrace, a_soak + a_dt);
 			if (a_soak >= a_maxGrace) {
@@ -364,9 +359,7 @@ namespace
 		}
 	}
 
-	// -------------------------------------------------------
-	//  Serialization
-	// -------------------------------------------------------
+	// Serialization
 	constexpr std::uint32_t kSerUID        = 'WSHV';  // unique co-save owner id
 	constexpr std::uint32_t kRecordType    = 'WSHV';  // record tag
 	constexpr std::uint32_t kRecordVersion = 5;       // bumped: waterCooldownDur removed (fixed constant now)
@@ -391,9 +384,9 @@ namespace
 				s_state = blob;
 				// Sanitize the fields that must stay in-range regardless of what was written.
 				s_state.rainEnv          = std::clamp(s_state.rainEnv, 0.f, 1.f);
-				s_state.rainSoak         = std::clamp(s_state.rainSoak, 0.f, kRainGraceSeconds);
+				s_state.rainSoak         = std::clamp(s_state.rainSoak, 0.f, kRainGraceSeconds.value);
 				s_state.waterEnv         = std::clamp(s_state.waterEnv, 0.f, 1.f);
-				s_state.waterSoak        = std::clamp(s_state.waterSoak, 0.f, kWaterGraceSeconds);
+				s_state.waterSoak        = std::clamp(s_state.waterSoak, 0.f, kWaterGraceSeconds.value);
 			}
 			// else: wrong size/version (e.g. an older save) — keep defaults.
 		}
@@ -405,9 +398,7 @@ namespace
 	}
 }
 
-// ============================================================
-//  Public API
-// ============================================================
+// Public API
 
 void WetShiver::Install()
 {
@@ -416,7 +407,7 @@ void WetShiver::Install()
 
 bool WetShiver::TryGetWaterHeightGame(float& outHeightGame)
 {
-	if (!kEnabled) return false;
+	if (!kEnabled.value) return false;
 	return TryGetRawWaterHeightGame(RE::PlayerCharacter::GetSingleton(), outHeightGame);
 }
 
@@ -447,9 +438,14 @@ void WetShiver::InitSerialization(const F4SE::SerializationInterface* a_intfc)
 	F4SE::log::info("WetShiver::InitSerialization - ready");
 }
 
+void WetShiver::DryOff()
+{
+	s_state = State{};
+}
+
 void WetShiver::Tick(float a_dt)
 {
-	if (!kEnabled || a_dt <= 0.f) return;
+	if (!kEnabled.value || a_dt <= 0.f) return;
 
 	UpdateShelterCache(a_dt);
 
@@ -459,25 +455,29 @@ void WetShiver::Tick(float a_dt)
 	// ---- Rain ----
 	const bool rainActive = canAccumulate && IsExposedToRain();
 	TickGrace(s_state.rainEnv, s_state.rainSoak, rainActive, a_dt,
-	          kRainRampToMaxSeconds, kRainCooldownSeconds, kRainGraceSeconds, 1.0f);
+	          kRainRampToMaxSeconds.value, kRainCooldownSeconds.value, kRainGraceSeconds.value, 1.0f);
 
 	// ---- Water ----
-	const float frac = GetSubmersionFraction();
+	const float frac = kSimWater.value ? 1.0f : GetSubmersionFraction();
 	const bool  waterActive = canAccumulate && frac > 0.f;
 	TickGrace(s_state.waterEnv, s_state.waterSoak, waterActive, a_dt,
-	          kWaterRampToMaxSeconds, kWaterCooldownSeconds, kWaterGraceSeconds, frac);
+	          kWaterRampToMaxSeconds.value, kWaterCooldownSeconds.value, kWaterGraceSeconds.value, frac);
 }
 
 float WetShiver::GetShiverAmp01()
 {
-	if (!kEnabled) return 0.f;
+	// Simulate Maximum Shiver and Proximity Brace's Simulate Shiver toggles: full amplitude regardless
+	// of wetness, enable switch or Aquaboy/Aquagirl, so the scaling/brace reduction is visible.
+	if (kSimMaxShiver.value || ProximityBrace::IsSystemSimulated(ProximityBrace::SystemType::kShiver)) return 1.f;
+
+	if (!kEnabled.value) return 0.f;
 
 	// Aquaboy/Aquagirl: mask the output only — envelopes keep accumulating/decaying underneath
 	// but never surface while the perk is owned.
 	if (SpecialScaling::HasAquaticBreathingPerk()) return 0.f;
 
 	// Linear saturation -> magnitude: the envelope IS the amplitude fraction (no easing curve).
-	const float endScale = 1.0f - SpecialScaling::GetEnduranceLerp() * kEnduranceReliefFrac;
+	const float endScale = 1.0f - SpecialScaling::GetEnduranceLerp() * kEnduranceReliefFrac.value;
 	const float rainMag  = s_state.rainEnv * endScale;
 	const float waterMag = s_state.waterEnv * endScale;
 
@@ -486,16 +486,39 @@ float WetShiver::GetShiverAmp01()
 
 WetShiver::ShiverScaleBreakdown WetShiver::ComputeShiverScale(float a_weaponLerp, float a_armLerp, float a_armCond, float a_combatPressure)
 {
+	// Isolation: while ANY Scaling simulate toggle is on, every other factor reads neutral instead of
+	// live state, so only the simulated term(s) show. Brace stays live. See ARCHITECTURE.md#WetShiver.
+	const bool anySim = kSimWeaponWeightBonus.value || kSimArmArmorWeightBonus.value ||
+		kSimMovementSpeedPenalty.value || kSimCrouchBonus.value || kSimArmConditionPenalty.value ||
+		kSimCombatPressureBonus.value || kSimFatiguePenalty.value || kSimPowerArmorBonus.value;
+
+	if (kSimWeaponWeightBonus.value) a_weaponLerp = 1.0f;
+	else if (anySim) a_weaponLerp = 0.0f;
+
+	if (kSimArmArmorWeightBonus.value) a_armLerp = 1.0f;
+	else if (anySim) a_armLerp = 0.0f;
+
+	if (kSimArmConditionPenalty.value) a_armCond = 0.0f;
+	else if (anySim) a_armCond = 1.0f;
+
+	if (kSimCombatPressureBonus.value) a_combatPressure = 1.0f;
+	else if (anySim) a_combatPressure = 0.0f;
+
+	const float speedFactor = kSimMovementSpeedPenalty.value ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+	const float crouchBlend = kSimCrouchBonus.value ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+	const float apRatio = kSimFatiguePenalty.value ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetAPRatio());
+	const bool  inPowerArmor = kSimPowerArmorBonus.value || (!anySim && SpecialScaling::IsInPowerArmor());
+
 	ShiverScaleBreakdown b{};
-	b.weightFactor = (1.0f - kShiverWeaponWeightBonusFrac * a_weaponLerp) * (1.0f - kShiverArmArmorWeightBonusFrac * a_armLerp);
-	b.movementFactor = 1.0f + MovementScaling::GetSpeedFactor() * kShiverMovementPenaltyFrac;
-	b.crouchFactor = 1.0f - kShiverCrouchBonusFrac * MovementScaling::GetCrouchBlend();
+	b.weightFactor = (1.0f - kShiverWeaponWeightBonusFrac.value * a_weaponLerp) * (1.0f - kShiverArmArmorWeightBonusFrac.value * a_armLerp);
+	b.movementFactor = 1.0f + speedFactor * kShiverMovementPenaltyFrac.value;
+	b.crouchFactor = 1.0f - kShiverCrouchBonusFrac.value * crouchBlend;
 	b.braceFactor = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kShiver);
-	b.armConditionFactor = 1.0f + kShiverArmConditionPenaltyFrac_Max * (1.0f - a_armCond);
-	b.combatPressureFactor = 1.0f - kShiverCombatPressureSuppressionFrac_Max * a_combatPressure;
-	b.fatigueFactor = 1.0f + kShiverFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
-	b.powerArmorFactor = SpecialScaling::IsInPowerArmor() ? (1.0f - kShiverPowerArmorBonusFrac) : 1.0f;
-	b.scaledAmp = GetShiverAmp01() * kMaxShiverAmp
+	b.armConditionFactor = 1.0f + kShiverArmConditionPenaltyFrac_Max.value * (1.0f - a_armCond);
+	b.combatPressureFactor = 1.0f - kShiverCombatPressureSuppressionFrac_Max.value * a_combatPressure;
+	b.fatigueFactor = 1.0f + kShiverFatiguePenaltyFrac_Max.value * (1.0f - apRatio);
+	b.powerArmorFactor = inPowerArmor ? (1.0f - kShiverPowerArmorBonusFrac.value) : 1.0f;
+	b.scaledAmp = GetShiverAmp01() * kMaxShiverAmp.value
 	            * b.weightFactor * b.movementFactor * b.crouchFactor * b.braceFactor
 	            * b.armConditionFactor * b.combatPressureFactor * b.fatigueFactor * b.powerArmorFactor;
 	return b;
@@ -505,11 +528,11 @@ WetShiver::ShiverScaleBreakdown WetShiver::ComputeShiverScale(float a_weaponLerp
 WetShiver::DebugData WetShiver::GetDebugData()
 {
 	DebugData d;
-	d.enabled             = kEnabled;
+	d.enabled             = kEnabled.value;
 	d.hasAquaticBreathing = SpecialScaling::HasAquaticBreathingPerk();
 	d.rainWeatherActive = IsRainyWeatherActive();
 	d.rainCovered       = IsSheltered();
-	d.rainExposed       = d.rainWeatherActive && !d.rainCovered;
+	d.rainExposed       = kSimRain.value || (d.rainWeatherActive && !d.rainCovered);
 	d.inPowerArmor      = SpecialScaling::IsInPowerArmor();
 
 	d.aspcRefsInCell     = s_dbgAspcCount;
@@ -523,7 +546,8 @@ WetShiver::DebugData WetShiver::GetDebugData()
 	d.shelterScanRemain     = std::max(0.f, s_shelterScanTimer);
 	d.shelterContainRemain  = std::max(0.f, s_shelterContainTimer);
 
-	const WaterSample ws = SampleWater();
+	WaterSample ws = SampleWater();
+	if (kSimWater.value) ws.frac = 1.0f;
 	d.submersionFrac  = ws.frac;
 	d.inWater         = ws.frac > 0.f;
 	d.waterHeightGame = ws.waterHeightGame;
@@ -540,18 +564,18 @@ WetShiver::DebugData WetShiver::GetDebugData()
 	d.rainEnv         = s_state.rainEnv;
 	d.rainActive      = d.rainExposed && !d.inPowerArmor;
 	d.rainSoak        = s_state.rainSoak;
-	d.rainAccumRemain = std::max(0.f, kRainGraceSeconds - s_state.rainSoak);  // exposure to accumulate
+	d.rainAccumRemain = std::max(0.f, kRainGraceSeconds.value - s_state.rainSoak);  // exposure to accumulate
 	d.rainDecayRemain = std::max(0.f, s_state.rainSoak);                      // shelter to decay
-	d.rainPhase       = phaseOf(d.rainActive, d.rainEnv, d.rainSoak, kRainGraceSeconds);
+	d.rainPhase       = phaseOf(d.rainActive, d.rainEnv, d.rainSoak, kRainGraceSeconds.value);
 
 	d.waterEnv         = s_state.waterEnv;
 	d.waterActive      = d.inWater && !d.inPowerArmor;
 	d.waterSoak        = s_state.waterSoak;
-	d.waterAccumRemain = std::max(0.f, kWaterGraceSeconds - s_state.waterSoak);
+	d.waterAccumRemain = std::max(0.f, kWaterGraceSeconds.value - s_state.waterSoak);
 	d.waterDecayRemain = std::max(0.f, s_state.waterSoak);
-	d.waterPhase       = phaseOf(d.waterActive, d.waterEnv, d.waterSoak, kWaterGraceSeconds);
+	d.waterPhase       = phaseOf(d.waterActive, d.waterEnv, d.waterSoak, kWaterGraceSeconds.value);
 
-	d.enduranceScale = 1.0f - SpecialScaling::GetEnduranceLerp() * kEnduranceReliefFrac;
+	d.enduranceScale = 1.0f - SpecialScaling::GetEnduranceLerp() * kEnduranceReliefFrac.value;
 	d.rainMag        = s_state.rainEnv;
 	d.waterMag       = s_state.waterEnv * d.enduranceScale;
 	d.shiverAmp01    = GetShiverAmp01();

@@ -7,14 +7,10 @@
 #include "MovementScaling.h"
 #include "Flinch.h"
 
-// ============================================================
-//  Tuning
-// ============================================================
+// Tuning
 namespace
 {
 	using namespace JumpImpulse;  // tuning constants now live in JumpImpulse.h
-
-	static constexpr float kMaxRotRad = MathUtils::DegToRad(kMaxRotDeg);
 
 	// ---- Spring state ----
 	static float s_transOffset   = 0.f;
@@ -49,11 +45,59 @@ namespace
 	static float s_dbgPowerArmorImpulseMult = 1.f;
 	static float s_dbgCombatPressureImpulseMult = 1.f;
 #endif
+
+	// Live inputs for each Scaling group's ComputeXxxMult, isolated per group. Magnitude reads GetAPRatio() and
+	// Stiffness reads GetControlFactor(). See ARCHITECTURE.md#JumpImpulse.
+	struct ContributorInputs
+	{
+		float weaponLerp;
+		float armLerp;
+		float strLerp;
+		float fatigueInput; // apRatio for Magnitude, GetControlFactor() for Stiffness
+		float armCond;
+		float speedFactor;
+		float combatPressure;
+		bool  inPowerArmor;
+	};
+
+	ContributorInputs ComputeMagnitudeInputs()
+	{
+		const bool anySim = kSimMagWeightImpulsePenalty || kSimMagArmArmorWeightImpulsePenalty ||
+			kSimMagFatiguePenalty || kSimMagStrengthBonus || kSimMagMoveSpeedPenalty ||
+			kSimMagPowerArmorBonus || kSimMagArmConditionPenalty || kSimMagCombatPressurePenalty;
+
+		ContributorInputs in;
+		in.weaponLerp = kSimMagWeightImpulsePenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		in.armLerp = kSimMagArmArmorWeightImpulsePenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		in.strLerp = kSimMagStrengthBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		in.fatigueInput = kSimMagFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetAPRatio());
+		in.armCond = kSimMagArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		in.speedFactor = kSimMagMoveSpeedPenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+		in.combatPressure = kSimMagCombatPressurePenalty ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		in.inPowerArmor = kSimMagPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		return in;
+	}
+
+	ContributorInputs ComputeStiffnessInputs()
+	{
+		const bool anySim = kSimStiffWeightKPenalty || kSimStiffArmArmorWeightKPenalty ||
+			kSimStiffFatiguePenalty || kSimStiffStrengthBonus || kSimStiffMoveSpeedPenalty ||
+			kSimStiffPowerArmorBonus || kSimStiffArmConditionPenalty || kSimStiffCombatPressurePenalty;
+
+		ContributorInputs in;
+		in.weaponLerp = kSimStiffWeightKPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		in.armLerp = kSimStiffArmArmorWeightKPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		in.strLerp = kSimStiffStrengthBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		in.fatigueInput = kSimStiffFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+		in.armCond = kSimStiffArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		in.speedFactor = kSimStiffMoveSpeedPenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+		in.combatPressure = kSimStiffCombatPressurePenalty ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		in.inPowerArmor = kSimStiffPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		return in;
+	}
 }
 
-// ============================================================
-//  Public API
-// ============================================================
+// Public API
 namespace JumpImpulse
 {
 	void Install()
@@ -76,25 +120,16 @@ namespace JumpImpulse
 			}
 		}
 
-		const float apRatio = FatigueSystem::GetAPRatio();
-
-		const float weaponLerp     = WeightScaling::GetWeaponWeightLerp();
-		const float armLerp        = WeightScaling::GetArmArmorWeightLerp();
-		const float strLerp        = SpecialScaling::GetStrengthLerp();
-		const float fKSpring       = FatigueSystem::GetSpringControlFactor();
-		const float armCond        = FatigueSystem::GetArmConditionFactor();
-		const float speedFactor    = MovementScaling::GetSpeedFactor();
-		const float combatPressure = Flinch::GetCombatPressure();
-		const bool  inPowerArmor   = SpecialScaling::IsInPowerArmor();
+		const auto magIn = ComputeMagnitudeInputs();
 
 		// Crouch deliberately excluded from both impulse magnitude and spring K below.
-		const float weightImpulseMult  = (1.0f + kWeightImpulsePenaltyFrac * weaponLerp) * (1.0f + kArmArmorWeightImpulsePenaltyFrac * armLerp);
-		const float moveImpulseMult    = 1.0f + kMoveImpulsePenaltyFrac * speedFactor;
-		const float fatigueImpulseMult = 1.0f + kFatigueImpulsePenaltyFrac * (1.0f - apRatio);
-		const float armCondImpulseMult = 1.0f + kArmConditionImpulsePenaltyFrac * (1.0f - armCond);
-		const float strImpulseMult     = 1.0f - kStrImpulseBonusFrac * strLerp;
-		const float powerArmorImpulseMult = inPowerArmor ? (1.0f - kPowerArmorImpulseBonusFrac) : 1.0f;
-		const float combatPressureImpulseMult = 1.0f + kCombatPressureImpulsePenaltyFrac * combatPressure;
+		const float weightImpulseMult  = (1.0f + kWeightImpulsePenaltyFrac * magIn.weaponLerp) * (1.0f + kArmArmorWeightImpulsePenaltyFrac * magIn.armLerp);
+		const float moveImpulseMult    = 1.0f + kMoveImpulsePenaltyFrac * magIn.speedFactor;
+		const float fatigueImpulseMult = 1.0f + kFatigueImpulsePenaltyFrac * (1.0f - magIn.fatigueInput);
+		const float armCondImpulseMult = 1.0f + kArmConditionImpulsePenaltyFrac * (1.0f - magIn.armCond);
+		const float strImpulseMult     = 1.0f - kStrImpulseBonusFrac * magIn.strLerp;
+		const float powerArmorImpulseMult = magIn.inPowerArmor ? (1.0f - kPowerArmorImpulseBonusFrac.value) : 1.0f;
+		const float combatPressureImpulseMult = 1.0f + kCombatPressureImpulsePenaltyFrac * magIn.combatPressure;
 		const float impulseMult = weightImpulseMult * moveImpulseMult * fatigueImpulseMult * armCondImpulseMult
 		                         * strImpulseMult * powerArmorImpulseMult * combatPressureImpulseMult;
 
@@ -105,13 +140,15 @@ namespace JumpImpulse
 		}
 		s_prevJumping = isJumping;
 
-		const float weightKMult        = (1.0f - kWeightKPenaltyFrac * weaponLerp) * (1.0f - kArmArmorWeightKPenaltyFrac * armLerp);
-		const float strKMult           = 1.0f + kStrKBonusFrac * strLerp;
-		const float fatigueKMult       = 1.0f - kFatigueKPenaltyFrac * (1.0f - fKSpring);
-		const float armCondKMult       = 1.0f - kArmConditionKPenaltyFrac * (1.0f - armCond);
-		const float moveKMult          = MathUtils::LinearPenaltyKMult(speedFactor, kMoveKPenaltyFrac);
-		const float powerArmorKMult    = inPowerArmor ? (1.0f + kPowerArmorKBonusFrac) : 1.0f;
-		const float combatPressureKMult = MathUtils::LinearPenaltyKMult(combatPressure, kCombatPressureKPenaltyFrac);
+		const auto stiffIn = ComputeStiffnessInputs();
+
+		const float weightKMult        = (1.0f - kWeightKPenaltyFrac * stiffIn.weaponLerp) * (1.0f - kArmArmorWeightKPenaltyFrac * stiffIn.armLerp);
+		const float strKMult           = 1.0f + kStrKBonusFrac * stiffIn.strLerp;
+		const float fatigueKMult       = 1.0f - kFatigueKPenaltyFrac * (1.0f - stiffIn.fatigueInput);
+		const float armCondKMult       = 1.0f - kArmConditionKPenaltyFrac * (1.0f - stiffIn.armCond);
+		const float moveKMult          = MathUtils::LinearPenaltyKMult(stiffIn.speedFactor, kMoveKPenaltyFrac);
+		const float powerArmorKMult    = stiffIn.inPowerArmor ? (1.0f + kPowerArmorKBonusFrac.value) : 1.0f;
+		const float combatPressureKMult = MathUtils::LinearPenaltyKMult(stiffIn.combatPressure, kCombatPressureKPenaltyFrac);
 		const float effectiveK = kBaseK * weightKMult * strKMult * fatigueKMult * armCondKMult
 		                        * moveKMult * powerArmorKMult * combatPressureKMult;
 		const float effectiveC = 2.0f * kDamping * std::sqrt(effectiveK);
@@ -137,15 +174,16 @@ namespace JumpImpulse
 		s_dbgCombatPressureImpulseMult = combatPressureImpulseMult;
 #endif
 
+		const float maxRotRad = MathUtils::DegToRad(kMaxRotDeg.value);
 		const float dtClamped = std::clamp(dt, 0.001f, 0.1f);
 		MathUtils::ExecuteSubsteps(dtClamped, [&](float stepDt) {
 			const float accelTrans = effectiveK * (0.f - s_transOffset) - effectiveC * s_transVelocity;
-			s_transVelocity = std::clamp(s_transVelocity + accelTrans * stepDt, -kMaxSpeed, kMaxSpeed);
-			s_transOffset   = std::clamp(s_transOffset + s_transVelocity * stepDt, -kMaxTransZ, 0.f);
+			s_transVelocity = std::clamp(s_transVelocity + accelTrans * stepDt, -kMaxSpeed.value, kMaxSpeed.value);
+			s_transOffset   = std::clamp(s_transOffset + s_transVelocity * stepDt, -kMaxTransZ.value, 0.f);
 
 			const float accelRot = effectiveK * (0.f - s_rotOffset) - effectiveC * s_rotVelocity;
-			s_rotVelocity = std::clamp(s_rotVelocity + accelRot * stepDt, -kMaxRotSpeed, kMaxRotSpeed);
-			s_rotOffset   = std::clamp(s_rotOffset + s_rotVelocity * stepDt, 0.f, kMaxRotRad);
+			s_rotVelocity = std::clamp(s_rotVelocity + accelRot * stepDt, -kMaxRotSpeed.value, kMaxRotSpeed.value);
+			s_rotOffset   = std::clamp(s_rotOffset + s_rotVelocity * stepDt, 0.f, maxRotRad);
 		});
 
 	}
@@ -198,7 +236,7 @@ namespace JumpImpulse
 	{
 		const float pitchScale = -s_worldDownInScreen.z;
 		const float pitch      = -s_rotOffset * pitchScale;
-		
+
 		RE::NiPoint3 appliedTrans{
 			0.f,
 			-s_transOffset * s_worldDownInScreen.y + s_pivotVertOffset    * pitch,
@@ -212,7 +250,7 @@ namespace JumpImpulse
 			.rotVelocity = s_rotVelocity,
 			.prevJumping = s_prevJumping,
 			.maxTransZ = kMaxTransZ,
-			.maxRotRad = kMaxRotRad,
+			.maxRotRad = MathUtils::DegToRad(kMaxRotDeg.value),
 			.pivotForwardDepth = s_pivotForwardDepth,
 			.pivotVertOffset = s_pivotVertOffset,
 			.worldDownInScreen = s_worldDownInScreen,

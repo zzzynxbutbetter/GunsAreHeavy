@@ -2,10 +2,13 @@
 
 namespace FireDeviationHook
 {
-	// Hooks the engine's projectile-launch function (REL::ID 0x16292E) and rotates xAngle/zAngle
-	// in ProjectileLaunchData before the call, so the Havok physics body (initialized from those
-	// fields inside launch) matches the visual sway.
+	// Hooks the engine's projectile launch (REL::ID 0x16292E) and rotates xAngle/zAngle before the call, so the Havok
+	// body matches the visual sway.
 	void Install();
+
+	// Monotonic count of confirmed player ranged shots (not melee/grenades/mines), bumped in the launch hook however the
+	// shot was triggered. ClipSpeed snapshots it to confirm a synthetic shot fired (see ARCHITECTURE.md#ClipSpeed).
+	std::uint64_t GetFireCount();
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	struct ShotDebugData {

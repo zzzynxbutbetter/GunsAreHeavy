@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <cmath>
 #include <algorithm>
+#include <cstdio>
 
 namespace
 {
@@ -29,11 +30,91 @@ namespace
 	static float s_grenadeADSBlend    = 0.0f; // eases toward RaiseSuppression::IsADSActive() — see kGrenadeWhooshADSBlendSpringK
 	static float s_grenadeADSBlendVel = 0.0f;
 
+	// Last real Tick() delta, used as dt for the simulate grid's synthetic events.
+	static float s_lastRealDt = 1.0f / 60.0f;
+
+	// 5-second-delayed Sprint Interrupt simulate buttons — see SimulateSprintInterruptBlock.
+	static bool  s_pendingSprintInterrupt = false;
+	static float s_pendingSprintInterruptTimer = 0.0f;
+	static float s_pendingSprintInterruptDuration = 0.0f;
+	static bool  s_pendingSprintInterruptIsMax = false; // which button's Notice to update
+
+	// One in-flight direction-grid flyby simulation: constant max-intensity impulse for the flyby duration.
+	// Only one runs at a time. See ARCHITECTURE.md#Flinch.
+	struct DirFlybySim {
+		bool active = false;
+		RE::NiPoint3 dir{};
+		bool isGrenade = false;
+		bool skipAccumulation = true, skipVignette = true, skipCombatPressure = true, skipSprintInterrupt = true;
+		float duration = 0.f;
+		float elapsed = 0.f;
+	};
+	static DirFlybySim s_dirFlyby;
+
+	// Starts (or replaces) the flyby simulation. a_maxDist/a_speed only set how long it lasts
+	// (2 * a_maxDist / a_speed, a real projectile's time within detection range).
+	void StartDirFlyby(const RE::NiPoint3& a_dir, bool a_isGrenade, float a_maxDist, float a_speed,
+	                    bool a_skipAccumulation, bool a_skipVignette, bool a_skipCombatPressure, bool a_skipSprintInterrupt)
+	{
+		s_dirFlyby.active = true;
+		s_dirFlyby.dir = a_dir;
+		s_dirFlyby.isGrenade = a_isGrenade;
+		s_dirFlyby.skipAccumulation = a_skipAccumulation;
+		s_dirFlyby.skipVignette = a_skipVignette;
+		s_dirFlyby.skipCombatPressure = a_skipCombatPressure;
+		s_dirFlyby.skipSprintInterrupt = a_skipSprintInterrupt;
+		s_dirFlyby.duration = (a_speed > 1e-3f) ? (2.0f * a_maxDist / a_speed) : 0.0f;
+		s_dirFlyby.elapsed = 0.f;
+	}
+
+	// Forward-declared: defined further down, shared with the real projectile path.
+	void ApplyFlinchImpulseFromDir(const RE::NiPoint3& a_dir, float a_intensity, bool a_isGrenade, float a_dt,
+	                                float a_accumRateScale, bool a_skipAccumulation, bool a_skipVignette,
+	                                bool a_skipCombatPressure, bool a_skipSprintInterrupt);
+
+	// Advances the in-flight flyby simulation by a_dt, applying a constant maximum-intensity
+	// impulse every tick until its duration elapses.
+	void TickDirFlyby(float a_dt)
+	{
+		if (!s_dirFlyby.active) return;
+
+		s_dirFlyby.elapsed += a_dt;
+		if (s_dirFlyby.elapsed > s_dirFlyby.duration) {
+			s_dirFlyby.active = false;
+			return;
+		}
+
+		ApplyFlinchImpulseFromDir(s_dirFlyby.dir, 1.0f, s_dirFlyby.isGrenade, a_dt, /*accumRateScale=*/1.0f,
+			s_dirFlyby.skipAccumulation, s_dirFlyby.skipVignette, s_dirFlyby.skipCombatPressure, s_dirFlyby.skipSprintInterrupt);
+	}
+
 	// Settle-fidget: numeric-diff pseudo-velocity of the flinch spring's rotational magnitude — see
 	// ARCHITECTURE.md#FidgetSound.
 	static MathUtils::NumericVelocityTracker s_fidgetSpeedTracker{};
 	static float s_fidgetSpeed = 0.0f;
 	static FidgetSound::SettleFidgetState s_fidgetState{};
+
+	// Shared 8-direction table (N, NE, E, SE, S, SW, W, NW); only x (right) and z (forward) matter.
+	// Forward must go in the z slot or pitch is always zero. See ARCHITECTURE.md#Flinch.
+	constexpr float kInvSqrt2 = 0.70710678f;
+	static const RE::NiPoint3 kDirectionVectors[8] = {
+		{  0.0f,       0.0f,  1.0f }, // N
+		{  kInvSqrt2,  0.0f,  kInvSqrt2 }, // NE
+		{  1.0f,       0.0f,  0.0f }, // E
+		{  kInvSqrt2,  0.0f, -kInvSqrt2 }, // SE
+		{  0.0f,       0.0f, -1.0f }, // S
+		{ -kInvSqrt2,  0.0f, -kInvSqrt2 }, // SW
+		{ -1.0f,       0.0f,  0.0f }, // W
+		{ -kInvSqrt2,  0.0f,  kInvSqrt2 }, // NW
+	};
+
+	// Ground-truth isolation shared by the Flinch Scaling getters: six simulate toggles, the rest neutral.
+	// See ARCHITECTURE.md#Flinch.
+	bool AnyImpulseScalingSim()
+	{
+		return kSimImpulseWeaponBonus || kSimImpulseArmorBonus || kSimImpulsePerBonus ||
+			kSimImpulseVignettePerBonus || kSimImpulseCrouchBonus || kSimImpulsePowerArmorBonus;
+	}
 
 	// Returns [0, 1]: 1.0 = fully open LOS, lower = attenuated by geometry.
 	float ComputeExplosionOcclusion(const RE::NiPoint3& a_eyePos, const RE::NiPoint3& a_blastCenter, float& a_outCoveredDist)
@@ -110,9 +191,9 @@ namespace
 	static float s_accumRiseMult = 1.0f; // last bullet/beam near-miss event's accum-rise multiplier
 #endif
 
-	// Vignette state
+	// Vignette state — strength derives from the shared s_flinchAccumulation (bullet/beam and
+	// explosions both rise it; grenade whoosh does not — see ApplyFlinchImpulse/ApplyExplosionImpulse).
 	static RE::TESImageSpaceModifier* s_vignetteIMOD  = nullptr;
-	static float                      s_vignetteLevel = 0.0f;  // budget used; decays at 1/kFlinchVignetteDuration per second
 
 	// Interrupts sprint if effective flinch intensity (Perception-scaled) is above threshold.
 	void TriggerSprintInterrupt(float a_rawIntensity)
@@ -125,7 +206,7 @@ namespace
 
 		// Detect sprint via toggle flag or speed above the sprint threshold.
 		const bool isSprinting = player->sprintToggled ||
-		                         (MovementScaling::GetCurrentSpeed() > kSprintSpeedThreshold);
+		                         (MovementScaling::GetCurrentSpeed() > MovementScaling::GetRefSpeed());
 		if (!isSprinting) return;
 
 		const float normalizedExcess = (effectiveIntensity - kSprintInterruptThreshold) /
@@ -135,6 +216,18 @@ namespace
 
 		if (duration > s_sprintBlockTimer) {
 			s_sprintBlockTimer = duration;
+			player->sprintToggled = false;
+			player->NotifyAnimationGraphImpl("SprintStop");
+		}
+	}
+
+	// Applies a real sprint block of a_duration seconds; used by gameplay and the delayed Sprint Interrupt sims.
+	void ApplySprintBlock(float a_duration)
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player) return;
+		if (a_duration > s_sprintBlockTimer) {
+			s_sprintBlockTimer = a_duration;
 			player->sprintToggled = false;
 			player->NotifyAnimationGraphImpl("SprintStop");
 		}
@@ -150,11 +243,117 @@ namespace
 		return a_a + ab * std::clamp(t, 0.0f, 1.0f);
 	}
 
-	// a_accumRateScale scales only the escalation terms (accumulation/pressure/vignette), not the base impulse.
-	void TriggerFlinch(const RE::NiPoint3& a_closestPoint, float a_intensity, bool a_isGrenade, float a_accumRateScale = 1.0f)
+	// Core impulse application from a local-space direction (x=right, z=forward); shared by the real
+	// projectile path and the simulate grids. See ARCHITECTURE.md#Flinch.
+	void ApplyFlinchImpulseFromDir(const RE::NiPoint3& a_dir, float a_intensity, bool a_isGrenade, float a_dt,
+	                                float a_accumRateScale, bool a_skipAccumulation, bool a_skipVignette,
+	                                bool a_skipCombatPressure, bool a_skipSprintInterrupt)
 	{
 		if (!Flinch::kEnabled) return;
 
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player) return;
+
+		const RE::NiPoint3& dir = a_dir;
+
+#ifdef GUNSAREHEAVY_OVERLAY
+		s_hasLastFlinch = true;
+		s_lastFlinchVector = dir;
+		s_lastFlinchIntensity = a_intensity;
+		s_lastFlinchDist = 0.f; // synthetic direction has no meaningful distance
+		s_lastFlinchIsGrenade = a_isGrenade;
+#endif
+
+		// Rotation: head turns toward the near-miss
+		// InertiaUpdate mapping: spring x=Pitch, y=Yaw, z=Roll
+		float pitchImpulse = -dir.z * kFlinchMaxRot * a_intensity;
+		float yawImpulse   = -dir.x * kFlinchMaxRot * a_intensity;
+		float rollImpulse  =  (dir.x * dir.z) * kFlinchMaxRot * 1.5f * a_intensity;
+
+		// Translation: body recoils away from the projectile path
+		// dir points toward the projectile, so negate for "away" direction
+		float transX = -dir.x * kFlinchMaxTrans * a_intensity;
+		float transZ = -dir.z * kFlinchMaxTrans * a_intensity;
+
+		// Weight (heavier = less flinch), Perception (higher = less flinch), Crouch (less flinch), Bracing (less flinch)
+		const bool anyImpulseSim = AnyImpulseScalingSim();
+		float flinchScale = Flinch::GetFlinchImpulseScale() * Flinch::GetFlinchImpulseMult();
+		const bool isCrouchingEff = kSimImpulseCrouchBonus || (!anyImpulseSim && player->stance == 1u);
+		if (isCrouchingEff) flinchScale *= (1.0f - kFlinchCrouchBonusFrac);
+		flinchScale *= (1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kFlinch));
+
+		pitchImpulse *= flinchScale;
+		yawImpulse   *= flinchScale;
+		rollImpulse  *= flinchScale;
+		transX       *= flinchScale;
+		transZ       *= flinchScale;
+
+		if (!a_skipSprintInterrupt) {
+			TriggerSprintInterrupt(a_intensity);  // raw intensity — physical force, not player resistance
+		}
+
+		if (a_isGrenade) {
+			pitchImpulse *= (1.0f + kGrenadeWhooshBonusFrac);
+			yawImpulse   *= (1.0f + kGrenadeWhooshBonusFrac);
+			rollImpulse  *= (1.0f + kGrenadeWhooshBonusFrac);
+			transX       *= (1.0f + kGrenadeWhooshBonusFrac);
+			transZ       *= (1.0f + kGrenadeWhooshBonusFrac);
+
+			const float adsMult = 1.0f - kGrenadeWhooshADSBonusFrac * s_grenadeADSBlend;
+			pitchImpulse *= adsMult;
+			yawImpulse   *= adsMult;
+			rollImpulse  *= adsMult;
+			transX       *= adsMult;
+			transZ       *= adsMult;
+		} else {
+			// Bullet/beam accumulation: first near-miss is soft, sustained suppression escalates.
+			float accumMult;
+			if (!a_skipAccumulation) {
+				const float fatigueFactor = FatigueSystem::GetControlFactor();
+				const float fatigueMult = 1.0f + kFlinchAccum_FatiguePenaltyFrac * (1.0f - fatigueFactor);
+				const float percMult = 1.0f - kFlinchAccum_PerceptionBonusFrac_Max * SpecialScaling::GetPerceptionLerp();
+				const float crouchMult = (player->stance == 1u) ? (1.0f - kFlinchAccum_CrouchBonusFrac) : 1.0f;
+				const float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - kFlinchAccum_PowerArmorBonusFrac) : 1.0f;
+				const float accumRiseMult = fatigueMult * percMult * crouchMult * powerArmorMult;
+#ifdef GUNSAREHEAVY_OVERLAY
+				s_accumRiseMult = accumRiseMult;
+#endif
+
+				s_flinchAccumulation = std::min(1.0f, s_flinchAccumulation + kFlinchAccumRisePerEvent * a_intensity * a_accumRateScale * accumRiseMult * a_dt);
+				accumMult = kFlinchAccumMinScale + (1.0f - kFlinchAccumMinScale) * std::pow(s_flinchAccumulation, kFlinchAccumCurve);
+			} else {
+				accumMult = 1.0f; // isolated preview: always shows the "maximum" shape
+			}
+			pitchImpulse *= accumMult;
+			yawImpulse   *= accumMult;
+			rollImpulse  *= accumMult;
+			transX       *= accumMult;
+			transZ       *= accumMult;
+		}
+
+		if (!a_skipCombatPressure) {
+			if (a_isGrenade) {
+				s_combatPressure = std::min(1.0f, s_combatPressure + kGrenadeCombatPressureRisePerEvent * a_intensity * a_dt);
+			} else {
+				s_combatPressure = std::min(1.0f, s_combatPressure + kCombatPressureRisePerEvent * a_intensity * a_accumRateScale * a_dt);
+			}
+		}
+
+		InertiaUpdate::ApplyImpulse(pitchImpulse, yawImpulse, rollImpulse, InertiaUpdate::SpringType::kFlinch_Rot);
+		InertiaUpdate::ApplyImpulse(transX, 0.0f, transZ, InertiaUpdate::SpringType::kFlinch_Trans);
+
+		if (!a_isGrenade && !a_skipVignette && s_vignetteIMOD && s_flinchAccumulation < 1.0f) {
+			using ApplyIMOD_t = void(*)(RE::TESImageSpaceModifier*, float, RE::NiAVObject*);
+			static REL::Relocation<ApplyIMOD_t> s_applyIMOD{ REL::ID(179769) };
+			const float vigScale = Flinch::GetFlinchVignetteMult();
+			s_applyIMOD(s_vignetteIMOD, s_flinchAccumulation * kFlinchVignetteStrength * vigScale, nullptr);
+		}
+	}
+
+	// Real projectile path: derives a local-space direction/intensity from an actual near-miss
+	// world point, then applies it exactly like a real event (no bypass flags set).
+	void TriggerFlinch(const RE::NiPoint3& a_closestPoint, float a_intensity, bool a_isGrenade, float a_dt, float a_accumRateScale = 1.0f)
+	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		if (!player) return;
 
@@ -172,87 +371,15 @@ namespace
 		RE::NiPoint3 dir = localToProj * (1.0f / dist);
 
 #ifdef GUNSAREHEAVY_OVERLAY
-		s_hasLastFlinch = true;
-		s_lastFlinchVector = dir;
-		s_lastFlinchIntensity = a_intensity;
-		s_lastFlinchDist = dist;
-		s_lastFlinchIsGrenade = a_isGrenade;
+		s_lastFlinchDist = dist; // overwritten by ApplyFlinchImpulseFromDir's 0.f otherwise
 #endif
 
-		// Rotation: head turns toward the near-miss
-		// InertiaUpdate mapping: spring x=Pitch, y=Yaw, z=Roll
-		float pitchImpulse = -dir.z * kFlinchMaxRot * a_intensity;
-		float yawImpulse   = -dir.x * kFlinchMaxRot * a_intensity;
-		float rollImpulse  =  (dir.x * dir.z) * kFlinchMaxRot * 1.5f * a_intensity;
+		ApplyFlinchImpulseFromDir(dir, a_intensity, a_isGrenade, a_dt, a_accumRateScale,
+			/*skipAccumulation=*/false, /*skipVignette=*/false, /*skipCombatPressure=*/false, /*skipSprintInterrupt=*/false);
 
-		// Translation: body recoils away from the projectile path
-		// dir points toward the projectile, so negate for "away" direction
-		float transX = -dir.x * kFlinchMaxTrans * a_intensity;
-		float transZ = -dir.z * kFlinchMaxTrans * a_intensity;
-
-		// Weight (heavier = less flinch), Perception (higher = less flinch), Crouch (less flinch), Bracing (less flinch)
-		float flinchScale = Flinch::GetFlinchImpulseScale() * Flinch::GetFlinchImpulseMult();
-		if (player->stance == 1u) flinchScale *= (1.0f - kFlinchCrouchBonusFrac);
-		flinchScale *= (1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kFlinch));
-
-		pitchImpulse *= flinchScale;
-		yawImpulse   *= flinchScale;
-		rollImpulse  *= flinchScale;
-		transX       *= flinchScale;
-		transZ       *= flinchScale;
-
-		TriggerSprintInterrupt(a_intensity);  // raw intensity — physical force, not player resistance
-
-		if (a_isGrenade) {
-			pitchImpulse *= (1.0f + kGrenadeWhooshBonusFrac);
-			yawImpulse   *= (1.0f + kGrenadeWhooshBonusFrac);
-			rollImpulse  *= (1.0f + kGrenadeWhooshBonusFrac);
-			transX       *= (1.0f + kGrenadeWhooshBonusFrac);
-			transZ       *= (1.0f + kGrenadeWhooshBonusFrac);
-
-			const float adsMult = 1.0f - kGrenadeWhooshADSBonusFrac * s_grenadeADSBlend;
-			pitchImpulse *= adsMult;
-			yawImpulse   *= adsMult;
-			rollImpulse  *= adsMult;
-			transX       *= adsMult;
-			transZ       *= adsMult;
-		} else {
-			// Bullet/beam accumulation: first near-miss is soft, sustained suppression escalates.
-			const float fK = FatigueSystem::GetControlFactor();
-			const float fatigueMult = 1.0f + kFlinchAccum_FatiguePenaltyFrac * (1.0f - fK);
-			const float percMult = 1.0f - kFlinchAccum_PerceptionBonusFrac_Max * SpecialScaling::GetPerceptionLerp();
-			const float crouchMult = (player->stance == 1u) ? (1.0f - kFlinchAccum_CrouchBonusFrac) : 1.0f;
-			const float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - kFlinchAccum_PowerArmorBonusFrac) : 1.0f;
-			const float accumRiseMult = fatigueMult * percMult * crouchMult * powerArmorMult;
 #ifdef GUNSAREHEAVY_OVERLAY
-			s_accumRiseMult = accumRiseMult;
+		s_lastFlinchDist = dist;
 #endif
-
-			s_flinchAccumulation = std::min(1.0f, s_flinchAccumulation + kFlinchAccumRisePerEvent * a_intensity * a_accumRateScale * accumRiseMult);
-			const float accumMult = kFlinchAccumMinScale + (1.0f - kFlinchAccumMinScale) * std::pow(s_flinchAccumulation, kFlinchAccumCurve);
-			pitchImpulse *= accumMult;
-			yawImpulse   *= accumMult;
-			rollImpulse  *= accumMult;
-			transX       *= accumMult;
-			transZ       *= accumMult;
-		}
-
-		if (a_isGrenade) {
-			s_combatPressure = std::min(1.0f, s_combatPressure + kGrenadeCombatPressureRisePerEvent * a_intensity);
-		} else {
-			s_combatPressure = std::min(1.0f, s_combatPressure + kCombatPressureRisePerEvent * a_intensity * a_accumRateScale);
-		}
-
-		InertiaUpdate::ApplyImpulse(pitchImpulse, yawImpulse, rollImpulse, InertiaUpdate::SpringType::kFlinch_Rot);
-		InertiaUpdate::ApplyImpulse(transX, 0.0f, transZ, InertiaUpdate::SpringType::kFlinch_Trans);
-
-		if (!a_isGrenade && s_vignetteIMOD && s_vignetteLevel < kFlinchVignetteMaxLevel) {
-			using ApplyIMOD_t = void(*)(RE::TESImageSpaceModifier*, float, RE::NiAVObject*);
-			static REL::Relocation<ApplyIMOD_t> s_applyIMOD{ REL::ID(179769) };
-			const float vigScale = Flinch::GetFlinchVignetteMult();
-			s_vignetteLevel = std::min(s_vignetteLevel + a_intensity * vigScale * a_accumRateScale, kFlinchVignetteMaxLevel);
-			s_applyIMOD(s_vignetteIMOD, a_intensity * kFlinchVignetteStrength * vigScale, nullptr);
-		}
 	}
 
 	void ProcessProjectile(RE::Projectile* a_proj, float a_dt)
@@ -415,10 +542,75 @@ namespace
 					}
 
 					if (!isGrenade || whooshScale > 0.0f) {
-						TriggerFlinch(firePoint, intensity, isGrenade, accumRateScale);
+						TriggerFlinch(firePoint, intensity, isGrenade, a_dt, accumRateScale);
 					}
 				}
 			}
+		}
+	}
+
+	// Core explosion impulse from a local-space direction pointing away from the blast; shared by the
+	// real explosion hook and the Explosions simulate grid.
+	void ApplyExplosionImpulseFromDir(const RE::NiPoint3& a_localDir, float a_intensity, bool a_skipAccumulation,
+	                                   bool a_skipVignette, bool a_skipCombatPressure, bool a_skipSprintInterrupt)
+	{
+		if (!Flinch::kEnabled) return;
+
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player) return;
+
+		const RE::NiPoint3& localDir = a_localDir;
+
+#ifdef GUNSAREHEAVY_OVERLAY
+		s_hasLastFlinch = true;
+		s_lastFlinchVector.x = -localDir.x;
+		s_lastFlinchVector.y = -localDir.y;
+		s_lastFlinchVector.z = -localDir.z;
+		s_lastFlinchIntensity = a_intensity;
+		s_lastFlinchIsGrenade = false;
+#endif
+
+		// localDir already points away from the blast, spring channel mapping: x=Pitch, y=Yaw, z=Roll.
+		float pitchImpulse =  localDir.z * kExplosionMaxRot * a_intensity;
+		float yawImpulse   =  -localDir.x * kExplosionMaxRot * a_intensity;
+		float rollImpulse = -(localDir.x * localDir.z) * kExplosionMaxRot * 1.5f * a_intensity;
+
+		float transX = localDir.x * kExplosionMaxTrans * a_intensity;
+		float transZ = localDir.z * kExplosionMaxTrans * a_intensity;
+
+		// Weight (heavier = less flinch), Perception (higher = less flinch), Crouch (less flinch), Bracing (less flinch)
+		const bool anyImpulseSim = AnyImpulseScalingSim();
+		float flinchScale = Flinch::GetFlinchImpulseScale() * Flinch::GetFlinchImpulseMult();
+		const bool isCrouchingEff = kSimImpulseCrouchBonus || (!anyImpulseSim && player->stance == 1u);
+		if (isCrouchingEff) flinchScale *= (1.0f - kFlinchCrouchBonusFrac);
+		flinchScale *= (1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kFlinch));
+
+		pitchImpulse *= flinchScale;
+		yawImpulse   *= flinchScale;
+		rollImpulse  *= flinchScale;
+		transX       *= flinchScale;
+		transZ       *= flinchScale;
+
+		if (!a_skipSprintInterrupt) {
+			TriggerSprintInterrupt(a_intensity);  // raw intensity — physical force, not player resistance
+		}
+
+		InertiaUpdate::ApplyImpulse(pitchImpulse, yawImpulse, rollImpulse, InertiaUpdate::SpringType::kExplosion_Rot);
+		InertiaUpdate::ApplyImpulse(transX, 0.0f, transZ,                  InertiaUpdate::SpringType::kExplosion_Trans);
+
+		if (!a_skipAccumulation) {
+			s_flinchAccumulation = std::min(1.0f, s_flinchAccumulation + kExplosionFlinchAccumRise * a_intensity);
+		}
+
+		if (!a_skipVignette && s_vignetteIMOD && s_flinchAccumulation < 1.0f) {
+			using ApplyIMOD_t = void(*)(RE::TESImageSpaceModifier*, float, RE::NiAVObject*);
+			static REL::Relocation<ApplyIMOD_t> s_applyIMOD{ REL::ID(179769) };
+			const float vigScale = Flinch::GetFlinchVignetteMult();
+			s_applyIMOD(s_vignetteIMOD, s_flinchAccumulation * kFlinchVignetteStrength * vigScale, nullptr);
+		}
+
+		if (!a_skipCombatPressure) {
+			s_combatPressure = std::min(1.0f, s_combatPressure + kCombatPressureLargeRise * a_intensity);
 		}
 	}
 
@@ -439,7 +631,7 @@ namespace
 		if (blastCenter.x == 0.0f && blastCenter.y == 0.0f && blastCenter.z == 0.0f) return;
 
 		float outerR  = a_expl->outerRadius;
-		float maxDist = std::max(outerR * kExplosionFlinchRadiusMult, kExplosionFlinchMinRadius);
+		float maxDist = std::max(outerR * kExplosionFlinchRadiusMult, static_cast<float>(kExplosionFlinchMinRadius));
 
 		float distSq = MathUtils::DistSq(eyePos, blastCenter);
 		float dist   = std::sqrt(distSq);
@@ -500,49 +692,15 @@ namespace
 		RE::NiPoint3 localDir = MathUtils::MatVecMul(invRot, toPlayer * (1.0f / toPlayerDist));
 
 #ifdef GUNSAREHEAVY_OVERLAY
-		s_hasLastFlinch = true;
-		s_lastFlinchVector.x = -localDir.x;
-		s_lastFlinchVector.y = -localDir.y;
-		s_lastFlinchVector.z = -localDir.z;
-		s_lastFlinchIntensity = intensity;
-		s_lastFlinchDist = dist;
-		s_lastFlinchIsGrenade = false;
+		s_lastFlinchDist = dist; // overwritten by ApplyExplosionImpulseFromDir's default otherwise
 #endif
 
-		// localDir already points away from the blast (unlike TriggerFlinch's dir), so no negation here.
-		// spring channel mapping: x=Pitch, y=Yaw, z=Roll (same as TriggerFlinch).
-		float pitchImpulse =  localDir.z * kExplosionMaxRot * intensity;
-		float yawImpulse   =  -localDir.x * kExplosionMaxRot * intensity;
-		float rollImpulse = -(localDir.x * localDir.z) * kExplosionMaxRot * 1.5f * intensity;
+		ApplyExplosionImpulseFromDir(localDir, intensity,
+			/*skipAccumulation=*/false, /*skipVignette=*/false, /*skipCombatPressure=*/false, /*skipSprintInterrupt=*/false);
 
-		float transX = localDir.x * kExplosionMaxTrans * intensity;
-		float transZ = localDir.z * kExplosionMaxTrans * intensity;
-
-		// Weight (heavier = less flinch), Perception (higher = less flinch), Crouch (less flinch), Bracing (less flinch)
-		float flinchScale = Flinch::GetFlinchImpulseScale() * Flinch::GetFlinchImpulseMult();
-		if (player->stance == 1u) flinchScale *= (1.0f - kFlinchCrouchBonusFrac);
-		flinchScale *= (1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kFlinch));
-
-		pitchImpulse *= flinchScale;
-		yawImpulse   *= flinchScale;
-		rollImpulse  *= flinchScale;
-		transX       *= flinchScale;
-		transZ       *= flinchScale;
-
-		TriggerSprintInterrupt(intensity);  // raw intensity — physical force, not player resistance
-
-		InertiaUpdate::ApplyImpulse(pitchImpulse, yawImpulse, rollImpulse, InertiaUpdate::SpringType::kExplosion_Rot);
-		InertiaUpdate::ApplyImpulse(transX, 0.0f, transZ,                  InertiaUpdate::SpringType::kExplosion_Trans);
-
-		if (s_vignetteIMOD && s_vignetteLevel < kFlinchVignetteMaxLevel) {
-			using ApplyIMOD_t = void(*)(RE::TESImageSpaceModifier*, float, RE::NiAVObject*);
-			static REL::Relocation<ApplyIMOD_t> s_applyIMOD{ REL::ID(179769) };
-			const float vigScale = Flinch::GetFlinchVignetteMult();
-			s_vignetteLevel = std::min(s_vignetteLevel + intensity * vigScale, kFlinchVignetteMaxLevel);
-			s_applyIMOD(s_vignetteIMOD, intensity * kFlinchVignetteStrength * vigScale, nullptr);
-		}
-
-		s_combatPressure = std::min(1.0f, s_combatPressure + kCombatPressureLargeRise * intensity);
+#ifdef GUNSAREHEAVY_OVERLAY
+		s_lastFlinchDist = dist;
+#endif
 	}
 
 	// ---- Hooks ----
@@ -593,31 +751,9 @@ namespace
 
 namespace Flinch
 {
-	float GetFlinchImpulseScale()
-	{
-		if (!kEnabled) return 1.0f;
-		const float weaponMult = 1.0f - kFlinchWeaponBonusFrac_Heavy * WeightScaling::GetWeaponWeightLerp();
-		const float armorMult  = 1.0f - kFlinchArmorBonusFrac_Heavy * WeightScaling::GetArmArmorWeightLerp();
-		return std::clamp(weaponMult * armorMult, SharedTuning::kMinScale, SharedTuning::kMaxScale);
-	}
-
-	float GetFlinchImpulseMult()
-	{
-		if (!kEnabled) return 1.0f;
-		float m = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kPerFlinchBonusFrac_Max * SpecialScaling::GetPerceptionLerp());
-		if (SpecialScaling::IsInPowerArmor()) m *= (1.0f - kPowerArmorFlinchBonusFrac);
-		return m;
-	}
-
-	float GetFlinchVignetteMult()
-	{
-		if (!kEnabled) return 1.0f;
-		float m = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kPerVignetteBonusFrac_Max * SpecialScaling::GetPerceptionLerp());
-		if (SpecialScaling::IsInPowerArmor()) m *= (1.0f - kPowerArmorFlinchBonusFrac);
-		return m;
-	}
-
-	void Install()
+	// Applies the Stiffness/Damping/Offset caps to InertiaUpdate's springs; called from Install() and
+	// from onChanged of the six tunables it reads, so the sliders are live.
+	void RefreshSpringParams()
 	{
 		InertiaUpdate::SpringParams rotParams;
 		rotParams.stiffness   = kFlinchStiffness;
@@ -633,17 +769,6 @@ namespace Flinch
 		transParams.maxSpeed    = 1000.0f;
 		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kFlinch_Trans, transParams);
 
-		constexpr std::uint32_t kUpdateImplIndex = 0xCF;
-
-		auto hook_vtable = [](REL::ID a_id, std::uint32_t a_index, void* a_hook, void** a_orig) {
-			REL::Relocation<std::uintptr_t> vtable{ a_id };
-			*a_orig = reinterpret_cast<void*>(vtable.write_vfunc(a_index, reinterpret_cast<std::uintptr_t>(a_hook)));
-		};
-
-		hook_vtable(REL::ID(1432029), kUpdateImplIndex, &MissileUpdate_Hook, reinterpret_cast<void**>(&g_origMissileUpdate));
-		hook_vtable(REL::ID(700255),  kUpdateImplIndex, &BeamUpdate_Hook,    reinterpret_cast<void**>(&g_origBeamUpdate));
-		hook_vtable(REL::ID(17672),   kUpdateImplIndex, &GrenadeUpdate_Hook, reinterpret_cast<void**>(&g_origGrenadeUpdate));
-
 		InertiaUpdate::SpringParams explosionRotParams;
 		explosionRotParams.stiffness   = kExplosionStiffness;
 		explosionRotParams.dampingMult = kExplosionDamping;
@@ -657,6 +782,103 @@ namespace Flinch
 		explosionTransParams.maxOffset   = kExplosionMaxTransOffset;
 		explosionTransParams.maxSpeed    = 1000.0f;
 		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kExplosion_Trans, explosionTransParams);
+	}
+
+	float GetFlinchImpulseScale()
+	{
+		if (!kEnabled) return 1.0f;
+		const bool anySim = AnyImpulseScalingSim();
+		const float weaponLerp = kSimImpulseWeaponBonus ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		const float armorLerp  = kSimImpulseArmorBonus  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		const float weaponMult = 1.0f - kFlinchWeaponBonusFrac_Heavy * weaponLerp;
+		const float armorMult  = 1.0f - kFlinchArmorBonusFrac_Heavy * armorLerp;
+		return std::clamp(weaponMult * armorMult, SharedTuning::kMinScale, SharedTuning::kMaxScale);
+	}
+
+	float GetFlinchImpulseMult()
+	{
+		if (!kEnabled) return 1.0f;
+		const bool anySim = AnyImpulseScalingSim();
+		const float perLerp = kSimImpulsePerBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetPerceptionLerp());
+		const bool inPowerArmor = kSimImpulsePowerArmorBonus || (!anySim && SpecialScaling::IsInPowerArmor());
+		float m = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kPerFlinchBonusFrac_Max * perLerp);
+		if (inPowerArmor) m *= (1.0f - kPowerArmorFlinchBonusFrac);
+		return m;
+	}
+
+	float GetFlinchVignetteMult()
+	{
+		if (!kEnabled) return 1.0f;
+		const bool anySim = AnyImpulseScalingSim();
+		const float perLerp = kSimImpulseVignettePerBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetPerceptionLerp());
+		const bool inPowerArmor = kSimImpulsePowerArmorBonus || (!anySim && SpecialScaling::IsInPowerArmor());
+		float m = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kPerVignetteBonusFrac_Max * perLerp);
+		if (inPowerArmor) m *= (1.0f - kPowerArmorFlinchBonusFrac);
+		return m;
+	}
+
+	void SimulateBallisticsDirection(int a_dirIndex)
+	{
+		if (a_dirIndex < 0 || a_dirIndex > 7) return;
+		StartDirFlyby(kDirectionVectors[a_dirIndex], /*isGrenade=*/false, kFlinchMaxDistance, kMissileSpeedRef,
+			/*skipAccumulation=*/true, /*skipVignette=*/true, /*skipCombatPressure=*/true, /*skipSprintInterrupt=*/true);
+	}
+
+	void SimulateExplosionDirection(int a_dirIndex)
+	{
+		if (a_dirIndex < 0 || a_dirIndex > 7) return;
+		// Explosions are a single instantaneous detonation in real gameplay, not something that
+		// flies by — kept as one instant impulse, unlike the other three grids.
+		ApplyExplosionImpulseFromDir(kDirectionVectors[a_dirIndex], 1.0f,
+			/*skipAccumulation=*/true, /*skipVignette=*/true, /*skipCombatPressure=*/true, /*skipSprintInterrupt=*/true);
+	}
+
+	void SimulateGrenadeWhooshDirection(int a_dirIndex)
+	{
+		if (a_dirIndex < 0 || a_dirIndex > 7) return;
+		StartDirFlyby(kDirectionVectors[a_dirIndex], /*isGrenade=*/true, kFlinchMaxDistance_Grenade, kGrenadeWhooshRefSpeed,
+			/*skipAccumulation=*/true, /*skipVignette=*/true, /*skipCombatPressure=*/true, /*skipSprintInterrupt=*/true);
+	}
+
+	void SimulateAccumulationDirection(int a_dirIndex)
+	{
+		if (a_dirIndex < 0 || a_dirIndex > 7) return;
+		// The one deliberate exception: real accumulation/combat pressure/sprint interrupt,
+		// only vignette suppressed. See ARCHITECTURE.md#Flinch.
+		StartDirFlyby(kDirectionVectors[a_dirIndex], /*isGrenade=*/false, kFlinchMaxDistance, kMissileSpeedRef,
+			/*skipAccumulation=*/false, /*skipVignette=*/true, /*skipCombatPressure=*/false, /*skipSprintInterrupt=*/false);
+	}
+
+	void SimulateVignettePulse()
+	{
+		if (!s_vignetteIMOD) return;
+		using ApplyIMOD_t = void(*)(RE::TESImageSpaceModifier*, float, RE::NiAVObject*);
+		static REL::Relocation<ApplyIMOD_t> s_applyIMOD{ REL::ID(179769) };
+		s_applyIMOD(s_vignetteIMOD, kFlinchVignetteStrength, nullptr);
+	}
+
+	void SimulateSprintInterruptBlock(float a_duration, bool a_isMax)
+	{
+		s_pendingSprintInterrupt = true;
+		s_pendingSprintInterruptDuration = a_duration;
+		s_pendingSprintInterruptTimer = 5.0f;
+		s_pendingSprintInterruptIsMax = a_isMax;
+	}
+
+	void Install()
+	{
+		RefreshSpringParams();
+
+		constexpr std::uint32_t kUpdateImplIndex = 0xCF;
+
+		auto hook_vtable = [](REL::ID a_id, std::uint32_t a_index, void* a_hook, void** a_orig) {
+			REL::Relocation<std::uintptr_t> vtable{ a_id };
+			*a_orig = reinterpret_cast<void*>(vtable.write_vfunc(a_index, reinterpret_cast<std::uintptr_t>(a_hook)));
+		};
+
+		hook_vtable(REL::ID(1432029), kUpdateImplIndex, &MissileUpdate_Hook, reinterpret_cast<void**>(&g_origMissileUpdate));
+		hook_vtable(REL::ID(700255),  kUpdateImplIndex, &BeamUpdate_Hook,    reinterpret_cast<void**>(&g_origBeamUpdate));
+		hook_vtable(REL::ID(17672),   kUpdateImplIndex, &GrenadeUpdate_Hook, reinterpret_cast<void**>(&g_origGrenadeUpdate));
 
 		constexpr std::uint32_t kExplosionInitIndex = 0xC6;
 		hook_vtable(REL::ID(1408942), kExplosionInitIndex, &ExplosionInit_Hook,      reinterpret_cast<void**>(&g_origExplosionInit));
@@ -673,7 +895,9 @@ namespace Flinch
 			}
 		}
 		if (s_vignetteIMOD) {
-			s_vignetteIMOD->data.duration = kFlinchVignetteDuration;
+			// Set once, not a GAHTunable: IMOD timing is asset-baked, so a slider wouldn't be live.
+			// See ARCHITECTURE.md#ViewmodelDoFShader.
+			s_vignetteIMOD->data.duration = 4.0f;
 		}
 	}
 
@@ -684,20 +908,19 @@ namespace Flinch
 
 	float GetVignetteLevel()
 	{
-		return kEnabled ? s_vignetteLevel : 0.0f;
+		if (!kEnabled) return 0.0f;
+		if (kSimMaxVignetteAlpha) return 1.0f;
+		return s_flinchAccumulation;
 	}
 
 	void Tick(float a_dt)
 	{
+		s_lastRealDt = a_dt > 1e-5f ? a_dt : s_lastRealDt;
+
 		if (!kEnabled) {
 			VignetteOverlay::UpdateAlpha(0.0f); // clears any stale level from before a runtime toggle-off
 			return;
 		}
-
-		if (s_vignetteLevel > 0.0f)
-			s_vignetteLevel = std::max(0.0f, s_vignetteLevel - a_dt / kFlinchVignetteDuration);
-
-		VignetteOverlay::UpdateAlpha(s_vignetteLevel);
 
 		{
 			const float blendTarget = RaiseSuppression::IsADSActive() ? 1.0f : 0.0f;
@@ -718,8 +941,27 @@ namespace Flinch
 			FidgetSound::TryTriggerSettleFidget(s_fidgetState, s_fidgetSpeed, kFidgetSettleSpeedThreshold);
 		}
 
+		// Proximity Brace's Simulate Flinch toggles: a maximum ballistic flinch every couple of seconds,
+		// cycling directions, so the brace reduction can be tuned against a live effect.
+		{
+			static float s_braceSimTimer = 0.0f;
+			static int   s_braceSimDir = 0;
+			if (ProximityBrace::IsSystemSimulated(ProximityBrace::SystemType::kFlinch)) {
+				s_braceSimTimer -= a_dt;
+				if (s_braceSimTimer <= 0.0f) {
+					SimulateBallisticsDirection(s_braceSimDir);
+					s_braceSimDir = (s_braceSimDir + 1) % 8;
+					s_braceSimTimer = 2.0f;
+				}
+			} else {
+				s_braceSimTimer = 0.0f;
+			}
+		}
+
 		if (s_flinchAccumulation > 0.0f)
 			s_flinchAccumulation = std::max(0.0f, s_flinchAccumulation - kFlinchAccumDecayRate * a_dt);
+
+		VignetteOverlay::UpdateAlpha(GetVignetteLevel());
 
 		if (s_combatPressure > 0.0f)
 			s_combatPressure = std::max(0.0f, s_combatPressure - kCombatPressureDecayRate * a_dt);
@@ -729,6 +971,22 @@ namespace Flinch
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			if (player) {
 				player->sprintToggled = false;
+			}
+		}
+
+		TickDirFlyby(a_dt);
+
+		if (s_pendingSprintInterrupt) {
+			s_pendingSprintInterruptTimer -= a_dt;
+			auto& btn = s_pendingSprintInterruptIsMax ? kSimSprintInterruptMax : kSimSprintInterruptMin;
+			if (s_pendingSprintInterruptTimer <= 0.0f) {
+				ApplySprintBlock(s_pendingSprintInterruptDuration);
+				s_pendingSprintInterrupt = false;
+				btn.ClearNotice();
+			} else {
+				char buf[64];
+				snprintf(buf, sizeof(buf), "Sprint will be blocked in %.1fs...", s_pendingSprintInterruptTimer);
+				btn.SetNotice(TunableRegistry::Severity::kInfo, buf);
 			}
 		}
 
@@ -773,7 +1031,7 @@ namespace Flinch
 	{
 		DebugData pd;
 		pd.combatPressure = s_combatPressure;
-		pd.vignetteLevel = s_vignetteLevel;
+		pd.vignetteLevel = GetVignetteLevel();
 		pd.flinchAccumulation = s_flinchAccumulation;
 		pd.sprintBlockTimer = s_sprintBlockTimer;
 		pd.accumRiseMult = s_accumRiseMult;

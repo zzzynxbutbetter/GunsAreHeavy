@@ -4,10 +4,8 @@
 #include "WaterRaise.h"
 #include "MathUtils.h"
 
-// ============================================================
-//  PitchLeveling — see ARCHITECTURE.md#PitchLeveling for the deadzone/ramp design, the
-//  kMinFollowFrac cap rationale, and why ADS/movement/fire suppress engagement entirely.
-// ============================================================
+// PitchLeveling: deadzone/ramp design, why ADS/movement/fire suppress engagement, and the simulate pair are in
+// ARCHITECTURE.md#PitchLeveling.
 
 namespace
 {
@@ -65,13 +63,29 @@ namespace PitchLeveling
         F4SE::log::info("PitchLeveling::Install - ready");
     }
 
+    // Turning either toggle on drives it true and its sibling false (the camera can't be pitched both ways);
+    // turning one off clears both. Direct .value writes never re-trigger onChanged.
+    void SyncSimMaxPitch(bool a_value, bool a_isUp)
+    {
+        kSimMaxPitchUp.value   = a_value && a_isUp;
+        kSimMaxPitchDown.value = a_value && !a_isUp;
+    }
+
     void Tick(float dt)
     {
         if (!kEnabled) return;
 
-        s_currentPitchRad = 0.0f;
-        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
-            s_currentPitchRad = player->data.angle.x;
+        const bool simActive = kSimMaxPitchUp || kSimMaxPitchDown;
+        if (simActive) {
+            // Preview: override the pitch, but keep ComputeTarget()'s suppression live. The toggles name the weapon
+            // correction direction, which counter-rotates the camera pitch, so "Up" uses a positive s_currentPitchRad.
+            const float sign = kSimMaxPitchUp ? 1.0f : -1.0f;
+            s_currentPitchRad = sign * MathUtils::DegToRad(kMaxPitchAngleDeg);
+        } else {
+            s_currentPitchRad = 0.0f;
+            if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+                s_currentPitchRad = player->data.angle.x;
+            }
         }
 
         bool suppressedADS      = false;
@@ -96,6 +110,8 @@ namespace PitchLeveling
             .suppressedMovement = suppressedMovement,
             .suppressedFire = suppressedFire,
             .suppressedWater = suppressedWater,
+            .simActive = simActive,
+            .simIsUp = kSimMaxPitchUp,
             .cameraPitchDeg = MathUtils::RadToDeg(s_currentPitchRad),
             .windowDeg = kPitchWindowDeg,
             .maxPitchDeg = kMaxPitchAngleDeg,

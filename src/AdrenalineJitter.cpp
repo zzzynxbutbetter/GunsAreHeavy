@@ -14,10 +14,8 @@
 
 namespace
 {
-	// HC_Adrenaline is a vanilla Fallout4.esm ActorValueInfo (0x0000080F). AdrenalineRedone.esp
-	// drives its value via quest script, so GetActorValue() gives the current rank directly with
-	// no event subscription needed; esp presence still gates the feature since the AV exists in
-	// every game regardless.
+	// HC_Adrenaline is a vanilla ActorValueInfo (0x0000080F) that AdrenalineRedone.esp drives via quest script, so
+	// GetActorValue() gives the rank directly; esp presence still gates the feature.
 	static constexpr std::uint32_t kAVFormID = 0x0000080Fu;
 
 	static bool                s_espFound{ false };
@@ -25,9 +23,8 @@ namespace
 
 	using namespace AdrenalineJitter;
 
-	static constexpr float kMaxRoll  = MathUtils::DegToRad(kMaxRollDeg);
-	static constexpr float kMaxPitch = MathUtils::DegToRad(kMaxPitchDeg);
-	static constexpr float kMaxYaw   = MathUtils::DegToRad(kMaxYawDeg);
+	// kMaxRollDeg/kMaxPitchDeg/kMaxYawDeg are runtime-tunable now, so these are computed fresh
+	// wherever needed (Tick(), GetDebugData()) instead of cached as file-scope constexpr.
 
 	static constexpr float kTwoPi = 6.28318530718f;
 	static float s_phase[3]{};
@@ -62,6 +59,16 @@ namespace
 		return static_cast<int>(player->GetActorValue(*s_adrenalineAV));
 	}
 
+	// kSimPerceptionRank previews fire suppression at a chosen Perception, like kSimRank does for rank.
+	// Read everywhere percLerp is used (Tick, OnFire, GetDebugData).
+	static float GetEffectivePerceptionLerp()
+	{
+		if (kSimPerceptionRank) {
+			return SpecialScaling::ComputeStatCurve(static_cast<float>(kSimPerceptionRankValue.value));
+		}
+		return SpecialScaling::GetPerceptionLerp();
+	}
+
 	// Shared by Tick() and GetDebugData() — see ARCHITECTURE.md#AdrenalineJitter.
 	struct AdrenAmpBreakdown
 	{
@@ -79,34 +86,75 @@ namespace
 		float ampScale = 0.f;
 	};
 
+	// Each `kSimX` toggle below forces its own factor to maximum effect for isolated preview,
+	// ignoring the corresponding live game-state input — see ARCHITECTURE.md#AdrenalineJitter.
 	static AdrenAmpBreakdown ComputeAdrenAmp(float weaponLerp, float armLerp, float percLerp, float armCond, float combatPressure)
 	{
+		// Ground-truth isolation: while any Scaling simulate toggle is on, every other factor reads neutral (0, or 1 for
+		// armCond/apRatio). Stacked toggles combine. See ARCHITECTURE.md#AdrenalineJitter.
+		const bool anyScalingSim = kSimWeaponWeightBonus || kSimArmArmorWeightBonus || kSimFatiguePenalty ||
+			kSimPerceptionBonus || kSimMovementSpeedPenalty || kSimCrouchBonus || kSimPowerArmorBonus ||
+			kSimArmConditionPenalty || kSimCombatPressureSuppressionBonus;
+
+		if (kSimWeaponWeightBonus) weaponLerp = 1.0f;
+		else if (anyScalingSim) weaponLerp = 0.0f;
+
+		if (kSimArmArmorWeightBonus) armLerp = 1.0f;
+		else if (anyScalingSim) armLerp = 0.0f;
+
+		if (kSimPerceptionBonus) percLerp = 1.0f;
+		else if (anyScalingSim) percLerp = 0.0f;
+
+		if (kSimArmConditionPenalty) armCond = 0.0f;
+		else if (anyScalingSim) armCond = 1.0f;
+
+		if (kSimCombatPressureSuppressionBonus) combatPressure = 1.0f;
+		else if (anyScalingSim) combatPressure = 0.0f;
+
+		const float speedFactor = kSimMovementSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+		const float crouchBlend = kSimCrouchBonus ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+		const bool  inPowerArmor = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+		const float apRatio = kSimFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetAPRatio());
+
 		AdrenAmpBreakdown b{};
-		b.rank = GetAdrenalineRank();
-		b.bell = BellCurve(b.rank, kPeakRank);
+		const bool simMax = kSimMaxJitter || ProximityBrace::IsSystemSimulated(ProximityBrace::SystemType::kJitter);
+		b.rank = simMax ? kPeakRank : (kSimRank ? kSimRankValue.value : GetAdrenalineRank());
+		b.bell = simMax ? 1.0f : BellCurve(b.rank, kPeakRank);
 		b.weightFactor = (1.0f - kWeaponWeightBonusFrac * weaponLerp) * (1.0f - kArmArmorWeightBonusFrac * armLerp);
-		b.movementFactor = 1.0f + MovementScaling::GetSpeedFactor() * kMovementSpeedPenaltyFrac;
+		b.movementFactor = 1.0f + speedFactor * kMovementSpeedPenaltyFrac;
 		b.percFactor = 1.0f - std::pow(percLerp, kPercCurveExp) * kPerceptionBonusFrac_Max;
-		b.crouchFactor = 1.0f - kCrouchBonusFrac * MovementScaling::GetCrouchBlend();
+		b.crouchFactor = 1.0f - kCrouchBonusFrac * crouchBlend;
 		b.braceMult = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kJitter);
-		b.powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f - kPowerArmorBonusFrac) : 1.0f;
+		b.powerArmorMult = inPowerArmor ? (1.0f - kPowerArmorBonusFrac) : 1.0f;
 		b.armCondMult = 1.0f + kArmConditionPenaltyFrac_Max * (1.0f - armCond);
 		b.combatPressureMult = 1.0f - kCombatPressureSuppressionFrac_Max * combatPressure;
-		b.fatigueMult = 1.0f + kFatiguePenaltyFrac_Max * (1.0f - FatigueSystem::GetStabilityFactor());
+		b.fatigueMult = 1.0f + kFatiguePenaltyFrac_Max * (1.0f - apRatio);
 		b.ampScale = b.bell * b.weightFactor * b.movementFactor * b.percFactor * b.crouchFactor * b.braceMult
 		           * b.powerArmorMult * b.armCondMult * b.combatPressureMult * b.fatigueMult;
 		return b;
 	}
 }
 
-// ============================================================
-//  Public API
-// ============================================================
+// Public API
+
+namespace
+{
+	// Page-level banner shown at the top of the "Adrenaline Jitter" pane in both menu frameworks —
+	// see ARCHITECTURE.md#AdrenalineJitter and ARCHITECTURE.md#TunableRegistry (Registry::SetPageStatus).
+	void ReportEspStatus(bool a_found, const char* a_text)
+	{
+		TunableRegistry::Registry::Get().SetPageStatus("Adrenaline Jitter",
+			a_found ? TunableRegistry::Severity::kInfo : TunableRegistry::Severity::kError, a_text);
+	}
+}
 
 void AdrenalineJitter::Install()
 {
 	auto* dh = RE::TESDataHandler::GetSingleton();
-	if (!dh) return;
+	if (!dh) {
+		ReportEspStatus(false, "Could not check for AdrenalineRedone.esp - Adrenaline Jitter cannot be active.");
+		return;
+	}
 
 	auto tryFind = [&](const RE::BSTArray<RE::TESFile*>& arr) {
 		for (auto* f : arr)
@@ -118,6 +166,7 @@ void AdrenalineJitter::Install()
 	if (!tryFind(dh->compiledFileCollection.files) &&
 	    !tryFind(dh->compiledFileCollection.smallFiles)) {
 		F4SE::log::info("AdrenalineJitter::Install - AdrenalineRedone.esp not found; jitter disabled");
+		ReportEspStatus(false, "AdrenalineRedone.esp not found - Adrenaline Jitter cannot be active.");
 		return;
 	}
 
@@ -128,14 +177,19 @@ void AdrenalineJitter::Install()
 
 	if (s_adrenalineAV) {
 		F4SE::log::info("AdrenalineJitter::Install - ready");
+		ReportEspStatus(true, "AdrenalineRedone.esp found - Adrenaline Jitter can be active.");
 	} else if (avForm) {
 		F4SE::log::warn("AdrenalineJitter::Install - form {:08X} is not ActorValueInfo (type={}); disabled",
 		                kAVFormID, static_cast<int>(avForm->GetFormType()));
 		s_espFound = false;
+		ReportEspStatus(false, "AdrenalineRedone.esp found, but its HC_Adrenaline record is invalid - "
+			"Adrenaline Jitter cannot be active.");
 	} else {
 		F4SE::log::warn("AdrenalineJitter::Install - HC_Adrenaline ({:08X}) not in form DB; disabled",
 		                kAVFormID);
 		s_espFound = false;
+		ReportEspStatus(false, "AdrenalineRedone.esp found, but HC_Adrenaline is missing - "
+			"Adrenaline Jitter cannot be active.");
 	}
 }
 
@@ -157,14 +211,15 @@ void AdrenalineJitter::Tick(float a_dt)
 	// — see ARCHITECTURE.md#AdrenalineJitter.
 	const float weaponLerp   = WeightScaling::GetWeaponWeightLerp();
 	const float armLerp      = WeightScaling::GetArmArmorWeightLerp();
-	const float percLerp     = SpecialScaling::GetPerceptionLerp();
+	const float percLerp     = GetEffectivePerceptionLerp();
 	const float armCond        = FatigueSystem::GetArmConditionFactor();
 	const float combatPressure = Flinch::GetCombatPressure();
 
-	// Gated on kEnabled here, not at the top of Tick, so the independent shiver contribution below
-	// still runs when adrenaline jitter alone is disabled.
+	// Gated on kEnabled here, not at the top of Tick, so the shiver contribution below still runs with adrenaline jitter off.
+	// Simulate toggles bypass kEnabled/esp/AV, and every Scaling toggle also enables kSimMaxJitter.
 	float adrenAmp = 0.0f;
-	if (kEnabled && s_espFound && s_adrenalineAV) {
+	if (kSimMaxJitter || kSimRank || ProximityBrace::IsSystemSimulated(ProximityBrace::SystemType::kJitter) ||
+		(kEnabled && s_espFound && s_adrenalineAV)) {
 		adrenAmp = ComputeAdrenAmp(weaponLerp, armLerp, percLerp, armCond, combatPressure).ampScale;
 	}
 
@@ -191,13 +246,18 @@ void AdrenalineJitter::Tick(float a_dt)
 
 	// Each channel's frequency is modulated by a slow secondary oscillator so the pattern never
 	// locks into a repeating cycle.
+	const float allFreqs[3]{ kRollFreq, kPitchFreq, kYawFreq };
+	const float modFreqs[3]{ kRollModRate, kPitchModRate, kYawModRate };
 	for (int i = 0; i < 3; ++i) {
-		s_modPhase[i] = std::fmod(s_modPhase[i] + kModFreqs[i] * kTwoPi * a_dt, kTwoPi);
-		const float instFreq = kAllFreqs[i] * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[i]));
+		s_modPhase[i] = std::fmod(s_modPhase[i] + modFreqs[i] * kTwoPi * a_dt, kTwoPi);
+		const float instFreq = allFreqs[i] * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[i]));
 		s_phase[i] = std::fmod(s_phase[i] + instFreq * kTwoPi * a_dt, kTwoPi);
 	}
 
 	// Rotation (3 DOF): cross-couple adjacent channels at 0.4x to break strict periodicity.
+	const float kMaxRoll  = MathUtils::DegToRad(kMaxRollDeg);
+	const float kMaxPitch = MathUtils::DegToRad(kMaxPitchDeg);
+	const float kMaxYaw   = MathUtils::DegToRad(kMaxYawDeg);
 	const float roll  = ampScale * kMaxRoll  * (std::sin(s_phase[0]) + 0.4f * std::sin(s_phase[2]));
 	const float pitch = ampScale * kMaxPitch * (std::sin(s_phase[1]) + 0.4f * std::sin(s_phase[0]));
 	const float yaw   = ampScale * kMaxYaw   * (std::sin(s_phase[2]) + 0.4f * std::sin(s_phase[1]));
@@ -216,9 +276,24 @@ void AdrenalineJitter::Reset()
 	s_fireSuppressDuration = 0.1f;
 }
 
+// Called from kFireSuppressMin/Max's onChanged to keep the pair from crossing. Direct .value write,
+// so the sibling's onChanged doesn't re-fire.
+void AdrenalineJitter::KeepFireSuppressMaxAboveMin()
+{
+	if (kFireSuppressMax.value < kFireSuppressMin.value) {
+		kFireSuppressMax.value = kFireSuppressMin.value;
+	}
+}
+void AdrenalineJitter::KeepFireSuppressMinBelowMax()
+{
+	if (kFireSuppressMin.value > kFireSuppressMax.value) {
+		kFireSuppressMin.value = kFireSuppressMax.value;
+	}
+}
+
 void AdrenalineJitter::OnFire()
 {
-	const float percLerp = SpecialScaling::GetPerceptionLerp();
+	const float percLerp = GetEffectivePerceptionLerp();
 	// 0.91473 = percLerp's curved value at PER 9 — see ARCHITECTURE.md#AdrenalineJitter.
 	const float suppressLerp = MathUtils::InverseLerp(0.0f, 0.91473f, percLerp);
 	const float duration = MathUtils::Lerp(kFireSuppressMin, kFireSuppressMax, suppressLerp);
@@ -237,7 +312,7 @@ AdrenalineJitter::DebugData AdrenalineJitter::GetDebugData()
 {
 	const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
 	const float armLerp = WeightScaling::GetArmArmorWeightLerp();
-	const float percLerp = SpecialScaling::GetPerceptionLerp();
+	const float percLerp = GetEffectivePerceptionLerp();
 	const float armCondition = FatigueSystem::GetArmConditionFactor();
 	const float combatPressure = Flinch::GetCombatPressure();
 
@@ -269,13 +344,16 @@ AdrenalineJitter::DebugData AdrenalineJitter::GetDebugData()
 		freqScale *= suppressMult;
 	}
 
+	const float kMaxRoll  = MathUtils::DegToRad(kMaxRollDeg);
+	const float kMaxPitch = MathUtils::DegToRad(kMaxPitchDeg);
+	const float kMaxYaw   = MathUtils::DegToRad(kMaxYawDeg);
 	const float roll  = ampScale * kMaxRoll  * (std::sin(s_phase[0]) + 0.4f * std::sin(s_phase[2]));
 	const float pitch = ampScale * kMaxPitch * (std::sin(s_phase[1]) + 0.4f * std::sin(s_phase[0]));
 	const float yaw   = ampScale * kMaxYaw   * (std::sin(s_phase[2]) + 0.4f * std::sin(s_phase[1]));
 
-	const float freq0 = kAllFreqs[0] * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[0]));
-	const float freq1 = kAllFreqs[1] * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[1]));
-	const float freq2 = kAllFreqs[2] * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[2]));
+	const float freq0 = kRollFreq  * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[0]));
+	const float freq1 = kPitchFreq * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[1]));
+	const float freq2 = kYawFreq   * freqScale * (1.0f + kFreqModDepth * std::sin(s_modPhase[2]));
 
 	return DebugData{
 		.espFound = s_espFound,

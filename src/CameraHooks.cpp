@@ -19,6 +19,7 @@
 #include "JumpImpulse.h"
 #include "LookInertia.h"
 #include "RaiseSuppression.h"
+#include "MotionLimits.h"
 #include "ClipSpeed.h"
 #include "TransitionTuning.h"
 #include "FovSmoothing.h"
@@ -421,9 +422,8 @@ namespace
 				}
 			}
 
-			// Orbits around the live Weapon node instead of the camera's own eye — see
-			// MathUtils::OrbitAroundPivot / InertiaUpdate::GetOrbitedRotation, and
-			// ARCHITECTURE.md#CameraHooks for why this is computed against origRot (pre-legacy).
+			// Orbits around the live Weapon node, not the camera's eye (see MathUtils::OrbitAroundPivot).
+			// See ARCHITECTURE.md#CameraHooks for why it uses origRot (pre-legacy).
 			RE::NiMatrix3 orbitedRot;
 			InertiaUpdate::GetOrbitedRotation(orbitedRot);
 
@@ -530,6 +530,8 @@ namespace
 	// Smoothed stance displacement, world space — read by ReloadADSHold's anchor-swap
 	// compensation. See ARCHITECTURE.md#CameraHooks.
 	static RE::NiPoint3  s_camStanceDispWorld{ 0.f, 0.f, 0.f };
+	static RE::NiPoint3  s_lastStanceDispWorld{ 0.f, 0.f, 0.f }; // previous frame's, for the jump checks
+	static bool          s_lastStanceDispValid = false;
 
 	// MatVecMul(R,v) is the INVERSE node-composition map (world direction -> parent frame) — not
 	// valid for composing a transform. See ARCHITECTURE.md#CameraHooks.
@@ -544,10 +546,8 @@ namespace
 		RE::NiMatrix3 rot;
 	};
 
-	// Pose of a_from in a_stopAt's LOCAL frame, composed from local transforms up the parent chain.
-	// Never reads world.* — carries our previous frame's proxy and UpdateWorldData doesn't
-	// propagate to descendants within this hook. a_override, when given, substitutes a_ovT/a_ovR
-	// for that node's live local — how STANCE COMPONENT ISOLATION's lean separation works.
+	// Pose of a_from in a_stopAt's local frame, composed up the parent chain; never reads world.* (stale within this hook).
+	// a_override substitutes a_ovT/a_ovR for that node's local, which is how the stance lean separation works.
 	NodePose ComposeUpTo(RE::NiAVObject* a_from, RE::NiAVObject* a_stopAt,
 		RE::NiAVObject* a_override = nullptr,
 		const RE::NiPoint3* a_ovT = nullptr, const RE::NiMatrix3* a_ovR = nullptr)
@@ -571,9 +571,8 @@ namespace
 		return p;
 	}
 
-	// Clears everything the stance negation learned from the live skeleton. The rest pose and the
-	// crouch vector are properties of the rig, so a rebuilt one must re-learn them before the
-	// negation may run again — otherwise it would drive the camera toward a pose from the old rig.
+	// Clears what the stance negation learned from the skeleton; a rebuilt rig must re-learn its rest pose and crouch
+	// vector before negation runs again.
 	void ResetStanceNegation()
 	{
 		s_stanceRestValid  = false;
@@ -828,9 +827,8 @@ namespace
 
 				s_smoothedLeanRollRad = s_currentLeanRollRad + smoothRot.z;
 
-				// The pivot term must follow the rotation actually applied, not the full one, or the
-				// camera swings ~120 units below the eye (the original lever-arm bug). Identity when
-				// the spring has relaxed.
+				// The pivot term must follow the rotation actually applied, or the camera swings ~120 units below the eye.
+				// Identity once the spring has relaxed.
 				const RE::NiMatrix3 easedRot = MathUtils::GetCameraRotationMatrix(smoothRot.x, smoothRot.y, smoothRot.z);
 
 				// Vertical must act along WORLD up, not the proxy's own Z — see ARCHITECTURE.md#CameraHooks.
@@ -885,6 +883,17 @@ namespace
 
 				RE::NiMatrix3 relRotMatrix = MathUtils::MatMul(weaponNode->world.rotate, MathUtils::MatTranspose(curCamRenderRot));
 
+				// This frame's change in the mod's own stance displacement (in relPosScreen's frame), added back by the trackers'
+				// jump checks so configurable stance motion can't trip them. See ARCHITECTURE.md#MotionRejectionLimits.
+				RE::NiPoint3 stanceDeltaScreen{ 0.f, 0.f, 0.f };
+				if (s_lastStanceDispValid) {
+					const RE::NiPoint3 dWorld = { s_camStanceDispWorld.x - s_lastStanceDispWorld.x, s_camStanceDispWorld.y - s_lastStanceDispWorld.y, s_camStanceDispWorld.z - s_lastStanceDispWorld.z };
+					const RE::NiPoint3 dGame = MathUtils::VecMatMul(dWorld, MathUtils::MatTranspose(curCamRenderRot));
+					stanceDeltaScreen = { dGame.z, dGame.x, dGame.y };
+				}
+				s_lastStanceDispWorld = s_camStanceDispWorld;
+				s_lastStanceDispValid = true;
+
 				const bool weaponReady = AnimEventHook::IsWeaponDrawn() && !AnimEventHook::IsMeleeEquipped();
 				const bool sprinting   = weaponReady && player->sprintToggled;
 
@@ -893,9 +902,8 @@ namespace
 				{
 					const bool ads = RaiseSuppression::IsADSActive();
 
-					// weaponReady doesn't mean the draw animation finished — defer to
-					// ClipSpeed's own Havok equip-clip timer instead (confirmed via telemetry: the arm
-					// keeps moving in power armor after the event fires).
+					// weaponReady doesn't mean the draw finished (the arm keeps moving in power armor), so defer to ClipSpeed's
+					// equip-clip timer.
 					if (weaponReady && !ads && !s_neutralWeaponRelRotValid && !ClipSpeed::IsDrawActive()) {
 						s_neutralWeaponRelRot = relRotMatrix;
 						s_neutralWeaponRelRotValid = true;
@@ -935,7 +943,7 @@ namespace
 					}
 				}
 
-				SprintTransition::Update(relPosScreen, relRotMatrix, sprinting, isAirborne, dt);
+				SprintTransition::Update(relPosScreen, relRotMatrix, sprinting, isAirborne, dt, stanceDeltaScreen);
 
 				// Stance displacement removed — see ReloadADSHold's ProjectCamDispToScreen.
 				const RE::NiPoint3 camStanceFree = {
@@ -947,13 +955,13 @@ namespace
 				// s_lastFrameRelPos/RelRotMatrix still hold LAST frame's pose (this frame's values
 				// aren't written until below) — what ReloadADSHold::CaptureExitPose needs.
 				if (ReloadADSHold::Update(relPosScreen, relRotMatrix, s_lastFrameRelPos, s_lastFrameRelRotMatrix,
-						camStanceFree, s_lastFrameCamPos, curCamRenderRot, dt)) {
+						camStanceFree, s_lastFrameCamPos, curCamRenderRot, dt, stanceDeltaScreen)) {
 					AnimEventHook::OnReloadHoldPlayerReleased();
 				}
 
 				CQBAiming::UpdateCamComp(camStanceFree, curCamRenderRot, RaiseSuppression::IsADSActive(), dt);
 
-				RelaxedLower::Update(relPosScreen, relRotMatrix, dt);
+				RelaxedLower::Update(relPosScreen, relRotMatrix, dt, stanceDeltaScreen);
 
 				const RE::NiPoint3 worldDownGame     = { 0.f, 0.f, -1.f };
 				const RE::NiPoint3 downInCamGame     = MathUtils::VecMatMul(worldDownGame, MathUtils::MatTranspose(curCamRenderRot));
@@ -986,7 +994,8 @@ namespace
 				s_adsFollowerDebug.outputSuppressed = s_adsFollowerDebug.pipboyFader < 0.999f;
 #endif
 
-				if (!SprintTransition::IsTracking() && !ReloadADSHold::IsActive() && !ReloadADSHold::IsLingering()) {
+				if (!SprintTransition::IsTracking() && !ReloadADSHold::IsActive() && !ReloadADSHold::IsLingering() &&
+					!ReloadADSHold::IsBypassingADSFollower()) {
 					if (CameraHooks::IsADSTracking() && !incapacitated) {
 						if (s_oldADSRelPos.x == FLT_MAX) {
 							// Reuses LAST frame's pose — see ARCHITECTURE.md#CameraHooks.
@@ -1011,10 +1020,11 @@ namespace
 						MathUtils::GetEulerAngles(relRot, relRotEuler.x, relRotEuler.y, relRotEuler.z);
 						const RE::NiPoint3 adsRotDelta = MathUtils::GetAngleDelta(relRotEuler, s_lastADSRelRotEuler);
 
-						const bool transOk = MathUtils::LenSq(adsDelta) < TransitionTuning::ADS::kTrackTeleportDistSq;
-						const bool rotOk = std::abs(adsRotDelta.x) < TransitionTuning::ADS::kRotSpikeThreshold &&
-						                    std::abs(adsRotDelta.y) < TransitionTuning::ADS::kRotSpikeThreshold &&
-						                    std::abs(adsRotDelta.z) < TransitionTuning::ADS::kRotSpikeThreshold;
+						const bool transOk = MathUtils::LenSq(RE::NiPoint3{ adsDelta.x + stanceDeltaScreen.x, adsDelta.y + stanceDeltaScreen.y, adsDelta.z + stanceDeltaScreen.z }) < MotionLimits::kTeleportDistSq;
+						const float adsRotLimit = MotionLimits::RotSpikeRad(MotionLimits::kAdsRotSpikeRad);
+						const bool rotOk = std::abs(adsRotDelta.x) < adsRotLimit &&
+						                    std::abs(adsRotDelta.y) < adsRotLimit &&
+						                    std::abs(adsRotDelta.z) < adsRotLimit;
 
 						if (transOk && rotOk) {
 							InertiaUpdate::AccumulateAnimationDelta(adsDelta, adsRotDelta, InertiaUpdate::SpringType::kADS);

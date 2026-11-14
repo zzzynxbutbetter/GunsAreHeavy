@@ -1,42 +1,269 @@
 #pragma once
 
-// ============================================================
-//  FatigueSystem — AP drain while ADS, sway oscillator, per-shot/per-jump AP cost, SPECIAL
-//  scaling, arm-armor weight penalty. See ARCHITECTURE.md#FatigueSystem.
-// ============================================================
+#include "TunableRegistry.h"
+
+// FatigueSystem: AP drain while ADS, sway input, per-shot/per-jump AP cost, SPECIAL scaling, arm-armor weight penalty.
+// See ARCHITECTURE.md#FatigueSystem.
 
 namespace FatigueSystem
 {
-	// kEnabled only gates AP-cost side effects (ADS drain/regen, jump AP cost) — the scaling
-	// factors below keep updating unconditionally so other modules never read a stale value.
-	inline bool kEnabled = true;
+	// Forward-declared for kSimTriggerJump's invoke; a thin wrapper over InputBlockHooks::RequestSyntheticJumpPress().
+	void TriggerSyntheticJump();
 
-	inline constexpr float kCrouchFatigueRateFrac = 0.50f; // AP drain AND regen run at 50% while crouched
+	// Tuning: see ARCHITECTURE.md#FatigueSystem.
 
-	// GetDrainScale returns the combined multiplier (weapon + total-armor weight penalties * END reduction).
-	inline constexpr float kDrainWeaponPenaltyFrac_Heavy = 0.10f; // +10% faster drain at max weapon weight
-	inline constexpr float kDrainArmorPenaltyFrac_Heavy  = 0.20f; // +20% faster drain at max total armor weight
-	inline constexpr float kEndDrainBonusFrac_Max        = 0.65f; // -65% AP drain at END 10
-	float GetDrainScale();
+	// Master switch. Gates only the AP-cost side effects (ADS drain/regen, jump cost); the scaling factors keep
+	// updating so other modules never read stale values. Also grays out the rest of the page.
+	inline TunableRegistry::GAHTunable<bool> kEnabled{{
+		.section = "Fatigue System", .group = "", .key = "Enabled", .label = "Enabled",
+		.description = "Master switch. When off, ADS AP drain/regen and jump AP cost stop applying, "
+			"and every other setting on this page (including Simulate toggles) is grayed out.",
+		.defaultValue = true,
+	}};
 
-	// ---- AP drain/regen while ADS ----
-	inline constexpr float kStationaryADSDrain = 0.0f; // AP/s base — always 0; freeze handled in DrainAP
-	inline constexpr float kMovementDrainRate  = 2.5f; // AP/s at reference run speed (standing)
+	// ADS: AP drain rate while aiming (behavior table in ARCHITECTURE.md#FatigueSystem). No standalone ADS
+	// simulate, since exercising it needs movement; each bonus/penalty has its own simulate toggle.
 
-	// ---- Jump scaling ----
-	inline constexpr float kBaseJumpAPCost = 5.0f; // AP cost at min weight / max stats
-	inline constexpr float kJumpHeightPenaltyFrac_Weight  = 0.50f; // jump height lost at max weight
-	inline constexpr float kJumpHeightPenaltyFrac_Fatigue = 0.60f; // ... at 0 AP
-	inline constexpr float kJumpHeightPenaltyFrac_Leg     = 0.80f; // ... at 0% leg health
-	inline constexpr float kJumpHeightFatigueCurveExp = 3.0f;  // convex fatigue-penalty curve
-	inline constexpr float kJumpHeightBonusFrac_Str   = 0.20f; // max jump height bonus at STR 10
-	inline constexpr float kJumpHeightBonusFrac_Speed = 0.50f; // max jump height bonus at reference speed
-	inline constexpr float kJumpHeightSpeedCurveExp   = 2.0f;  // convex speed-bonus curve
+	inline TunableRegistry::GAHTunable<float> kStationaryADSDrain{{
+		.section = "Fatigue System", .group = "ADS", .key = "StationaryADSDrain",
+		.label = "Stationary ADS AP Drain Rate",
+		.description = "AP drain rate to apply when stationary while in ADS",
+		.defaultValue = 0.0f, .min = 0.0f, .max = 10.0f,
+		.hardMin = 0.0f,
+	}};
+	inline TunableRegistry::GAHTunable<float> kMovementDrainRate{{
+		.section = "Fatigue System", .group = "ADS", .key = "MovementDrainRate",
+		.label = "Moving ADS AP Drain Rate",
+		.description = "AP drain rate to apply when moving at maximum movement speed while in ADS",
+		.defaultValue = 2.5f, .min = 0.0f, .max = 10.0f,
+		.hardMin = 0.0f,
+	}};
 
-	// ---- Fatigue curves ----
-	inline constexpr float kControlPenaltyFrac_Max       = 0.55f; // stiffness lost at 0 AP
-	inline constexpr float kSpringControlPenaltyFrac_Max = 0.80f; // muddier stiffness floor for ADS/Stance
-	inline constexpr float kStabilityOnsetCurveExp       = 1.25f; // base power for sway onset
+	inline TunableRegistry::GAHTunable<bool> kSimDrainWeaponPenalty{{
+		.section = "Fatigue System", .group = "ADS", .key = "SimDrainWeaponPenalty",
+		.label = "Simulate Weapon Weight Penalty",
+		.description = "Simulates maximum equipped weapon weight for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kDrainWeaponPenaltyFrac_Heavy{{
+		.section = "Fatigue System", .group = "ADS", .key = "DrainWeaponPenaltyFrac_Heavy",
+		.label = "Weapon Weight Penalty",
+		.description = "Percentage of AP drain rate increase at maximum equipped weapon weight "
+			"while in ADS",
+		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f,
+		.hardMin = -1.0f, // unguarded (1+frac*x) drain multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimDrainArmorPenalty{{
+		.section = "Fatigue System", .group = "ADS", .key = "SimDrainArmorPenalty",
+		.label = "Simulate Full Armor Weight Penalty",
+		.description = "Simulates maximum equipped full-body armor weight for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kDrainArmorPenaltyFrac_Heavy{{
+		.section = "Fatigue System", .group = "ADS", .key = "DrainArmorPenaltyFrac_Heavy",
+		.label = "Full Armor Weight Penalty",
+		.description = "Percentage of AP drain rate increase at maximum equipped full-body armor "
+			"weight while in ADS",
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
+		.hardMin = -1.0f, // unguarded (1+frac*x) drain multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimDrainEnduranceBonus{{
+		.section = "Fatigue System", .group = "ADS", .key = "SimDrainEnduranceBonus",
+		.label = "Simulate Endurance Bonus",
+		.description = "Simulates 10 Endurance for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kEndDrainBonusFrac_Max{{
+		.section = "Fatigue System", .group = "ADS", .key = "EndDrainBonusFrac_Max",
+		.label = "Endurance Bonus",
+		.description = "Percentage of AP drain rate reduction at 10 endurance while in ADS",
+		.defaultValue = 0.65f, .min = 0.01f, .max = 1.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimDrainCrouchBonus{{
+		.section = "Fatigue System", .group = "ADS", .key = "SimDrainCrouchBonus",
+		.label = "Simulate Crouch Bonus",
+		.description = "Simulates being crouched for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	// Also applied to stationary-ADS regen (see ARCHITECTURE.md#FatigueSystem); the simulate toggle above
+	// only isolates the drain formula.
+	inline TunableRegistry::GAHTunable<float> kCrouchFatigueRateFrac{{
+		.section = "Fatigue System", .group = "ADS", .key = "CrouchFatigueRateFrac",
+		.label = "Crouch Bonus",
+		.description = "Percentage of AP drain rate reduction while crouched and in ADS",
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, // used directly as a drain/regen multiplier, not a (1-frac) shape — keep non-negative
+		.inlineWithPrevious = true,
+	}};
+
+	// Feeds the Endurance term of the fatigue onset curve (SpecialScaling), not the ADS drain above.
+	inline TunableRegistry::GAHTunable<float> kEndCurveBonusFrac_Max{{
+		.section = "Fatigue System", .group = "ADS", .key = "EndCurveBonusFrac_Max",
+		.label = "Endurance Fatigue Onset Bonus",
+		.description = "Percentage by which the onset of fatigue sway is delayed at 10 Endurance",
+		.defaultValue = 0.35f, .min = 0.0f, .max = 1.0f,
+	}};
+
+	// ---- Jumping: per-jump AP cost + jump-height scaling ----
+
+	// Injects a real synthetic Jump press (InputBlockHooks::RequestSyntheticJumpPress) to preview the AP cost
+	// and jump height. See ARCHITECTURE.md#FatigueSystem.
+	inline TunableRegistry::GAHActionButton kSimTriggerJump{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimTriggerJump",
+		.label = "Trigger Jump",
+		.description = "Injects a real jump input to preview the AP cost and jump-height formula below.",
+		.invoke = [] { TriggerSyntheticJump(); },
+	}};
+
+	inline TunableRegistry::GAHTunable<float> kBaseJumpAPCost{{
+		.section = "Fatigue System", .group = "Jumping", .key = "BaseJumpAPCost",
+		.label = "Base Jumping AP Cost",
+		.description = "Base AP cost to apply on each jump",
+		.defaultValue = 5.0f, .min = 1.0f, .max = 100.0f,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpWeaponWeightPenalty{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpWeaponWeightPenalty",
+		.label = "Simulate Weapon Weight Penalty",
+		.description = "Simulates maximum equipped weapon weight for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightPenaltyFrac_Weapon{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightPenaltyFrac_Weapon",
+		.label = "Weapon Weight Jump Height Penalty",
+		.description = "Percentage of jump height reduction at maximum equipped weapon weight",
+		.defaultValue = 0.15f, .min = 0.01f, .max = 1.0f,
+		.hardMax = 1.0f, // unguarded (1-frac*x) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpArmorWeightPenalty{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpArmorWeightPenalty",
+		.label = "Simulate Full Armor Weight Penalty",
+		.description = "Simulates maximum equipped full-body armor weight for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightPenaltyFrac_Armor{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightPenaltyFrac_Armor",
+		.label = "Full Armor Weight Penalty",
+		.description = "Percentage of jump height reduction at maximum equipped full-body armor weight",
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.hardMax = 1.0f, // unguarded (1-frac*x) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpFatiguePenalty{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpFatiguePenalty",
+		.label = "Simulate Fatigue Penalty",
+		.description = "Simulates 0 AP for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightPenaltyFrac_Fatigue{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightPenaltyFrac_Fatigue",
+		.label = "Fatigue Penalty",
+		.description = "Percentage of jump height reduction at 0 AP",
+		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+		.hardMax = 1.0f, // unguarded (1-frac*x) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<float> kJumpHeightFatigueCurveExp{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightFatigueCurveExp",
+		.label = "Fatigue Curve Exponent",
+		.description = "Exponent to use on the curve for jump height as AP depletes. >1 makes jump "
+			"height more forgiving at moderate AP",
+		.defaultValue = 3.00f, .min = 0.01f, .max = 10.0f,
+		.hardMin = 0.0f, // pow(0, negative) = Inf — see ARCHITECTURE.md#TunableRegistry
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpStrBonus{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpStrBonus",
+		.label = "Simulate Strength Bonus",
+		.description = "Simulates 10 Strength for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightBonusFrac_Str{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightBonusFrac_Str",
+		.label = "Strength Bonus",
+		.description = "Percentage of jump height increase at 10 strength",
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
+		.hardMin = -1.0f, // unguarded (1+frac*x) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpSpeedBonus{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpSpeedBonus",
+		.label = "Simulate Movement Speed Bonus",
+		.description = "Simulates maximum movement speed for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightBonusFrac_Speed{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightBonusFrac_Speed",
+		.label = "Movement Speed Bonus",
+		.description = "Percentage of jump height increase at maximum move speed",
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.hardMin = -1.0f, // unguarded (1+frac*x) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<float> kJumpHeightSpeedCurveExp{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightSpeedCurveExp",
+		.label = "Movement Speed Curve Exponent",
+		.description = "Exponent to use on the curve for jump height as movement speed changes. "
+			">1 makes jump height more forgiving at lower movement speeds",
+		.defaultValue = 2.00f, .min = 0.01f, .max = 10.0f,
+		.hardMin = 0.0f, // pow(0, negative) = Inf — see ARCHITECTURE.md#TunableRegistry
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpPowerArmorBonus{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpPowerArmorBonus",
+		.label = "Simulate Power Armor Bonus",
+		.description = "Simulates wearing power armor for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightBonusFrac_PowerArmor{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightBonusFrac_PowerArmor",
+		.label = "Power Armor Bonus",
+		.description = "Percentage of jump height increase while using power armor",
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.hardMin = -1.0f, // unguarded bool-gated (1+frac) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpLegConditionPenalty{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpLegConditionPenalty",
+		.label = "Simulate Leg Limb Condition Penalty",
+		.description = "Simulates both legs fully crippled for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightPenaltyFrac_Leg{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightPenaltyFrac_Leg",
+		.label = "Leg Limb Condition Penalty",
+		.description = "Percentage of jump height reduction when both legs are crippled",
+		.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
+		.hardMax = 1.0f, // unguarded (1-frac*x) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimJumpCombatPressurePenalty{{
+		.section = "Fatigue System", .group = "Jumping", .key = "SimJumpCombatPressurePenalty",
+		.label = "Simulate Combat Pressure Penalty",
+		.description = "Simulates 100% Combat Pressure for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kJumpHeightPenaltyFrac_CombatPressure{{
+		.section = "Fatigue System", .group = "Jumping", .key = "JumpHeightPenaltyFrac_CombatPressure",
+		.label = "Combat Pressure Penalty",
+		.description = "Percentage of jump height reduction at 100% Combat Pressure",
+		.defaultValue = 0.20f, .min = 0.01f, .max = 1.0f,
+		.hardMax = 1.0f, // unguarded (1-frac*x) jump-height multiplier
+		.inlineWithPrevious = true,
+	}};
 
 	void Install(); // idempotent
 	void SetADS(bool a_active);
@@ -44,11 +271,14 @@ namespace FatigueSystem
 
 	[[nodiscard]] float GetAPRatio(); // [0,1], 0 = empty
 
-	[[nodiscard]] float GetControlFactor();       // [1.0 Fresh, 0.0 Exhausted] — general spring stiffness
-	[[nodiscard]] float GetSpringControlFactor(); // same, but more aggressive floor for ADS/Draw/Stance
-	[[nodiscard]] float GetStabilityFactor();     // consumed by FatigueOscillator/ProcRecoil
+	// [1.0 Fresh, 0.0 Exhausted] raw AP-depletion curve; each consumer applies its own penalty constant.
+	[[nodiscard]] float GetControlFactor();
 	[[nodiscard]] float GetArmConditionFactor();  // [0,1]
 	[[nodiscard]] float GetLegConditionFactor();  // [0,1]
+
+	// Combined AP drain multiplier (weapon + armor weight, Endurance), isolated by the ADS simulate toggles.
+	// Also feeds jump AP cost, so a simulated preview affects both. See ARCHITECTURE.md#FatigueSystem.
+	[[nodiscard]] float GetDrainScale();
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	struct DebugData
@@ -62,11 +292,11 @@ namespace FatigueSystem
 		float effectiveDrainRate = 0.f;
 		float vanillaRegenRate = 0.f;
 		float activeCrouchRegen = 0.f;
+		float drainScale = 1.f;      // GetDrainScale() — weapon/armor/Endurance, preview-able unconditionally
+		float crouchDrainMult = 1.f; // Crouch Bonus term, preview-able unconditionally
 
 		// Factors & Conditions
 		float controlFactor = 1.f;
-		float springControlFactor = 1.f;
-		float stabilityFactor = 1.f;
 		float armCondition = 1.f;
 		float legCondition = 1.f;
 
@@ -75,11 +305,14 @@ namespace FatigueSystem
 		float baseJumpHeight = -1.f;
 		float currentJumpHeight = -1.f;
 		float jumpCost = 0.f;
-		float weightMult = 1.f;
+		float weaponMult = 1.f;
+		float armorMult = 1.f;
 		float fatigueMult = 1.f;
 		float strMult = 1.f;
 		float speedMult = 1.f;
+		float powerArmorMult = 1.f;
 		float legMult = 1.f;
+		float combatPressureMult = 1.f;
 	};
 
 	DebugData GetDebugData();

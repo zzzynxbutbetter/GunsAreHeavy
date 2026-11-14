@@ -22,6 +22,10 @@ namespace RaycastUtils
 
     float CastDownRay(RE::TESObjectCELL* cell, const RE::NiPoint3& origin, float maxDist);
 
+    // World-space Z of the surface normal of the most recent cast's hit (0 if it missed, or if the
+    // engine left the normal unpopulated). +1 = floor-like, -1 = ceiling-like.
+    float GetLastHitNormalZ();
+
     // Raw hit fraction [0,1] between two points, 1.0f on miss — Flinch occlusion needs both fractions.
     float CastRayFraction(RE::TESObjectCELL* cell, const RE::NiPoint3& from, const RE::NiPoint3& to,
                           std::uint64_t excludeMask = 0);

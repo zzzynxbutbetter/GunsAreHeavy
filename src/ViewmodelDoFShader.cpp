@@ -13,10 +13,8 @@
 #include <fstream>
 #include <vector>
 
-// Near-field viewmodel DoF: depth-threshold mask + per-frame GPU min/max depth reduction + hex
-// bokeh blur (Prep -> CoC dilation -> MRT Vertical+Diagonal -> Rhombus composite), composited at
-// Present time against read-only captures diffed earlier the same frame (UI/HUD, scope reticle).
-// See ARCHITECTURE.md#ViewmodelDoFShader for full pipeline rationale and rejected-approach history.
+// Near-field viewmodel DoF: depth-threshold mask, GPU min/max depth reduction, hex bokeh blur, composited at Present against
+// earlier captures (UI/HUD, scope reticle). See ARCHITECTURE.md#ViewmodelDoFShader.
 
 namespace
 {
@@ -99,6 +97,9 @@ namespace
 	static bool  s_adsActive   = false;
 	static float s_adsElapsed  = 0.f;  // drives both the persistent ramp and the focus-pulse decay
 	static float s_fireElapsed = 0.f;  // time since last OnFire(); drives the fire-pulse decay
+	// Simulate ADS Entry button: a one-shot ramp-in/focus pulse on its own timer (no real ADS needed).
+	static bool  s_simEntryActive  = false;
+	static float s_simEntryElapsed = 0.f;
 	static std::chrono::steady_clock::time_point s_lastTickTime{};
 
 	// Min/max depth reduction shaders/cbuffer. PSMain_First classifies vs. the viewmodel/world
@@ -107,9 +108,8 @@ namespace
 	static ComPtr<ID3D11PixelShader> s_minMaxReducePS;
 	static ComPtr<ID3D11Buffer>      s_minMaxCB;
 
-	// Hexagonal bokeh blur pass shaders — see ARCHITECTURE.md#ViewmodelDoFShader for technique
-	// history. s_hexVerticalDiagonalPS is a single MRT pixel shader (VerticalDiagonalPS) writing
-	// two render targets at once.
+	// Hex bokeh blur pass shaders (see ARCHITECTURE.md#ViewmodelDoFShader). s_hexVerticalDiagonalPS is one MRT shader
+	// writing two render targets.
 	static ComPtr<ID3D11PixelShader> s_prepPS;
 	static ComPtr<ID3D11PixelShader> s_dilateHPS;
 	static ComPtr<ID3D11PixelShader> s_dilateVPS;
@@ -171,9 +171,8 @@ namespace
 	static std::vector<UINT>                             s_minMaxW, s_minMaxH;
 	static UINT                                          s_minMaxSourceW = 0, s_minMaxSourceH = 0;
 
-	// Hexagonal bokeh working textures (Prep, DilateH/V, Vertical+Diagonal MRT outputs). Full
-	// backbuffer resolution, fixed FLOAT format — alpha carries an unbounded pixel-radius value a
-	// UNORM format would clamp.
+	// Hex bokeh working textures at full backbuffer resolution in a FLOAT format: alpha holds an unbounded pixel radius
+	// that UNORM would clamp.
 	constexpr DXGI_FORMAT kHexBlurFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	static ComPtr<ID3D11Texture2D>          s_prepTex, s_dilateHTex, s_dilateVTex, s_hexVerticalTex, s_hexDiagonalTex;
 	static ComPtr<ID3D11RenderTargetView>   s_prepRTV, s_dilateHRTV, s_dilateVRTV, s_hexVerticalRTV, s_hexDiagonalRTV;
@@ -184,7 +183,7 @@ namespace
 	{
 		float params[4];        // x = rawDepthThreshold, y = blurStrength, z = blurRadiusUV, w = debug mode
 		float fadeParams[4];    // x = fadeWindowCenterFraction, y = fadeWindowWidthFraction, z = 1.0 if HUDMenuPre/Post captured this frame (else 0.0), w unused
-		float reticleParams[4]; // x = 1.0 if reticle diff-mask captured this frame; y = kReticleMaskPaddingPx; z = reticleRevealFraction (1=protected, 0=withdrawn); w unused
+		float reticleParams[4]; // x = 1.0 if reticle diff-mask captured this frame; y = kReticleMaskPaddingPx.value; z = reticleRevealFraction (1=protected, 0=withdrawn); w unused
 		float viewParams[4];    // x = viewport width px, y = viewport height px, zw = SceneDepth UV scale (FO4's native DRS ratio, (1,1) when inactive)
 	};
 
@@ -594,7 +593,7 @@ namespace
 	// "Reticle:0"), no structural validation needed (see ARCHITECTURE.md#ViewmodelDoFShader).
 	RE::NiAVObject* ResolveReticleNode()
 	{
-		if (!ViewmodelDoFShader::kEnabled) return nullptr;
+		if (!ViewmodelDoFShader::kEnabled.value) return nullptr;
 
 		auto* playerCam = RE::PlayerCamera::GetSingleton();
 		const bool inFirstPerson = playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson;
@@ -609,9 +608,8 @@ namespace
 		return nullptr;
 	}
 
-	// RE::BSGraphics::Buffer/TriShape — GPU-buffer-identity fields not exposed by vendored CommonLibF4.
-	// Offsets confirmed against DCCStudios/MagnaScopes' own fork — see ARCHITECTURE.md#ViewmodelDoFShader
-	// and the "Unwrapped-type shims" convention (top-level CLAUDE.md).
+	// BSGraphics::Buffer/TriShape GPU-buffer-identity fields, not in vendored CommonLibF4; offsets from MagnaScopes' fork.
+	// See ARCHITECTURE.md#ViewmodelDoFShader.
 	namespace BSGraphicsShim
 	{
 		// RE::BSGraphics::Buffer (size 0x50) — only the two fields this file needs are named.
@@ -683,10 +681,8 @@ namespace
 		}
 	}
 
-	// ID3D11DeviceContext::DrawIndexed — identifies the reticle's own draw call(s) by GPU vertex/
-	// index buffer identity (same technique DCCStudios/MagnaScopes uses for its STS reticle
-	// rescaling); replaced an earlier BSBatchRenderer::Draw hook that crashed twice and never
-	// correctly matched — see ARCHITECTURE.md#ViewmodelDoFShader.
+	// DrawIndexed: identifies the reticle's draw calls by GPU buffer identity, as MagnaScopes does; replaced a BSBatchRenderer::Draw
+	// hook that crashed. See ARCHITECTURE.md#ViewmodelDoFShader.
 	using FnDrawIndexed = void(__stdcall*)(ID3D11DeviceContext*, UINT, UINT, INT);
 	static FnDrawIndexed s_origDrawIndexed{ nullptr };
 	static bool          s_drawIndexedHooked{ false };
@@ -712,9 +708,7 @@ namespace
 				a_context->ClearRenderTargetView(a_blackRTV, black);
 				a_context->ClearRenderTargetView(a_whiteRTV, white);
 			}
-			// No depth-stencil bound: these draws have nothing else in the isolated buffer to
-			// occlude or be occluded by, and D3D11 skips depth/stencil testing entirely when no DSV
-			// is bound, regardless of the currently-set depth-stencil state.
+			// No depth-stencil bound: nothing else is in the isolated buffer, and D3D11 skips depth/stencil testing without a DSV.
 			ID3D11RenderTargetView* blackRTVs[1] = { a_blackRTV };
 			a_context->OMSetRenderTargets(1, blackRTVs, nullptr);
 			s_origDrawIndexed(a_context, a_indexCount, a_startIndexLocation, a_baseVertexLocation);
@@ -806,9 +800,8 @@ namespace
 		}
 	}
 
-	// MinHook inline patch, not a persistent vtable-slot overwrite — forced by a confirmed field
-	// failure where a vtable-slot write got silently reverted. See ARCHITECTURE.md#ViewmodelDoFShader
-	// ("RESOLVED SEPARATE BUG").
+	// MinHook inline patch, not a vtable-slot overwrite, since a slot write got silently reverted in the field.
+	// See ARCHITECTURE.md#ViewmodelDoFShader ("RESOLVED SEPARATE BUG").
 	void InstallDrawIndexedHook()
 	{
 		if (s_drawIndexedHooked || !s_context) return;
@@ -899,12 +892,11 @@ namespace
 	static ImageSpaceRenderMenusFn_t s_origImageSpaceRenderMenus{ nullptr };
 	static bool                      s_imageSpaceRenderMenusHooked{ false };
 
-	// Same before/after-diff principle as HookedDrawIndexed — first matching call captures "pre,"
-	// every call recaptures "post." Only reads via OMGetRenderTargets — never SetCurrentRenderTarget
-	// with an unvalidated index (crashed once before).
+	// Same before/after-diff principle as HookedDrawIndexed. Reads only via OMGetRenderTargets; an unvalidated
+	// SetCurrentRenderTarget index crashed once.
 	bool HookedImageSpaceRenderMenus(RE::UI* a_ui, RE::BSFixedString* a_name, bool a_showMenus)
 	{
-		if (!ViewmodelDoFShader::kEnabled || !s_deviceAttached || !s_context) {
+		if (!ViewmodelDoFShader::kEnabled.value || !s_deviceAttached || !s_context) {
 			return s_origImageSpaceRenderMenus(a_ui, a_name, a_showMenus);
 		}
 
@@ -1072,6 +1064,17 @@ namespace ViewmodelDoFShader
 		s_fireElapsed = 0.f;
 	}
 
+	bool IsPersistentDoFEnabled()
+	{
+		return kPersistentDoFEnabled.value;
+	}
+
+	void SimulateADSEntry()
+	{
+		s_simEntryActive  = true;
+		s_simEntryElapsed = 0.f;
+	}
+
 	void OnADSEnter()
 	{
 		// Idempotent against a redundant Enter (e.g. the crouch/stand spurious Exit/Enter round-trip
@@ -1110,9 +1113,8 @@ namespace ViewmodelDoFShader
 		dd.shadersFailed  = s_shadersFailed;
 		dd.lastShaderError = s_lastShaderError;
 #endif
-		// Must run unconditionally before any gate/early-return below — the timers need to keep
-		// decaying every real frame even if a gate (first-person, device) flickers, or
-		// fireFactor/focusFactor would freeze mid-decay instead of settling to 0.
+		// Must run before any gate below so the timers keep decaying even if a gate flickers, or fireFactor/focusFactor
+		// would freeze mid-decay.
 		const auto now = std::chrono::steady_clock::now();
 		float dt = 0.f;
 		if (s_lastTickTime.time_since_epoch().count() != 0) {
@@ -1120,9 +1122,13 @@ namespace ViewmodelDoFShader
 		}
 		s_lastTickTime = now;
 		if (s_adsActive) s_adsElapsed += dt;
+		if (s_simEntryActive) {
+			s_simEntryElapsed += dt;
+			if (s_simEntryElapsed >= kImpulseDecayDuration.value) s_simEntryActive = false;
+		}
 		s_fireElapsed += dt;
 
-		if (!kEnabled || !s_deviceAttached || !s_lastMainDSVTex) return;
+		if (!kEnabled.value || !s_deviceAttached || !s_lastMainDSVTex) return;
 
 		auto* playerCam = RE::PlayerCamera::GetSingleton();
 		const bool inFirstPerson = playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson;
@@ -1136,20 +1142,23 @@ namespace ViewmodelDoFShader
 
 		// s_adsActive (OnADSEnter/OnADSExit-tracked) drives ramp state, distinct from the `adsActive`
 		// local above (gate/debug display only). See ARCHITECTURE.md#ViewmodelDoFShader.
-		const bool  adsTransitioning = s_adsActive;
-		const float rampFactor  = adsTransitioning ? std::clamp(s_adsElapsed / kImpulseDecayDuration, 0.f, 1.f) : 0.f;
-		const float focusFactor = (adsTransitioning && kFocusPulseOnADSEntry) ? (1.f - rampFactor) : 0.f;
-		const float fireFactor  = std::clamp(1.f - s_fireElapsed / kImpulseDecayDuration, 0.f, 1.f);
+		const bool  simHold = kSimADSBlur.value && kPersistentDoFEnabled.value;
+		const bool  adsTransitioning = s_adsActive || s_simEntryActive || simHold;
+		const float rampElapsed = s_adsActive ? s_adsElapsed : s_simEntryElapsed;
+		const float decayDur    = kImpulseDecayDuration.value;
+		const float rampFactor  = simHold ? 1.f : (adsTransitioning ? std::clamp(rampElapsed / decayDur, 0.f, 1.f) : 0.f);
+		const float focusFactor = (adsTransitioning && kFocusPulseOnADSEntry.value) ? (1.f - rampFactor) : 0.f;
+		const float fireFactor  = std::clamp(1.f - s_fireElapsed / decayDur, 0.f, 1.f);
 
-		const bool  persistentActive = kPersistentDoFEnabled && adsTransitioning;
-		const float combatPressure = Flinch::GetCombatPressure();
-		const float pressureGrowth = persistentActive ? kCombatPressureBlurGrowth * combatPressure : 0.f;
-		const float effectiveRadius = kBlurRadiusUV * (1.f + pressureGrowth);
+		const bool  persistentActive = kPersistentDoFEnabled.value && adsTransitioning;
+		const float combatPressure = (kSimCombatPressure.value && kPersistentDoFEnabled.value) ? 1.f : Flinch::GetCombatPressure();
+		const float pressureGrowth = persistentActive ? kCombatPressureBlurGrowth.value * combatPressure : 0.f;
+		const float effectiveRadius = kBlurRadiusUV.value * (1.f + pressureGrowth);
 
 		// Fire/focus pulses are additive on the persistent strength, not multiplicative — see
 		// ARCHITECTURE.md#ViewmodelDoFShader for the bug history behind that choice.
-		const float persistentStrength = persistentActive ? kGlobalBlurStrength * rampFactor : 0.f;
-		const float effectiveStrength = persistentStrength + kFireImpulseStrength * fireFactor + kADSFocusImpulse * focusFactor;
+		const float persistentStrength = persistentActive ? kGlobalBlurStrength.value * rampFactor : 0.f;
+		const float effectiveStrength = persistentStrength + kFireImpulseStrength.value * fireFactor + kADSFocusImpulse.value * focusFactor;
 
 		// Persistent-only: pulls toward 1.0 the same way a fresh shot or ADS entry does.
 		const float combatPull = persistentActive ? combatPressure : 0.f;
@@ -1159,10 +1168,10 @@ namespace ViewmodelDoFShader
 		const float pull = (std::max)({ fireFactor, focusFactor, combatPull });
 
 		// Rack-focus transient: fade window's center snaps toward 1.0 on pull, decays back to baseline.
-		const float effectiveFadeWindowCenter = kFadeWindowCenterFraction + (1.f - kFadeWindowCenterFraction) * pull;
+		const float effectiveFadeWindowCenter = kFadeWindowCenterFraction.value + (1.f - kFadeWindowCenterFraction.value) * pull;
 
 		// "Give back" the reticle mask on the same pull — see kReticleRefocusEnabled.
-		const float reticleRevealFraction = kReticleRefocusEnabled ? (1.f - pull) : 1.f;
+		const float reticleRevealFraction = kReticleRefocusEnabled.value ? (1.f - pull) : 1.f;
 
 #ifdef GUNSAREHEAVY_OVERLAY
 		dd.persistentActive  = persistentActive;
@@ -1319,7 +1328,7 @@ namespace ViewmodelDoFShader
 		cbData.params[2] = effectiveRadius;
 		cbData.params[3] = static_cast<float>(kDebugVisualizeMode);
 		cbData.fadeParams[0] = effectiveFadeWindowCenter;
-		cbData.fadeParams[1] = kFadeWindowWidthFraction;
+		cbData.fadeParams[1] = kFadeWindowWidthFraction.value;
 		cbData.fadeParams[2] = hudMenuValid ? 1.f : 0.f; // see ViewmodelDoF.hlsl's HUDMenuTouched
 		cbData.fadeParams[3] = 0.f;
 		cbData.reticleParams[0] = reticleMaskValid ? 1.f : 0.f;

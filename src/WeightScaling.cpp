@@ -21,19 +21,9 @@ namespace
 
 	static int   s_frameCounter = 0;
 
-	static float s_cachedImpulseScale = 1.0f;
-
 	static float s_weaponWeightLerp = 0.f;
 	static float s_armArmorWeightLerp = 0.f;
 	static float s_totalArmorWeightLerp = 0.f;
-
-	float ComputeImpulseScale()
-	{
-		float weaponMult = 1.0f + SharedTuning::kImpulseWeaponPenaltyFrac_Heavy * s_weaponWeightLerp;
-		float armorMult = 1.0f + SharedTuning::kImpulseArmorPenaltyFrac_Heavy * s_armArmorWeightLerp;
-
-		return std::clamp(weaponMult * armorMult * SpecialScaling::GetInertiaImpulseMult(), SharedTuning::kMinScale, SharedTuning::kMaxScale);
-	}
 
 	// Excludes power-armor frame/plating pieces from the weight total (handled by the PA
 	// mechanic, not this scaling); non-PA items worn alongside the frame still count.
@@ -138,9 +128,33 @@ namespace
 		s_weaponWeightLerp = InverseLerp(SharedTuning::kWeaponWeightMin, SharedTuning::kWeaponWeightMax, s_weaponWeight);
 		s_armArmorWeightLerp = InverseLerp(SharedTuning::kArmArmorWeightMin, SharedTuning::kArmArmorWeightMax, s_armArmorWeight);
 		s_totalArmorWeightLerp = InverseLerp(SharedTuning::kTotalArmorWeightMin, SharedTuning::kTotalArmorWeightMax, s_totalArmorWeight);
-
-		s_cachedImpulseScale = ComputeImpulseScale();
 	}
+}
+
+// A min/max pair can't cross: the slider just moved drags its partner along.
+namespace
+{
+	void ClampPair(TunableRegistry::GAHTunable<float>& a_min, TunableRegistry::GAHTunable<float>& a_max, bool a_minChanged)
+	{
+		if (a_min.value <= a_max.value) return;
+		if (a_minChanged) a_max.value = a_min.value;
+		else              a_min.value = a_max.value;
+	}
+}
+
+void SharedTuning::ClampWeaponWeights(bool a_minChanged)
+{
+	ClampPair(kWeaponWeightMin, kWeaponWeightMax, a_minChanged);
+}
+
+void SharedTuning::ClampArmArmorWeights(bool a_minChanged)
+{
+	ClampPair(kArmArmorWeightMin, kArmArmorWeightMax, a_minChanged);
+}
+
+void SharedTuning::ClampTotalArmorWeights(bool a_minChanged)
+{
+	ClampPair(kTotalArmorWeightMin, kTotalArmorWeightMax, a_minChanged);
 }
 
 void WeightScaling::Install()
@@ -162,8 +176,6 @@ void WeightScaling::ForceRefresh()
 	RefreshCache();
 }
 
-float WeightScaling::GetImpulseScale()        { return s_cachedImpulseScale; }
-
 float WeightScaling::GetWeaponWeightLerp()     { return s_weaponWeightLerp; }
 float WeightScaling::GetArmArmorWeightLerp()   { return s_armArmorWeightLerp; }
 float WeightScaling::GetTotalArmorWeightLerp() { return s_totalArmorWeightLerp; }
@@ -180,17 +192,12 @@ WeightScaling::DebugData WeightScaling::GetDebugData()
 	dd.armArmorWeightLerp = s_armArmorWeightLerp;
 	dd.totalArmorWeightLerp = s_totalArmorWeightLerp;
 
-	dd.impulseScale = s_cachedImpulseScale;
-
 	dd.weaponWeightMin = SharedTuning::kWeaponWeightMin;
 	dd.weaponWeightMax = SharedTuning::kWeaponWeightMax;
 	dd.armArmorWeightMin = SharedTuning::kArmArmorWeightMin;
 	dd.armArmorWeightMax = SharedTuning::kArmArmorWeightMax;
 	dd.totalArmorWeightMin = SharedTuning::kTotalArmorWeightMin;
 	dd.totalArmorWeightMax = SharedTuning::kTotalArmorWeightMax;
-
-	dd.impulseWeaponPenaltyFrac_Heavy = SharedTuning::kImpulseWeaponPenaltyFrac_Heavy;
-	dd.impulseArmorPenaltyFrac_Heavy = SharedTuning::kImpulseArmorPenaltyFrac_Heavy;
 
 	return dd;
 }

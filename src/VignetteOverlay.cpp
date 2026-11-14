@@ -14,9 +14,8 @@ namespace
 	static float                   s_lastAppliedAlpha = 0.f;
 	static bool                    s_nodeLookupFailed = false;
 
-	// ReferenceEffect::InstantiateTransientHitEffect<BGSArtObject/TESEffectShader, ...> — what
-	// VisualEffect.Play() dispatches to. Args mirror the decompiled dispatcher exactly — see
-	// ARCHITECTURE.md#VignetteOverlay.
+	// ReferenceEffect::InstantiateTransientHitEffect<BGSArtObject/TESEffectShader, ...>, what VisualEffect.Play() dispatches to;
+	// args mirror the decompiled dispatcher. See ARCHITECTURE.md#VignetteOverlay.
 	using InstantiateArt_t    = void*(*)(RE::TESObjectREFR*, RE::BGSArtObject*, float, RE::TESObjectREFR*, bool, bool, RE::NiAVObject*, bool);
 	using InstantiateShader_t = void*(*)(RE::TESObjectREFR*, RE::TESEffectShader*, float, RE::TESObjectREFR*, bool, bool, RE::NiAVObject*, bool);
 	static REL::Relocation<InstantiateArt_t>    s_instantiateArt{ REL::ID(357908) };
@@ -124,7 +123,7 @@ void VignetteOverlay::UpdateAlpha(float a_level)
 {
 #ifdef GUNSAREHEAVY_OVERLAY
 	if (kDebugForceMaxVisible)
-		a_level = Flinch::kFlinchVignetteMaxLevel;
+		a_level = 1.0f;
 #endif
 
 	if (!s_played)
@@ -161,8 +160,8 @@ void VignetteOverlay::UpdateAlpha(float a_level)
 	}
 
 	// Deliberately does NOT reset s_shaderProp when alpha decays to 0 — see ARCHITECTURE.md#VignetteOverlay.
-	const float raw   = a_level / Flinch::kFlinchVignetteMaxLevel;
-	const float alpha = std::max(raw, 0.f) * kVignetteOverdriveGain;
+	// a_level is already Flinch's [0,1] accumulation — no separate normalization needed here.
+	const float alpha = std::max(a_level, 0.f) * Flinch::kVignetteOverdriveAlpha;
 	s_shaderProp->SetMaterialAlpha(alpha);
 	s_lastAppliedAlpha = alpha;
 }

@@ -205,11 +205,8 @@ namespace
                 dl->AddCircleFilled(fwdPx, 4.f, IM_COL32(80, 220, 80, 180));
         }
 
-        // Orange dot: applies deviationRotate directly to the render camera's own local axes
-        // (node frame X=Fwd/Y=Up/Z=Right) rather than composing onto player->data.angle and
-        // reprojecting — keeps it consistent with the render-relative white/green dots in
-        // Bodycam mode too, where the render camera diverges from data.angle. Display-only; does
-        // not affect FireDeviationHook's real ballistics.
+        // Orange dot: applies deviationRotate to the render camera's own axes (X=Fwd/Y=Up/Z=Right), so it matches the white/green
+        // dots in Bodycam mode. Display-only; no effect on FireDeviationHook's ballistics.
         {
             RE::NiMatrix3 deviationRotate;
             InertiaUpdate::GetTotalDeviationMatrix(deviationRotate);
@@ -422,9 +419,8 @@ namespace
         }
     }
 
-    // ── WetShiver fake-interior (acoustic-space) volumes ──────────────────────
-    // Draws the actual trigger volume WetShiver tests for shelter, as a pink wireframe (hot pink
-    // when the player is inside it). Box = 12 edges of the oriented box; sphere = 3 world-axis rings.
+    // WetShiver shelter volumes: the trigger volume tested for shelter, as a pink wireframe (hot pink when inside).
+    // Box = 12 edges of the oriented box; sphere = 3 world-axis rings.
     void DrawWetShiverVolumes()
     {
         const auto& vols = WetShiver::GetShelterVolumes();
@@ -775,7 +771,7 @@ namespace
 
             // ── Jump Impulse ──────────────────────────────────────────────────
             if (s_selectedSystemIndex == 12) {
-                ImGui::Checkbox("Jump Impulse Enabled", &JumpImpulse::kEnabled);
+                ImGui::Checkbox("Jump Impulse Enabled", &JumpImpulse::kEnabled.value);
                 ImGui::Separator();
 
                 const auto jmp = JumpImpulse::GetDebugData();
@@ -850,7 +846,7 @@ namespace
 
             // ── Procedural Recoil ──────────────────────────────────────────────
             if (s_selectedSystemIndex == 17) {
-                ImGui::Checkbox("Procedural Recoil Enabled", &ProcRecoil::kEnabled);
+                ImGui::Checkbox("Procedural Recoil Enabled", &ProcRecoil::kEnabled.value);
                 ImGui::Separator();
 
                 const auto pr = ProcRecoil::GetDebugData();
@@ -868,12 +864,8 @@ namespace
                 recoilTransZHist[recoilHistoryIdx] = inert.recoilTrans.offset.z;
                 recoilHistoryIdx = (recoilHistoryIdx + 1) % 128;
 
-                // ── Section 1: Recoil Spring Debug ──
-                // NOTE: this spring no longer drives screen-space translation — its offset is read
-                // directly as a rotation drive by InertiaUpdate::ComputeOrbitedRotationNoJitter
-                // (×-0.015 to radians), using the same channel convention as kFlinch_Rot/
-                // kExplosion_Rot: x=Pitch, y=Yaw, z=Roll (unused here). Values below are raw spring
-                // units, not game-unit displacement.
+                // Section 1: Recoil Spring Debug. The spring is read as a rotation drive by ComputeOrbitedRotationNoJitter
+                // (x=Pitch, y=Yaw, z=Roll unused); values are raw spring units.
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Recoil Spring Physics (kRecoil_Rot, x=Pitch/y=Yaw):");
                 ImGui::Text("  Base Stiffness (K): %.1f | Damping (zeta): %.2f", inert.recoilRot.stiffness, inert.recoilRot.dampingMult);
                 ImGui::Text("  Effective K Mult:  %.3fx", inert.recoilScale.kScale);
@@ -1006,10 +998,8 @@ namespace
                 ImGui::Separator();
                 ImGui::Spacing();
 
-                // ── Section 2.5: Attachment-Based Recoil Scaling ──
-                // Raw AimModel deltas the equipped instance's patched BGSAimModel carries vs. the
-                // base form's — mirrors WeightScaling's "Raw Weight Inputs" section so this scaling
-                // mechanic is inspectable the same way weight/armor scaling is.
+                // Section 2.5: Attachment-Based Recoil Scaling. Raw AimModel deltas of the equipped instance vs. the base form,
+                // like WeightScaling's "Raw Weight Inputs".
                 {
                     const auto ad = AttachmentScaling::GetDebugData();
                     ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Attachment Recoil Scaling (Equipped Instance vs. Base AimModel):");
@@ -1081,11 +1071,8 @@ namespace
                     draw_list->AddLine(ImVec2(scatter_pos.x, center.y), ImVec2(scatter_pos.x + scatter_size.x, center.y), IM_COL32(50, 50, 50, 255), 1.0f);
                     draw_list->AddLine(ImVec2(center.x, scatter_pos.y), ImVec2(center.x, scatter_pos.y + scatter_size.y), IM_COL32(50, 50, 50, 255), 1.0f);
 
-                    // Auto-scale to the largest magnitude actually present in the visible history,
-                    // so shots stay distinguishable relative to each other instead of a fixed range
-                    // (previously 35.0f, tuned for the old kMaxKickX/Z=14/20 translation impulses —
-                    // kMaxKickYaw/Pitch are 250/400 now, so every shot used to clamp to the edge).
-                    // Floor avoids a degenerate/div-by-zero scale when no shots are in the buffer yet.
+                    // Auto-scale to the largest magnitude in the visible history so shots stay distinguishable; the floor avoids a
+                    // divide-by-zero when no shots are buffered.
                     float max_impulse_range = 1.f;
                     for (const auto& s : pr.shotHistory) {
                         // Parenthesized to dodge the Windows.h max() macro (this file pulls in
@@ -1151,7 +1138,7 @@ namespace
 
             // ── Adrenaline Jitter ────────────────────────────────────────────
             if (s_selectedSystemIndex == 0) {
-                ImGui::Checkbox("Adrenaline Jitter Enabled", &AdrenalineJitter::kEnabled);
+                ImGui::Checkbox("Adrenaline Jitter Enabled", &AdrenalineJitter::kEnabled.value);
                 ImGui::Separator();
 
                 const auto aj = AdrenalineJitter::GetDebugData();
@@ -1287,9 +1274,8 @@ namespace
                     ImGui::PlotLines(name, temp, 128, 0, nullptr, -maxVal, maxVal, ImVec2(-1, 35));
                 };
 
-                // Displayed max / plot bounds track the real kMaxRoll/Pitch/Yaw constants (via
-                // DebugData) instead of a hardcoded duplicate; 1.2x headroom preserves the original
-                // margin above the base amplitude (actual displacement is further scaled by ampScale).
+                // Displayed max and plot bounds track the real max roll/pitch/yaw (via DebugData), with 1.2x headroom;
+                // actual displacement is further scaled by ampScale.
                 const float ajRadToDeg = MathUtils::RAD_TO_DEG;
                 ImGui::Text("Roll Displacement (Max: ±%.3f°) | Freq: %.3f Hz (Period: %.2fs)", aj.maxRoll * ajRadToDeg, aj.rollFreq, 1.f / aj.rollFreq);
                 PlotTimeline("##JitterRoll", jitterHistRoll, jitterHistIdx, aj.maxRoll * ajRadToDeg * 1.2f);
@@ -1302,9 +1288,9 @@ namespace
 
             // ── Proximity Lower ──────────────────────────────────────────────
             if (s_selectedSystemIndex == 19) {
-                ImGui::Checkbox("Proximity Lower Enabled", &ProximityLower::kEnabled);
+                ImGui::Checkbox("Proximity Lower Enabled", &ProximityLower::kEnabled.value);
                 ImGui::TextDisabled("  Also controls LoweringBlock's vanilla-lowering suppression (mirrors this toggle)");
-                ImGui::Checkbox("Use Pistol-Specific Pose", &ProximityLower::kUsePistolPose);
+                ImGui::Checkbox("Use Pistol-Specific Pose", &ProximityLower::kUsePistolPose.value);
                 ImGui::Separator();
 
                 const auto pd = ProximityLower::GetDebugData();
@@ -1354,6 +1340,8 @@ namespace
                     ImGui::TextDisabled("  Hit Distance:  No Hit");
                     ImGui::Text("  Target Factor: 0.000");
                 }
+                ImGui::Text("  Hit normal Z: %.2f%s", pd.ray.hitNormalZ,
+                    pd.ray.flatSurfaceRejected ? "  (flat surface dropped)" : "");
                 ImGui::Text("  Ground/Water Excluded: "); ImGui::SameLine();
                 if (pd.ray.groundWaterExcluded) {
                     ImGui::TextColored(ImVec4(0.2f, 0.6f, 1.0f, 1.0f), "Yes (WaterRaise active)");
@@ -1439,9 +1427,8 @@ namespace
                     ImGui::ProgressBar(norm, ImVec2(-1.f, 15.f), buf);
                 };
 
-                // Real applied value = lowerFactor * maxXxx (matches ProximityLower::GetNodeContribution
-                // exactly), scaled against the live constants (via DebugData) instead of a hardcoded
-                // duplicate that can drift out of sync with the source.
+                // Real applied value = lowerFactor * maxXxx (as in ProximityLower::GetNodeContribution), scaled against the
+                // live constants via DebugData.
                 const float pdRadToDeg = MathUtils::RAD_TO_DEG;
                 DrawDeflectionBarLocal("Trans X (Lateral Shift) ", pd.lowerFactor * pd.maxTranslateX, std::abs(pd.maxTranslateX));
                 DrawDeflectionBarLocal("Trans Y (Depth Shift)   ", pd.lowerFactor * pd.maxTranslateY, std::abs(pd.maxTranslateY));
@@ -1463,7 +1450,7 @@ namespace
 
             // ── Proximity Brace ──────────────────────────────────────────────
             if (s_selectedSystemIndex == 18) {
-                ImGui::Checkbox("Proximity Brace Enabled", &ProximityBrace::kEnabled);
+                ImGui::Checkbox("Proximity Brace Enabled", &ProximityBrace::kEnabled.value);
                 ImGui::Separator();
 
                 const auto pb = ProximityBrace::GetDebugData();
@@ -1682,7 +1669,7 @@ namespace
 
             // ── Relaxed Lower ────────────────────────────────────────────────
             if (s_selectedSystemIndex == 20) {
-                ImGui::Checkbox("Relaxed Lower Enabled", &RelaxedLower::kEnabled);
+                ImGui::Checkbox("Relaxed Lower Enabled", &RelaxedLower::kEnabled.value);
                 ImGui::TextDisabled("  IsGatingADS() is hard-gated false while disabled (ADS never blocked)");
                 ImGui::Separator();
 
@@ -1715,13 +1702,6 @@ namespace
                     ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "Raised / Ready");
                 }
                 
-                ImGui::Text("  Fast Raise State:  "); ImGui::SameLine();
-                if (rl.fastRaiseActive) {
-                    ImGui::TextColored(ImVec4(1.f, 0.5f, 0.f, 1.0f), "Active (Hard Raise)");
-                } else {
-                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "Inactive");
-                }
-
                 ImGui::Text("  Transition Timer:  %.2fs", rl.transitionTimer);
                 ImGui::Text("  Active Mode:       %s", rl.lowering ? "Lowering (Easing Down)" : (rl.raising ? "Raising (Easing Up)" : "Steady"));
                 
@@ -1754,9 +1734,8 @@ namespace
                     ImGui::ProgressBar(norm, ImVec2(-1.f, 15.f), buf);
                 };
 
-                // Scaled against the real ClampLen bounds (via DebugData) instead of an arbitrary
-                // hardcoded display range — the old 50.0f made this bar always look near-empty since
-                // the real clamp (maxTransLen) is only 1.0 game unit.
+                // Scaled against the real ClampLen bounds (via DebugData); a fixed 50.0f made the bar look empty since
+                // the real clamp is 1.0 unit.
                 DrawDeflectionBarLocal("Trans X (Forward)  ", rl.transOffset.x, rl.maxTransLen);
                 DrawDeflectionBarLocal("Trans Y (Right)    ", rl.transOffset.y, rl.maxTransLen);
                 DrawDeflectionBarLocal("Trans Z (Up)       ", rl.transOffset.z, rl.maxTransLen);
@@ -1824,8 +1803,8 @@ namespace
 
             // ── Speed Lower ──────────────────────────────────────────────────
             if (s_selectedSystemIndex == 23) {
-                ImGui::Checkbox("Speed Lower Enabled", &SpeedLower::kEnabled);
-                ImGui::Checkbox("Use Pistol-Specific Pose", &SpeedLower::kUsePistolPose);
+                ImGui::Checkbox("Speed Lower Enabled", &SpeedLower::kEnabled.value);
+                ImGui::Checkbox("Use Pistol-Specific Pose", &SpeedLower::kUsePistolPose.value);
                 ImGui::Separator();
 
                 const auto sl = SpeedLower::GetDebugData();
@@ -1911,7 +1890,7 @@ namespace
 
             // ── Strafe Roll ──────────────────────────────────────────────────
             if (s_selectedSystemIndex == 26) {
-                ImGui::Checkbox("Strafe Roll Enabled", &StrafeRoll::kEnabled);
+                ImGui::Checkbox("Strafe Roll Enabled", &StrafeRoll::kEnabled.value);
                 ImGui::Separator();
 
                 const auto sr = StrafeRoll::GetDebugData();
@@ -1955,14 +1934,8 @@ namespace
                 ImGui::ProgressBar(normAngle, ImVec2(-1.f, 15.f), angleBuf);
                 ImGui::Spacing();
 
-                // ── Section 3: ADS Path Blend ──
-                // The total roll above is split between two composition paths (see
-                // StrafeRoll::GetNodeContribution): the orbit-pivot path (pivots around the live
-                // Weapon node -- correct hip-fire look, but drifts the camera laterally off the
-                // weapon's sights) and the legacy camera-local path (pure roll, no drift, needed
-                // to keep iron sights aligned in ADS). sr.adsBlend is a critically-damped 0..1
-                // spring toward RaiseSuppression::IsADSActive(), so the split eases rather than
-                // snapping when ADS toggles.
+                // Section 3: ADS Path Blend. Roll splits between the orbit-pivot path (hip-fire look) and the legacy camera-local
+                // path (keeps sights aligned in ADS); adsBlend is a spring toward IsADSActive(). See StrafeRoll::GetNodeContribution.
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "ADS Path Blend (Orbit -> Legacy):");
                 ImGui::Text("  ADS Blend:            %.3f (0 = orbit/hip-fire, 1 = legacy/ADS)", sr.adsBlend);
                 {
@@ -1989,7 +1962,7 @@ namespace
 
             // ── Crouch Lower ─────────────────────────────────────────────────
             if (s_selectedSystemIndex == 4) {
-                ImGui::Checkbox("Crouch Lower Enabled", &CrouchLower::kEnabled);
+                ImGui::Checkbox("Crouch Lower Enabled", &CrouchLower::kEnabled.value);
                 ImGui::Separator();
 
                 const auto cl = CrouchLower::GetDebugData();
@@ -2068,7 +2041,7 @@ namespace
 
             // ── Water Raise ──────────────────────────────────────────────────
             if (s_selectedSystemIndex == 28) {
-                ImGui::Checkbox("Water Raise Enabled", &WaterRaise::kEnabled);
+                ImGui::Checkbox("Water Raise Enabled", &WaterRaise::kEnabled.value);
                 ImGui::Separator();
 
                 const auto wr = WaterRaise::GetDebugData();
@@ -2090,10 +2063,8 @@ namespace
                 }
                 ImGui::Text("  Clearance Target: %.2f", WaterRaise::kMuzzleClearanceTarget);
 
-                // Same condition ProximityLower::DoRaycast() uses to suppress ground/water hits —
-                // mirrored here (also shown on the Proximity Lower tab) so it's visible from
-                // either tab without switching. Keep this expression identical to DoRaycast()'s
-                // suppressGroundWater if that logic ever changes.
+                // Same condition ProximityLower::DoRaycast() uses to suppress ground/water hits, mirrored here; keep it identical
+                // to DoRaycast()'s suppressGroundWater.
                 const bool proxRaycastConditioning = WaterRaise::IsMuzzleUnderClearance() || WaterRaise::IsActive();
                 ImGui::Text("  Proximity Raycast Conditioning: "); ImGui::SameLine();
                 if (proxRaycastConditioning) {
@@ -2103,10 +2074,8 @@ namespace
                 }
                 ImGui::Spacing();
 
-                // ── Node vs Muzzle metrics (side by side via SameLine, not Columns — Columns'
-                // 50/50 split fought with the plot below it and forced the whole window wider than
-                // necessary). One line each: World Z + Clearance, then Status (folds "resolved" into
-                // "No data" rather than a separate line). ──
+                // Node vs Muzzle metrics side by side via SameLine (Columns' 50/50 split fought the plot and widened the window):
+                // World Z + Clearance, then Status.
                 const float metricsColWidth = (std::max)(220.f, ImGui::GetContentRegionAvail().x * 0.5f);
 
                 auto DrawSignalStatus = [](bool have, float clearance) {
@@ -2138,9 +2107,7 @@ namespace
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Side-View: Node / Muzzle / Water:");
                 {
                     ImVec2 pos = ImGui::GetCursorScreenPos();
-                    // Full available width instead of a fixed pixel size — a fixed width previously
-                    // fought the column split and forced the window wider than necessary to avoid
-                    // the plot overlapping the text next to it, even with unused space to its right.
+                    // Full available width, since a fixed width fought the column split and forced the window wider.
                     ImVec2 size = ImVec2((std::max)(260.f, ImGui::GetContentRegionAvail().x), 160.f);
                     ImDrawList* draw = ImGui::GetWindowDrawList();
 
@@ -2237,10 +2204,17 @@ namespace
 
             // ── Pitch Leveling ───────────────────────────────────────────────
             if (s_selectedSystemIndex == 16) {
-                ImGui::Checkbox("Pitch Leveling Enabled", &PitchLeveling::kEnabled);
+                ImGui::Checkbox("Pitch Leveling Enabled", &PitchLeveling::kEnabled.value);
                 ImGui::Separator();
 
                 const auto pl = PitchLeveling::GetDebugData();
+
+                ImGui::Text("  Simulating Max Leveling: "); ImGui::SameLine();
+                if (pl.simActive) {
+                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), pl.simIsUp ? "Yes (Up)" : "Yes (Down)");
+                } else {
+                    ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "No");
+                }
 
                 static float plBlendHistory[128] = { 0.f };
                 static int plHistoryIdx = 0;
@@ -2305,7 +2279,7 @@ namespace
 
             // ── Lean Positioning ─────────────────────────────────────────────
             if (s_selectedSystemIndex == 13) {
-                ImGui::Checkbox("Lean Positioning Enabled", &LeanPositioning::kEnabled);
+                ImGui::Checkbox("Lean Positioning Enabled", &LeanPositioning::kEnabled.value);
                 ImGui::Separator();
 
                 const auto lp = LeanPositioning::GetDebugData();
@@ -2379,7 +2353,7 @@ namespace
 
             // ── Look Inertia ─────────────────────────────────────────────────
             if (s_selectedSystemIndex == 14) {
-                ImGui::Checkbox("Look Inertia Enabled", &LookInertia::kEnabled);
+                ImGui::Checkbox("Look Inertia Enabled", &LookInertia::kEnabled.value);
                 ImGui::Separator();
 
                 const auto li = LookInertia::GetDebugData();
@@ -2450,8 +2424,7 @@ namespace
                 DrawDeflectionBarLocal("Rot Yaw (deg)    ", li.yawRotOffset * radToDeg, li.maxAngle * radToDeg);
                 DrawDeflectionBarLocal("Rot Pitch (deg)  ", li.pitchRotOffset * radToDeg, li.maxAngle * radToDeg);
                 if (liIsBodycam) {
-                    const auto liParamsForRoll = LookInertia::GetParams();
-                    DrawDeflectionBarLocal("Rot Roll (deg)   ", li.rollRotOffset * radToDeg, liParamsForRoll.maxRollAngle * radToDeg);
+                    DrawDeflectionBarLocal("Rot Roll (deg)   ", li.rollRotOffset * radToDeg, LookInertia::kBodycamMaxRollAngleDeg.value);
                 }
                 ImGui::Spacing();
 
@@ -2464,106 +2437,15 @@ namespace
                     ImGui::Spacing();
                 }
 
-                // ── Section 2a: Mode ──
-                bool liModeChanged = false;
-                if (ImGui::RadioButton("Conventional", liMode == LookInertia::Mode::kConventional)) {
-                    LookInertia::SetMode(LookInertia::Mode::kConventional);
-                    liModeChanged = true;
-                }
-                ImGui::SameLine();
-                if (ImGui::RadioButton("Bodycam", liMode == LookInertia::Mode::kBodycam)) {
-                    LookInertia::SetMode(LookInertia::Mode::kBodycam);
-                    liModeChanged = true;
+                // ── Section 2a: Mode (read-only — edit via the "Look Inertia" menu page) ──
+                ImGui::Text("Mode: %s", liIsBodycam ? "Bodycam-style" : "Conventional");
+                if (li.bodycamInADSEnabled) {
+                    ImGui::Text("Use Bodycam-style in ADS: on%s", liIsBodycam ? " (no-op: base mode is already Bodycam-style)" : "");
                 }
                 ImGui::Spacing();
 
-                bool liBodycamInADS = LookInertia::GetBodycamInADS();
-                ImGui::BeginDisabled(liIsBodycam); // no-op when base mode is already Bodycam
-                if (ImGui::Checkbox("Use Bodycam feel while ADS (Conventional base mode only)", &liBodycamInADS)) {
-                    LookInertia::SetBodycamInADS(liBodycamInADS);
-                }
-                ImGui::EndDisabled();
-                if (liIsBodycam) {
-                    ImGui::TextDisabled("  (no-op: base mode is already Bodycam)");
-                }
-                ImGui::Spacing();
-
-                // ── Section 2b: Live Tuning ──
-                if (ImGui::CollapsingHeader("Tuning (live, no rebuild needed)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    static LookInertia::Params s_liParams = LookInertia::GetParams();
-                    static bool s_liParamsInit = false;
-                    if (!s_liParamsInit || liModeChanged) {
-                        s_liParams = LookInertia::GetParams();
-                        s_liParamsInit = true;
-                    }
-
-                    // Degree-facing slider for a radian-backed field — routes through the same
-                    // MathUtils::DegToRad/RadToDeg conversion used by every degree-authored tuning
-                    // constant elsewhere, instead of ImGui::SliderAngle's own separate internal
-                    // deg/rad math.
-                    auto DegSlider = [](const char* label, float* radValue, float minDeg, float maxDeg) {
-                        float deg = MathUtils::RadToDeg(*radValue);
-                        const bool changed = ImGui::SliderFloat(label, &deg, minDeg, maxDeg, "%.2f deg");
-                        if (changed) *radValue = MathUtils::DegToRad(deg);
-                        return changed;
-                    };
-
-                    bool changed = false;
-                    if (!liIsBodycam) {
-                        changed |= DegSlider("Rot Gain (deg per rad/s)", &s_liParams.rotGain, 0.f, 60.f);
-                    }
-                    changed |= DegSlider("Max Angle", &s_liParams.maxAngle, 0.f, 45.f);
-                    changed |= ImGui::SliderFloat("Yaw Spring Stiffness (K)", &s_liParams.springK, 1.f, 1000.f, "%.1f");
-                    changed |= ImGui::SliderFloat("Yaw Damping (zeta)", &s_liParams.dampingMult, 0.1f, 3.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Pitch Spring Stiffness (K)", &s_liParams.pitchSpringK, 1.f, 1000.f, "%.1f");
-                    changed |= ImGui::SliderFloat("Pitch Damping (zeta)", &s_liParams.pitchDampingMult, 0.1f, 3.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Max Angular Velocity (rad/s)", &s_liParams.maxAngularVelocity, 1.f, 60.f, "%.1f");
-                    changed |= ImGui::SliderFloat("Velocity Smoothing Tau (s)", &s_liParams.velocitySmoothingTau, 0.001f, 0.5f, "%.3f");
-                    if (liIsBodycam) {
-                        changed |= ImGui::SliderFloat("Input Delay (s)", &s_liParams.inputDelay, 0.f, 0.5f, "%.3f");
-                        changed |= DegSlider("Roll Gain (deg per rad/s)", &s_liParams.rollGain, 0.f, 60.f);
-                        changed |= DegSlider("Max Roll Angle", &s_liParams.maxRollAngle, 0.f, 45.f);
-                        changed |= ImGui::SliderFloat("Roll Spring Stiffness (K)", &s_liParams.rollSpringK, 1.f, 1000.f, "%.1f");
-                        changed |= ImGui::SliderFloat("Roll Damping (zeta)", &s_liParams.rollDampingMult, 0.1f, 3.f, "%.2f");
-                        changed |= ImGui::SliderFloat("Viewmodel Smoothing K (jitter filter)", &s_liParams.viewmodelSmoothingK, 10.f, 2000.f, "%.0f");
-                        changed |= ImGui::SliderFloat("Stiff Velocity Curve Exponent (yaw/pitch only)", &s_liParams.stiffVelocityCurveExp, 0.2f, 6.f, "%.2f");
-                        changed |= ImGui::SliderFloat("Velocity Stiffness Ref Speed (rad/s)", &s_liParams.velocityStiffnessRefSpeed, 0.5f, 20.f, "%.2f");
-                        changed |= ImGui::SliderFloat("Velocity Stiffness Floor", &s_liParams.velocityStiffnessFloor, 0.001f, 0.5f, "%.3f");
-                        changed |= ImGui::SliderFloat("Velocity Stiffness Attack Tau (s)", &s_liParams.velocityStiffnessAttackTau, 0.005f, 0.3f, "%.3f");
-                        changed |= ImGui::SliderFloat("Velocity Stiffness Release Tau (s)", &s_liParams.velocityStiffnessReleaseTau, 0.01f, 0.5f, "%.3f");
-                    }
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Magnitude scaling (independent from stiffness below):");
-                    changed |= ImGui::SliderFloat("Mag Weight Penalty Frac", &s_liParams.magWeightPenaltyFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Mag Fatigue Penalty Frac", &s_liParams.magFatiguePenaltyFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Mag Arm Condition Penalty Frac", &s_liParams.magArmConditionPenaltyFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat(liIsBodycam ? "Mag Agility Bonus Frac" : "Mag Strength Bonus Frac", &s_liParams.magStatBonusFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Mag Move Penalty Frac", &s_liParams.magMovePenaltyFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Mag Crouch Bonus Frac", &s_liParams.magCrouchBonusFrac, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat(liIsBodycam ? "Mag Combat Pressure Bonus Frac" : "Mag Combat Pressure Penalty Frac", &s_liParams.magCombatPressureFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Mag Power Armor Bonus Frac", &s_liParams.magPowerArmorBonusFrac, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("ADS Mult", &s_liParams.adsMult, 0.f, 1.f, "%.2f");
-
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Stiffness scaling (independent from magnitude above):");
-                    changed |= ImGui::SliderFloat("Stiff Weight Penalty Frac", &s_liParams.stiffWeightPenaltyFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Stiff Fatigue Penalty Frac", &s_liParams.stiffFatiguePenaltyFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Stiff Arm Condition Penalty Frac", &s_liParams.stiffArmConditionPenaltyFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat(liIsBodycam ? "Stiff Agility Bonus Frac" : "Stiff Strength Bonus Frac", &s_liParams.stiffStatBonusFrac, 0.f, 2.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Stiff Move Penalty Frac", &s_liParams.stiffMovePenaltyFrac, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Stiff Crouch Bonus Frac", &s_liParams.stiffCrouchBonusFrac, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat(liIsBodycam ? "Stiff Combat Pressure Bonus Frac" : "Stiff Combat Pressure Penalty Frac", &s_liParams.stiffCombatPressureFrac, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Stiff Power Armor Bonus Frac", &s_liParams.stiffPowerArmorBonusFrac, 0.f, 1.f, "%.2f");
-
-                    if (changed) {
-                        LookInertia::SetParams(s_liParams);
-                    }
-
-                    if (ImGui::Button("Reset to Defaults")) {
-                        LookInertia::SetMode(LookInertia::GetMode());
-                        s_liParams = LookInertia::GetParams();
-                    }
-                }
+                // Look Inertia's tunables are all edited on the "Look Inertia" menu page, so there is no Tuning panel here.
+                // See ARCHITECTURE.md#LookInertia.
                 ImGui::Spacing();
 
                 // ── Section 3: Timeline Oscilloscope ──
@@ -2583,7 +2465,7 @@ namespace
 
             // ── Weapon Drift ─────────────────────────────────────────────────
             if (s_selectedSystemIndex == 29) {
-                ImGui::Checkbox("Weapon Drift Enabled", &WeaponDrift::kEnabled);
+                ImGui::Checkbox("Weapon Drift Enabled", &WeaponDrift::kEnabled.value);
                 ImGui::Separator();
 
                 const auto wd = WeaponDrift::GetDebugData();
@@ -2778,7 +2660,7 @@ namespace
 
             // ── Clip Speed ───────────────────────────────────────────────────
             if (s_selectedSystemIndex == 2) {
-                ImGui::Checkbox("Clip Speed Enabled", &ClipSpeed::kEnabled);
+                ImGui::Checkbox("Clip Speed Enabled", &ClipSpeed::kEnabled.value);
                 ImGui::Separator();
 
                 const auto pd = ClipSpeed::GetDebugData();
@@ -2978,15 +2860,7 @@ namespace
                 ImGui::Text("  Emergent AP Drain Scale: %.3fx", FatigueSystem::GetDrainScale());
                 ImGui::Spacing();
 
-                // 2. Inertia & Recoil Impulse Scale
-                float impWeapComp = 1.0f + wd.impulseWeaponPenaltyFrac_Heavy * wd.weaponWeightLerp;
-                float impArmorComp = 1.0f + wd.impulseArmorPenaltyFrac_Heavy * wd.armArmorWeightLerp;
-                ImGui::TextColored(ImVec4(0.3f, 0.8f, 1.0f, 1.0f), "Inertia & Recoil Impulse Scale:");
-                ImGui::Text("  Formula: WeaponComp (%.3fx) * ArmArmorComp (%.3fx) * StrengthScale", impWeapComp, impArmorComp);
-                ImGui::Text("  Emergent Impulse Scale:   %.3fx", wd.impulseScale);
-                ImGui::Spacing();
-
-                // 3. Flinch Resistance Scale
+                // 2. Flinch Resistance Scale
                 float flinchWeapComp = 1.0f - Flinch::kFlinchWeaponBonusFrac_Heavy * wd.weaponWeightLerp;
                 float flinchArmorComp = 1.0f - Flinch::kFlinchArmorBonusFrac_Heavy * wd.armArmorWeightLerp;
                 ImGui::TextColored(ImVec4(0.3f, 0.8f, 1.0f, 1.0f), "Flinch Impulse Scale:");
@@ -3036,7 +2910,7 @@ namespace
                 ImGui::Text("  Crouch Multipliers (applied when crouched):");
                 ImGui::BulletText("Sway Amplitude:   %.2fx (%.0f%% reduction)", 1.f - FatigueOscillator::kCrouchSwayBonusFrac, FatigueOscillator::kCrouchSwayBonusFrac * 100.f);
                 ImGui::BulletText("Recoil Kick:       %.2fx (%.0f%% reduction)", 1.f - ProcRecoil::kCrouchRecoilBonusFrac, ProcRecoil::kCrouchRecoilBonusFrac * 100.f);
-                ImGui::BulletText("AP Drain/Regen Rate: %.2fx", FatigueSystem::kCrouchFatigueRateFrac);
+                ImGui::BulletText("AP Drain/Regen Rate: %.2fx", static_cast<float>(FatigueSystem::kCrouchFatigueRateFrac));
 
                 ImGui::Spacing();
                 ImGui::Separator();
@@ -3047,18 +2921,18 @@ namespace
 
                 float curSwayPenalty = 1.0f + md.speedFactor * FatigueOscillator::kSwaySpeedPenaltyFrac;
                 ImGui::Text("  Sway Speed Penalty:");
-                ImGui::Text("    Formula: 1.0 + (Speed / RefSpeed) * PenaltyFrac (%.1fx)", FatigueOscillator::kSwaySpeedPenaltyFrac);
+                ImGui::Text("    Formula: 1.0 + (Speed / RefSpeed) * PenaltyFrac (%.1fx)", static_cast<float>(FatigueOscillator::kSwaySpeedPenaltyFrac));
                 ImGui::Text("    Current Sway Multiplier: %.3fx", curSwayPenalty);
                 ImGui::Spacing();
 
                 float curRecoilPenalty = 1.0f + md.speedFactor * ProcRecoil::kRecoilSpeedPenaltyFrac;
                 ImGui::Text("  Recoil Speed Penalty:");
-                ImGui::Text("    Formula: 1.0 + (Speed / RefSpeed) * PenaltyFrac (%.1fx)", ProcRecoil::kRecoilSpeedPenaltyFrac);
+                ImGui::Text("    Formula: 1.0 + (Speed / RefSpeed) * PenaltyFrac (%.1fx)", static_cast<float>(ProcRecoil::kRecoilSpeedPenaltyFrac));
                 ImGui::Text("    Current Recoil Multiplier: %.3fx", curRecoilPenalty);
                 ImGui::Spacing();
 
                 ImGui::Text("  Contextual Lowering Exponent:");
-                ImGui::BulletText("Power Curve Exponent: %.1f", SpeedLower::kLoweringCurveExp);
+                ImGui::BulletText("Power Curve Exponent: %.1f", static_cast<float>(SpeedLower::kLoweringCurveExp));
 
             }
 
@@ -3066,18 +2940,12 @@ namespace
             if (s_selectedSystemIndex == 22) {
                 const auto sd = SpecialScaling::GetDebugData();
 
-                // Look Inertia SPECIAL scaling parameters and calculations
-                const auto liMode = LookInertia::GetMode();
-                const auto liParams = LookInertia::GetParams();
-                const float conventionalMagStatBonusFrac = (liMode == LookInertia::Mode::kConventional) ? liParams.magStatBonusFrac : LookInertia::kConventionalDefaults.magStatBonusFrac;
-                const float conventionalStiffStatBonusFrac = (liMode == LookInertia::Mode::kConventional) ? liParams.stiffStatBonusFrac : LookInertia::kConventionalDefaults.stiffStatBonusFrac;
-                const float bodycamMagStatBonusFrac = (liMode == LookInertia::Mode::kBodycam) ? liParams.magStatBonusFrac : LookInertia::kBodycamDefaults.magStatBonusFrac;
-                const float bodycamStiffStatBonusFrac = (liMode == LookInertia::Mode::kBodycam) ? liParams.stiffStatBonusFrac : LookInertia::kBodycamDefaults.stiffStatBonusFrac;
-
-                const float conventionalMagMult = MathUtils::LinearPenaltyKMult(sd.strLerp, conventionalMagStatBonusFrac);
-                const float conventionalStiffMult = 1.0f + conventionalStiffStatBonusFrac * sd.strLerp;
-                const float bodycamMagMult = MathUtils::LinearPenaltyKMult(sd.agiLerp, bodycamMagStatBonusFrac);
-                const float bodycamStiffMult = 1.0f + bodycamStiffStatBonusFrac * sd.agiLerp;
+                // Look Inertia SPECIAL scaling: both modes' stat bonuses are live regardless of the active mode.
+                // See ARCHITECTURE.md#LookInertia.
+                const float conventionalMagMult = MathUtils::LinearPenaltyKMult(sd.strLerp, LookInertia::kConventionalMagStatBonusFrac);
+                const float conventionalStiffMult = 1.0f + LookInertia::kConventionalStiffStatBonusFrac * sd.strLerp;
+                const float bodycamMagMult = MathUtils::LinearPenaltyKMult(sd.agiLerp, LookInertia::kBodycamMagStatBonusFrac);
+                const float bodycamStiffMult = 1.0f + LookInertia::kBodycamStiffStatBonusFrac * sd.agiLerp;
 
                 // ── Section 1: Power Armor & Global Info ──
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "State & Scaling Constants:");
@@ -3215,15 +3083,16 @@ namespace
                 const auto strRL  = RelaxedLower::GetDebugData();
                 const auto strST  = SprintTransition::GetDebugData();
                 const auto strFS  = FatigueSystem::GetDebugData();
+                const auto strPR  = ProcRecoil::GetDebugData();
                 if (SectionHeader("STRENGTH (Damps recoil & holds aim steady)")) {
                     ImGui::Text("  Level: %.1f / 10 | Curve Progress: %.3f", sd.strength, sd.strLerp);
                     char liConventionalMagLabel[128];
-                    std::snprintf(liConventionalMagLabel, sizeof(liConventionalMagLabel), "Look Inertia Target Magnitude (Conventional) (Max -%.0f%%)", conventionalMagStatBonusFrac * 100.f);
+                    std::snprintf(liConventionalMagLabel, sizeof(liConventionalMagLabel), "Look Inertia Target Magnitude (Conventional) (Max -%.0f%%)", LookInertia::kConventionalMagStatBonusFrac.value * 100.f);
                     char liConventionalStiffLabel[128];
-                    std::snprintf(liConventionalStiffLabel, sizeof(liConventionalStiffLabel), "Look Inertia Spring Stiffness (Conventional) (Max +%.0f%%)", conventionalStiffStatBonusFrac * 100.f);
+                    std::snprintf(liConventionalStiffLabel, sizeof(liConventionalStiffLabel), "Look Inertia Spring Stiffness (Conventional) (Max +%.0f%%)", LookInertia::kConventionalStiffStatBonusFrac.value * 100.f);
 
                     DrawCurveGrid(sd.strength, sd.globalCurveExp, {
-                        { "Impulse Kick Magnitude (Recoil/Explosion/Jitter) (Max -50%)", sd.strImpulseBonusFrac_Max, sd.impulseMult, false },
+                        { "Recoil Impulse Kick Magnitude (Max -50%)", ProcRecoil::kStrRecoilBonusFrac, strPR.strRecoilMult, false },
                         { "Fatigue Sway Amplitude (Max -60%)", FatigueOscillator::kStrSwayBonusFrac_Max, FatigueOscillator::GetStrengthSwayMult(), false },
                         { "ADS Spring Stiffness (Max +100%)", 1.0f, strIU.adsScale.statMult, true },
                         { "Recoil Spring Stiffness (Max +80%)", 0.8f, strIU.recoilScale.statMult, true },
@@ -3231,8 +3100,8 @@ namespace
                         { "Sprint-Exit Recovery Bonus (Max -0.15 K)", 0.15f, 1.0f - strST.exitStrBonus, false },
                         { "Jump Height Bonus (Max +20%)", 0.2f, strFS.strMult, true },
                         { "Draw/Sheathe/Chamber Ramp Window (Max -15%)", 0.15f, 1.0f - 0.15f * sd.strLerp, false },
-                        { liConventionalMagLabel, conventionalMagStatBonusFrac, conventionalMagMult, false },
-                        { liConventionalStiffLabel, conventionalStiffStatBonusFrac, conventionalStiffMult, true }
+                        { liConventionalMagLabel, LookInertia::kConventionalMagStatBonusFrac.value, conventionalMagMult, false },
+                        { liConventionalStiffLabel, LookInertia::kConventionalStiffStatBonusFrac.value, conventionalStiffMult, true }
                     });
                 }
 
@@ -3250,16 +3119,16 @@ namespace
                 if (SectionHeader("AGILITY (Snappier jump-landing & stance recovery, lowering depth)")) {
                     ImGui::Text("  Level: %.1f / 10 | Curve Progress: %.3f", sd.agility, sd.agiLerp);
                     char liBodycamMagLabel[128];
-                    std::snprintf(liBodycamMagLabel, sizeof(liBodycamMagLabel), "Look Inertia Target Magnitude (Bodycam) (Max -%.0f%%)", bodycamMagStatBonusFrac * 100.f);
+                    std::snprintf(liBodycamMagLabel, sizeof(liBodycamMagLabel), "Look Inertia Target Magnitude (Bodycam) (Max -%.0f%%)", LookInertia::kBodycamMagStatBonusFrac.value * 100.f);
                     char liBodycamStiffLabel[128];
-                    std::snprintf(liBodycamStiffLabel, sizeof(liBodycamStiffLabel), "Look Inertia Spring Stiffness (Bodycam) (Max +%.0f%%)", bodycamStiffStatBonusFrac * 100.f);
+                    std::snprintf(liBodycamStiffLabel, sizeof(liBodycamStiffLabel), "Look Inertia Spring Stiffness (Bodycam) (Max +%.0f%%)", LookInertia::kBodycamStiffStatBonusFrac.value * 100.f);
 
                     DrawCurveGrid(sd.agility, sd.globalCurveExp, {
                         { "Weapon Lowering Depth (Crouch/Proximity/Speed/Strafe) (Max -30%)", sd.agiLoweringBonusFrac_Max, sd.loweringMult, false },
                         { "Stance Transition Stiffness (Max +100%)", 1.0f, strIU.stanceScale.statMult, true },
                         { "Sprint Ramp-Up Speed Bonus (Max -0.6s K)", agiSSM.agilityRampBonus_Seconds, 1.0f - agiSSM.agilityRampBonus_Seconds * sd.agiLerp, false },
-                        { liBodycamMagLabel, bodycamMagStatBonusFrac, bodycamMagMult, false },
-                        { liBodycamStiffLabel, bodycamStiffStatBonusFrac, bodycamStiffMult, true }
+                        { liBodycamMagLabel, LookInertia::kBodycamMagStatBonusFrac.value, bodycamMagMult, false },
+                        { liBodycamStiffLabel, LookInertia::kBodycamStiffStatBonusFrac.value, bodycamStiffMult, true }
                     });
                 }
 
@@ -3275,28 +3144,28 @@ namespace
 
             // ── Viewmodel DoF Shader ──
             if (s_selectedSystemIndex == 27) {
-                ImGui::Checkbox("Viewmodel DoF Shader Enabled", &ViewmodelDoFShader::kEnabled);
+                ImGui::Checkbox("Viewmodel DoF Shader Enabled", &ViewmodelDoFShader::kEnabled.value);
                 ImGui::Separator();
 
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Tuning:");
-                ImGui::SliderFloat("Global Blur Strength", &ViewmodelDoFShader::kGlobalBlurStrength, 0.0f, 1.0f);
-                ImGui::SliderFloat("Blur Radius (UV)", &ViewmodelDoFShader::kBlurRadiusUV, 0.001f, 0.010f, "%.4f");
-                ImGui::SliderFloat("Fade Window Center (fraction)", &ViewmodelDoFShader::kFadeWindowCenterFraction, 0.0f, 1.0f);
-                ImGui::SliderFloat("Fade Window Width (fraction)", &ViewmodelDoFShader::kFadeWindowWidthFraction, 0.01f, 1.0f);
-                ImGui::SliderFloat("Reticle Mask Padding (px)", &ViewmodelDoFShader::kReticleMaskPaddingPx, 0.0f, 12.0f, "%.1f");
+                ImGui::SliderFloat("Global Blur Strength", &ViewmodelDoFShader::kGlobalBlurStrength.value, 0.0f, 1.0f);
+                ImGui::SliderFloat("Blur Radius (UV)", &ViewmodelDoFShader::kBlurRadiusUV.value, 0.001f, 0.010f, "%.4f");
+                ImGui::SliderFloat("Fade Window Center (fraction)", &ViewmodelDoFShader::kFadeWindowCenterFraction.value, 0.0f, 1.0f);
+                ImGui::SliderFloat("Fade Window Width (fraction)", &ViewmodelDoFShader::kFadeWindowWidthFraction.value, 0.01f, 1.0f);
+                ImGui::SliderFloat("Reticle Mask Padding (px)", &ViewmodelDoFShader::kReticleMaskPaddingPx.value, 0.0f, 12.0f, "%.1f");
                 const char* debugModes[] = { "Off", "Mask (solid magenta)", "Fade gradient (red=full blur, blue=sharp/in-focus)", "UI diff mask (white=HUD touched)", "Reticle diff mask (white=reticle touched)" };
                 ImGui::Combo("Debug Visualize", &ViewmodelDoFShader::kDebugVisualizeMode, debugModes, IM_ARRAYSIZE(debugModes));
 
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Behavioral Parity:");
-                ImGui::Checkbox("Persistent DoF Enabled", &ViewmodelDoFShader::kPersistentDoFEnabled);
-                ImGui::SliderFloat("Combat Pressure Blur Growth", &ViewmodelDoFShader::kCombatPressureBlurGrowth, 0.0f, 2.0f);
-                ImGui::SliderFloat("Fire Impulse Strength", &ViewmodelDoFShader::kFireImpulseStrength, 0.0f, 2.0f);
-                ImGui::SliderFloat("Impulse Decay Duration (s)", &ViewmodelDoFShader::kImpulseDecayDuration, 0.02f, 3.0f);
-                ImGui::SliderFloat("ADS Focus Impulse", &ViewmodelDoFShader::kADSFocusImpulse, 0.0f, 2.0f);
-                ImGui::Checkbox("Focus Pulse On ADS Entry", &ViewmodelDoFShader::kFocusPulseOnADSEntry);
-                ImGui::Checkbox("Reticle Refocus Enabled", &ViewmodelDoFShader::kReticleRefocusEnabled);
+                ImGui::Checkbox("Persistent DoF Enabled", &ViewmodelDoFShader::kPersistentDoFEnabled.value);
+                ImGui::SliderFloat("Combat Pressure Blur Growth", &ViewmodelDoFShader::kCombatPressureBlurGrowth.value, 0.0f, 2.0f);
+                ImGui::SliderFloat("Fire Impulse Strength", &ViewmodelDoFShader::kFireImpulseStrength.value, 0.0f, 2.0f);
+                ImGui::SliderFloat("Impulse Decay Duration (s)", &ViewmodelDoFShader::kImpulseDecayDuration.value, 0.02f, 3.0f);
+                ImGui::SliderFloat("ADS Focus Impulse", &ViewmodelDoFShader::kADSFocusImpulse.value, 0.0f, 2.0f);
+                ImGui::Checkbox("Focus Pulse On ADS Entry", &ViewmodelDoFShader::kFocusPulseOnADSEntry.value);
+                ImGui::Checkbox("Reticle Refocus Enabled", &ViewmodelDoFShader::kReticleRefocusEnabled.value);
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::Spacing();
@@ -3355,7 +3224,7 @@ namespace
 
             // ── Flinch ───────────────────────────────────────────────────────
             if (s_selectedSystemIndex == 8) {
-                ImGui::Checkbox("Flinch Enabled", &Flinch::kEnabled);
+                ImGui::Checkbox("Flinch Enabled", &Flinch::kEnabled.value);
                 ImGui::Separator();
 
                 const auto pd = Flinch::GetDebugData();
@@ -3367,10 +3236,9 @@ namespace
                 ImGui::Text("  Combat Pressure:   %.3f / 1.000", pd.combatPressure);
                 ImGui::ProgressBar(pd.combatPressure, ImVec2(-1.f, 12.f));
 
-                // Scaled against the real Flinch::kFlinchVignetteMaxLevel (public constant) instead
-                // of a hardcoded duplicate.
-                ImGui::Text("  Vignette Blur Lvl: %.3f / %.3f", pd.vignetteLevel, Flinch::kFlinchVignetteMaxLevel);
-                ImGui::ProgressBar(pd.vignetteLevel / Flinch::kFlinchVignetteMaxLevel, ImVec2(-1.f, 12.f));
+                // Same value as flinch accumulation now — see ARCHITECTURE.md#Flinch.
+                ImGui::Text("  Vignette Blur Lvl: %.3f / 1.000", pd.vignetteLevel);
+                ImGui::ProgressBar(pd.vignetteLevel, ImVec2(-1.f, 12.f));
 
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Vignette Overlay (native Play/Stop state):");
@@ -3401,18 +3269,20 @@ namespace
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Flinch Spring K-Scale:");
                 ImGui::Text("  Effective K Mult:  %.3fx", iuData.flinchScale.kScale);
-                ImGui::Text("    Weight:      %.3fx", iuData.flinchScale.weightMult);
+                ImGui::Text("    Weight (+Arm Armor): %.3fx", iuData.flinchScale.weightMult);
+                ImGui::Text("    Perception:  %.3fx", iuData.flinchScale.statMult);
                 ImGui::Text("    Fatigue:     %.3fx", iuData.flinchScale.fatigueMult);
-                ImGui::Text("    Arm:         %.3fx", iuData.flinchScale.condMult);
+                ImGui::Text("    Arm Cond:    %.3fx", iuData.flinchScale.condMult);
                 ImGui::Text("    Move:        %.3fx", iuData.flinchScale.moveMult);
                 ImGui::Text("    Crouch:      %.3fx", iuData.flinchScale.crouchMult);
                 ImGui::Text("    Power Armor: %.3fx", iuData.flinchScale.paMult);
 
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Explosion Spring K-Scale:");
                 ImGui::Text("  Effective K Mult:  %.3fx", iuData.explosionScale.kScale);
-                ImGui::Text("    Weight:      %.3fx", iuData.explosionScale.weightMult);
+                ImGui::Text("    Weight (+Arm Armor): %.3fx", iuData.explosionScale.weightMult);
+                ImGui::Text("    Perception:  %.3fx", iuData.explosionScale.statMult);
                 ImGui::Text("    Fatigue:     %.3fx", iuData.explosionScale.fatigueMult);
-                ImGui::Text("    Arm:         %.3fx", iuData.explosionScale.condMult);
+                ImGui::Text("    Arm Cond:    %.3fx", iuData.explosionScale.condMult);
                 ImGui::Text("    Move:        %.3fx", iuData.explosionScale.moveMult);
                 ImGui::Text("    Crouch:      %.3fx", iuData.explosionScale.crouchMult);
                 ImGui::Text("    Power Armor: %.3fx", iuData.explosionScale.paMult);
@@ -3585,7 +3455,7 @@ namespace
 
             // ── Sprint Transition ────────────────────────────────────────────
             if (s_selectedSystemIndex == 25) {
-                ImGui::Checkbox("Sprint Transition Enabled", &SprintTransition::kEnabled);
+                ImGui::Checkbox("Sprint Transition Enabled", &SprintTransition::kEnabled.value);
                 ImGui::Separator();
 
                 const auto st = SprintTransition::GetDebugData();
@@ -3797,9 +3667,8 @@ namespace
                     st.exitCapturedRotOffset.z * (MathUtils::RAD_TO_DEG));
                 ImGui::Spacing();
 
-                // ── Section 4: Applied Offset ──
-                // The literal value written to the weapon node (InertiaUpdate::SetSprintOffset,
-                // direct-assignment — no spring integration is involved, see SprintTransition.cpp).
+                // Section 4: Applied Offset: the literal value written to the weapon node (InertiaUpdate::SetSprintOffset),
+                // with no spring integration. See SprintTransition.cpp.
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Applied Offset (written to weapon node):");
                 ImGui::Text("  Translate: (%.3f, %.3f, %.3f) units", stAppliedTrans.x, stAppliedTrans.y, stAppliedTrans.z);
                 ImGui::Text("  Rotate:    (%.2f°, %.2f°, %.2f°)",
@@ -3836,7 +3705,7 @@ namespace
 
             // ── Reload ADS Hold ──────────────────────────────────────────────
             if (s_selectedSystemIndex == 21) {
-                ImGui::Checkbox("Reload ADS Hold Enabled", &ReloadADSHold::kEnabled);
+                ImGui::Checkbox("Reload ADS Hold Enabled", &ReloadADSHold::kEnabled.value);
                 ImGui::Separator();
 
                 const auto rh = ReloadADSHold::GetDebugData();
@@ -3889,8 +3758,9 @@ namespace
                 // ── Section 2: Negation Curve ──
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Negation Curve (rotation only - translation is always 100%):");
                 ImGui::Text("  Begin Transition:  %.2fs | Blend Window: %.2fs | Sustain Floor: %.2f",
-                    ReloadADSHold::kReloadHold_BeginTransitionSec, ReloadADSHold::kReloadHold_BlendWindowSec,
-                    ReloadADSHold::kReloadHold_SustainFrac);
+                    static_cast<float>(ReloadADSHold::kReloadHold_BeginTransitionSec),
+                    static_cast<float>(ReloadADSHold::kReloadHold_BlendWindowSec),
+                    static_cast<float>(ReloadADSHold::kReloadHold_SustainFrac));
                 ImGui::Text("  Current neg (rotation):  %.3f", rh.neg);
                 {
                     ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
@@ -4006,12 +3876,8 @@ namespace
                 ImGui::Text("  Applied Ceiling:            %.2f", rh.appliedCeiling);
                 ImGui::Spacing();
 
-                // ── Section 6: Camera Anchor-Swap Compensation ──
-                // camComp fixes the viewmodel-slide artifact caused by the engine teleporting the
-                // "Camera" bone between the sight/scope anchor and the hipfire anchor on ADS toggle
-                // (see ProjectCamDispToScreen / s_frozenCamComp in ReloadADSHold.cpp). This is the
-                // one real subsystem behind this feature's translation negation that wasn't
-                // previously visible in the overlay.
+                // Section 6: Camera Anchor-Swap Compensation. camComp fixes the viewmodel slide when the engine swaps the Camera bone
+                // between the sight and hipfire anchors on ADS toggle (see s_frozenCamComp in ReloadADSHold.cpp).
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Camera Anchor-Swap Compensation:");
                 ImGui::Text("  State: "); ImGui::SameLine();
                 if (!rh.active && !rh.exiting) {
@@ -4030,7 +3896,7 @@ namespace
 
             // ── Sprint Modulation ────────────────────────────────────────────
             if (s_selectedSystemIndex == 24) {
-                ImGui::Checkbox("Sprint Speed Modulation Enabled", &SprintSpeedModulation::kEnabled);
+                ImGui::Checkbox("Sprint Speed Modulation Enabled", &SprintSpeedModulation::kEnabled.value);
                 ImGui::Separator();
 
                 const auto ssm = SprintSpeedModulation::GetDebugData();
@@ -4079,7 +3945,7 @@ namespace
             if (s_selectedSystemIndex == 5) {
                 const auto sway = FatigueOscillator::GetDebugData();
 
-                ImGui::Checkbox("Fatigue Oscillator Enabled", &FatigueOscillator::kEnabled);
+                ImGui::Checkbox("Fatigue Oscillator Enabled", &FatigueOscillator::kEnabled.value);
                 if (sway.enabled) {
                     ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "  Feature ENABLED");
                 } else {
@@ -4087,7 +3953,7 @@ namespace
                 }
                 ImGui::Separator();
 
-                // Rolling Lissajous trail buffer
+                // Rolling Yaw/Pitch trail buffer
                 static float historyX[128] = { 0.f };
                 static float historyY[128] = { 0.f };
                 static int historyIdx = 0;
@@ -4097,7 +3963,7 @@ namespace
                 historyY[historyIdx] = sway.currentPitch;
                 historyIdx = (historyIdx + 1) % 128;
 
-                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Sway Trajectory (Lissajous figure-8):");
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Sway Trajectory (Yaw x, Pitch y):");
 
                 ImDrawList* drawList = ImGui::GetWindowDrawList();
                 ImVec2 canvasPos = ImGui::GetCursorScreenPos();
@@ -4145,32 +4011,39 @@ namespace
                 ImGui::Dummy(ImVec2(canvasSize, canvasSize));
                 ImGui::Spacing();
 
-                // Scrolling breathing waveforms
-                static float breathingHistory1[128] = { 0.f };
-                static float breathingHistory2[128] = { 0.f };
+                // Scrolling breathing waveforms, one per independent oscillator. See ARCHITECTURE.md#FatigueOscillator.
+                static float breathingHistoryRoll[128] = { 0.f };
+                static float breathingHistoryPitch[128] = { 0.f };
+                static float breathingHistoryYaw[128] = { 0.f };
                 static int breathingHistoryIdx = 0;
 
-                breathingHistory1[breathingHistoryIdx] = std::sin(sway.effectivePhase1);
-                breathingHistory2[breathingHistoryIdx] = std::sin(sway.effectivePhase2);
+                breathingHistoryRoll[breathingHistoryIdx] = std::sin(sway.rollPhase);
+                breathingHistoryPitch[breathingHistoryIdx] = std::sin(sway.pitchPhase);
+                breathingHistoryYaw[breathingHistoryIdx] = std::sin(sway.yawPhase);
                 breathingHistoryIdx = (breathingHistoryIdx + 1) % 128;
 
-                float temp1[128];
-                float temp2[128];
+                float tempRoll[128];
+                float tempPitch[128];
+                float tempYaw[128];
                 for (int i = 0; i < 128; ++i) {
-                    temp1[i] = breathingHistory1[(breathingHistoryIdx + i) % 128];
-                    temp2[i] = breathingHistory2[(breathingHistoryIdx + i) % 128];
+                    tempRoll[i] = breathingHistoryRoll[(breathingHistoryIdx + i) % 128];
+                    tempPitch[i] = breathingHistoryPitch[(breathingHistoryIdx + i) % 128];
+                    tempYaw[i] = breathingHistoryYaw[(breathingHistoryIdx + i) % 128];
                 }
 
-                ImGui::PlotLines("Horiz Wave", temp1, 128, 0, nullptr, -1.f, 1.f, ImVec2(0, 40));
-                ImGui::PlotLines("Vert Wave", temp2, 128, 0, nullptr, -1.f, 1.f, ImVec2(0, 40));
+                ImGui::PlotLines("Roll Wave", tempRoll, 128, 0, nullptr, -1.f, 1.f, ImVec2(0, 40));
+                ImGui::PlotLines("Pitch Wave", tempPitch, 128, 0, nullptr, -1.f, 1.f, ImVec2(0, 40));
+                ImGui::PlotLines("Yaw Wave", tempYaw, 128, 0, nullptr, -1.f, 1.f, ImVec2(0, 40));
                 ImGui::Spacing();
 
                 // Detailed Sway Telemetry
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Oscillator States:");
-                ImGui::Text("  Freq 1 (Horiz):    %.3f Hz", sway.freq1);
-                ImGui::Text("  Freq 2 (Vert):     %.3f Hz", sway.freq2);
-                ImGui::Text("  Cycle 1:           %.3f", sway.breathingCycle1);
-                ImGui::Text("  Cycle 2:           %.3f", sway.breathingCycle2);
+                ImGui::Text("  Freq Roll:         %.3f Hz", sway.freqRoll);
+                ImGui::Text("  Freq Pitch:        %.3f Hz", sway.freqPitch);
+                ImGui::Text("  Freq Yaw:          %.3f Hz", sway.freqYaw);
+                ImGui::Text("  Cycle Roll:        %.3f", sway.rollCycle);
+                ImGui::Text("  Cycle Pitch:       %.3f", sway.pitchCycle);
+                ImGui::Text("  Cycle Yaw:         %.3f", sway.yawCycle);
 
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Sway Amplitude Components:");
@@ -4181,7 +4054,7 @@ namespace
                 ImGui::Text("  Movement Speed Pen: %.3f", sway.speedPenalty);
                 ImGui::Text("  Proximity Brace:   %.3f", sway.braceMult);
                 ImGui::Text("  Sway Floor:        %.3f (base %.2f + weight %.3f + arm cond %.3f)",
-                    sway.effectiveSwayFloor, FatigueOscillator::kSwayFloor, sway.floorWeightBonus, sway.floorArmCondBonus);
+                    sway.effectiveSwayFloor, static_cast<float>(FatigueOscillator::kSwayFloor), sway.floorWeightBonus, sway.floorArmCondBonus);
                 ImGui::Text("  Combat Pressure:   %.3fx", sway.combatPressureMult);
                 ImGui::Text("  Power Armor Mult:  %.3fx", sway.powerArmorMult);
                 ImGui::Text("  Sniper Perk Mult:  %.3fx (Rank: %d)", sway.sniperMult, SpecialScaling::GetSniperPerkRank());
@@ -4189,30 +4062,19 @@ namespace
                 ImGui::Spacing();
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "External Inputs:");
                 ImGui::Text("  AP Ratio:          %.3f", sway.inputApRatio);
-                ImGui::Text("  Stability Factor:  %.3f", sway.inputStability);
 
             }
 
             // ── Instability Layer ────────────────────────────────────────────
             if (s_selectedSystemIndex == 11) {
-                ImGui::Checkbox("Instability Oscillation Enabled", &InstabilityLayer::kEnabled);
+                ImGui::Checkbox("Instability Oscillation Enabled", &InstabilityLayer::kEnabled.value);
                 ImGui::Separator();
 
                 const auto il = InstabilityLayer::GetDebugData();
                 const float radToDeg = MathUtils::RAD_TO_DEG;
 
-                // ── Section 1: External-Motion Speed Signal ──
-                // Source 1 (world-camera swing, CameraHooks::GetWeaponNodeCamRelRenderPos/
-                // GetBarrelPoseDeviation — see CameraHooks.cpp's "CAMERA IDENTITY" block) only
-                // accumulates while animGateOpen is true (ClipSpeed draw/chamber/reload,
-                // RelaxedLower::IsTransitioning, ReloadADSHold::IsActive/IsLingering,
-                // SprintTransition::IsTracking, or CameraHooks::IsADSTracking), further gated by
-                // stance-transition/fire below. Source 2 (twelve direct-read systems — CQB Aiming,
-                // WeaponDrift, SpeedLower, CrouchLower, Flinch, LeanPositioning, LookInertia,
-                // PitchLeveling, ProximityLower, JumpImpulse, StrafeRoll, WaterRaise) is ungated and
-                // always contributes. See Tick's comment in InstabilityLayer.cpp for the full
-                // rationale. Genuine unbounded units (game-units/sec, rad/sec), not a pre-normalized
-                // [0,1] fraction, so the ref-speed sliders below have real headroom.
+                // Section 1: External-Motion Speed Signal. Source 1 (world-camera swing) accumulates only while animGateOpen; Source 2
+                // (twelve direct-read systems) always contributes. Unbounded units. See InstabilityLayer.cpp's Tick comment.
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "External Motion Speed (gated world-camera swing + ungated direct-read systems):");
                 ImGui::Text("  Speed Trans:       %.2f u/s", il.externalSpeedTrans);
                 ImGui::Text("  Speed Rot:         %.2f deg/s", il.externalSpeedRot * radToDeg);
@@ -4256,14 +4118,12 @@ namespace
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Oscillation:");
                 ImGui::Text("  Amplitude Mult:    %.3f (raw %.3f, smoothed via ampSmoothingTau)", il.ampMult, il.ampMultRaw);
                 ImGui::ProgressBar(il.ampMult, ImVec2(-1.f, 12.f));
-                ImGui::Text("  Phase 1 / 2:       %.3f / %.3f rad", il.oscPhase1, il.oscPhase2);
+                ImGui::Text("  Phase R/P/Y:       %.3f / %.3f / %.3f rad", il.oscPhaseRoll, il.oscPhasePitch, il.oscPhaseYaw);
                 ImGui::Text("  Current R/P/Y:     %.3f / %.3f / %.3f deg", il.currentRoll * radToDeg, il.currentPitch * radToDeg, il.currentYaw * radToDeg);
                 ImGui::Spacing();
 
-                // ── Section 2b: Player-State Scaling ──
-                // Contributor mult applied multiplicatively to the configured maxOscRollDeg/
-                // PitchDeg/YawDeg (magnitudeMult) and ampSmoothingTau (tauMult) — see
-                // InstabilityLayer.h's ScalingTuning doc comment. Unclamped against the base.
+                // Section 2b: Player-State Scaling: contributor multipliers on the max roll/pitch/yaw (magnitudeMult) and ampSmoothingTau
+                // (tauMult); unclamped. See InstabilityLayer.h.
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Player-State Scaling (magnitude & tau, unclamped against base):");
                 ImGui::Text("  Magnitude Mult:    %.3f", il.magnitudeMult);
                 ImGui::Text("  Tau Mult:          %.3f", il.tauMult);
@@ -4278,95 +4138,13 @@ namespace
                 ImGui::Text("  In Power Armor:    %s", il.inPowerArmor ? "true" : "false");
                 ImGui::Spacing();
 
-                // ── Section 3: Live Tuning ──
-                if (ImGui::CollapsingHeader("Tuning (live, no rebuild needed)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    static InstabilityLayer::Params s_ilParams = InstabilityLayer::GetParams();
-                    static bool s_ilParamsInit = false;
-                    if (!s_ilParamsInit) {
-                        s_ilParams = InstabilityLayer::GetParams();
-                        s_ilParamsInit = true;
-                    }
-
-                    bool changed = false;
-                    changed |= ImGui::SliderFloat("Max Osc Roll (deg)", &s_ilParams.maxOscRollDeg, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Max Osc Pitch (deg)", &s_ilParams.maxOscPitchDeg, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Max Osc Yaw (deg)", &s_ilParams.maxOscYawDeg, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Osc Freq Primary (Hz)", &s_ilParams.oscFreqPrimary, 0.1f, 3.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Osc Freq Secondary (Hz)", &s_ilParams.oscFreqSecond, 0.1f, 3.f, "%.2f");
-                    changed |= ImGui::SliderFloat("External Ref Speed Trans (u/s)", &s_ilParams.externalRefSpeedTrans, 1.f, 200.f, "%.1f");
-                    {
-                        float refRotDeg = s_ilParams.externalRefSpeedRot * radToDeg;
-                        if (ImGui::SliderFloat("External Ref Speed Rot (deg/s)", &refRotDeg, 5.f, 500.f, "%.1f")) {
-                            s_ilParams.externalRefSpeedRot = MathUtils::DegToRad(refRotDeg);
-                            changed = true;
-                        }
-                    }
-                    changed |= ImGui::SliderFloat("Amplitude Smoothing Tau (s)", &s_ilParams.ampSmoothingTau, 0.01f, 1.f, "%.3f");
-
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Per-System Direct-Read Weights (0 = disable that system's contribution here only):");
-                    changed |= ImGui::SliderFloat("Weight: CQB Aiming", &s_ilParams.weightCQBAiming, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Weapon Drift", &s_ilParams.weightWeaponDrift, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Flinch", &s_ilParams.weightFlinch, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Flinch Explosion", &s_ilParams.weightFlinchExplosion, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Speed Lower", &s_ilParams.weightSpeedLower, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Crouch Lower", &s_ilParams.weightCrouchLower, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Lean Positioning", &s_ilParams.weightLeanPositioning, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Look Inertia", &s_ilParams.weightLookInertia, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Pitch Leveling", &s_ilParams.weightPitchLeveling, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Proximity Lower", &s_ilParams.weightProximityLower, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Jump Impulse", &s_ilParams.weightJumpImpulse, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Strafe Roll", &s_ilParams.weightStrafeRoll, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Water Raise", &s_ilParams.weightWaterRaise, 0.f, 5.f, "%.2f");
-
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Gate-System Weights (source 1, world-camera swing — largest applicable weight wins when gates overlap):");
-                    changed |= ImGui::SliderFloat("Weight: Clip Speed (draw/sheathe)", &s_ilParams.weightClipSpeedDraw, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Clip Speed (chamber)", &s_ilParams.weightClipSpeedChamber, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Clip Speed (reload)", &s_ilParams.weightClipSpeedReload, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Relaxed Lower", &s_ilParams.weightRelaxedLower, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Reload ADS Hold", &s_ilParams.weightReloadADSHold, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: Sprint Transition", &s_ilParams.weightSprintTransition, 0.f, 5.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Weight: ADS Follower", &s_ilParams.weightADSFollower, 0.f, 5.f, "%.2f");
-
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Magnitude Scaling (multiplies maxOscRollDeg/PitchDeg/YawDeg):");
-                    changed |= ImGui::SliderFloat("Magnitude: Weapon Weight Penalty", &s_ilParams.magnitudeTuning.weaponWeightPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Arm Armor Weight Penalty", &s_ilParams.magnitudeTuning.armWeightPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Move Speed Penalty", &s_ilParams.magnitudeTuning.moveSpeedPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Fatigue Penalty", &s_ilParams.magnitudeTuning.fatiguePenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Arm Condition Penalty", &s_ilParams.magnitudeTuning.armConditionPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Strength Bonus", &s_ilParams.magnitudeTuning.strengthBonus, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Crouch Bonus", &s_ilParams.magnitudeTuning.crouchBonus, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Combat Pressure Penalty", &s_ilParams.magnitudeTuning.combatPressurePenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Magnitude: Power Armor Bonus", &s_ilParams.magnitudeTuning.powerArmorBonus, 0.f, 1.f, "%.2f");
-
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Tau Scaling (multiplies ampSmoothingTau):");
-                    changed |= ImGui::SliderFloat("Tau: Weapon Weight Penalty", &s_ilParams.tauTuning.weaponWeightPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Arm Armor Weight Penalty", &s_ilParams.tauTuning.armWeightPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Move Speed Penalty", &s_ilParams.tauTuning.moveSpeedPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Fatigue Penalty", &s_ilParams.tauTuning.fatiguePenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Arm Condition Penalty", &s_ilParams.tauTuning.armConditionPenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Strength Bonus", &s_ilParams.tauTuning.strengthBonus, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Crouch Bonus", &s_ilParams.tauTuning.crouchBonus, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Combat Pressure Penalty", &s_ilParams.tauTuning.combatPressurePenalty, 0.f, 1.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Tau: Power Armor Bonus", &s_ilParams.tauTuning.powerArmorBonus, 0.f, 1.f, "%.2f");
-
-                    if (changed) {
-                        InstabilityLayer::SetParams(s_ilParams);
-                    }
-
-                    if (ImGui::Button("Reset to Defaults")) {
-                        s_ilParams = InstabilityLayer::Params{};
-                        InstabilityLayer::SetParams(s_ilParams);
-                    }
-                }
+                // Instability Layer's tunables are all edited on its menu page, so there is no Tuning panel here.
+                // See ARCHITECTURE.md#InstabilityLayer.
             }
 
             // ── Fatigue System ───────────────────────────────────────────────
             if (s_selectedSystemIndex == 6) {
-                ImGui::Checkbox("Fatigue System Enabled", &FatigueSystem::kEnabled);
+                ImGui::Checkbox("Fatigue System Enabled", &FatigueSystem::kEnabled.value);
                 ImGui::TextDisabled("  Only gates AP-cost side effects; scaling factors stay live below regardless");
                 ImGui::Separator();
 
@@ -4394,6 +4172,8 @@ namespace
 
                 ImGui::Text("  Moving AP Drain:   %.3f AP/s", fs.effectiveDrainRate);
                 ImGui::Text("  Crouch AP Regen:   %.3f AP/s (Vanilla: %.3f)", fs.activeCrouchRegen, fs.vanillaRegenRate);
+                ImGui::Text("  Drain Scale:       %.3fx (Weapon/Armor/Endurance, preview-able via Simulate toggles)", fs.drainScale);
+                ImGui::Text("  Crouch Drain Mult: %.3fx", fs.crouchDrainMult);
                 ImGui::Spacing();
 
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Painkiller Override (MAIM Redux):");
@@ -4416,8 +4196,6 @@ namespace
 
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Handling Factors:");
                 ImGui::Text("  Control Factor:    %.3f (Stiffness scaling)", fs.controlFactor);
-                ImGui::Text("  Spring Ctrl Fact:  %.3f (Transition scaling)", fs.springControlFactor);
-                ImGui::Text("  Stability Factor:  %.3f (Sway/Recoil scaling)", fs.stabilityFactor);
                 ImGui::Text("  Arm Health:        %.0f%%", fs.armCondition * 100.f);
                 ImGui::Separator();
                 ImGui::Spacing();
@@ -4442,11 +4220,14 @@ namespace
                 ImGui::Spacing();
 
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Jump Multipliers:");
-                ImGui::Text("  Weight Penalty:    %.3fx", fs.weightMult);
+                ImGui::Text("  Weapon Weight Penalty: %.3fx", fs.weaponMult);
+                ImGui::Text("  Full Armor Weight Penalty: %.3fx", fs.armorMult);
                 ImGui::Text("  Fatigue Penalty:   %.3fx", fs.fatigueMult);
                 ImGui::Text("  Strength Bonus:    %.3fx", fs.strMult);
                 ImGui::Text("  Speed Bonus:       %.3fx", fs.speedMult);
+                ImGui::Text("  Power Armor Bonus: %.3fx", fs.powerArmorMult);
                 ImGui::Text("  Leg Penalty:       %.3fx", fs.legMult);
+                ImGui::Text("  Combat Pressure Penalty: %.3fx", fs.combatPressureMult);
 
             }
 
@@ -4499,7 +4280,7 @@ namespace
                 ImGui::Checkbox("Draw fake-interior volumes (pink wireframe)", &s_drawShelterVolumes);
                 ImGui::Separator();
 
-                ImGui::Checkbox("Wet Shiver Enabled", &WetShiver::kEnabled);
+                ImGui::Checkbox("Wet Shiver Enabled", &WetShiver::kEnabled.value);
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Wet Shiver Status:");
                 if (ws.enabled) {
                     ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f), "  Feature ENABLED");
@@ -4575,7 +4356,7 @@ namespace
                     ws.rainActive ? "  [exposed]" : "");
                 ImGui::Text("  Soak:");
                 ImGui::SameLine();
-                soakBar(ws.rainSoak, WetShiver::kRainGraceSeconds);
+                soakBar(ws.rainSoak, WetShiver::kRainGraceSeconds.value);
                 if (ws.rainActive)
                     ImGui::Text("  accumulates in %.1f s", ws.rainAccumRemain);
                 else
@@ -4584,7 +4365,7 @@ namespace
                 ImGui::SameLine();
                 ImGui::ProgressBar(ws.rainEnv, ImVec2(-1, 0));
                 ImGui::Text("  Magnitude:      %.3f  (cool-down %.0f s)",
-                    ws.rainMag, WetShiver::kRainCooldownSeconds);
+                    ws.rainMag, WetShiver::kRainCooldownSeconds.value);
                 ImGui::Spacing();
 
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Water:");
@@ -4594,7 +4375,7 @@ namespace
                     ws.waterActive ? "  [in water]" : "");
                 ImGui::Text("  Soak:");
                 ImGui::SameLine();
-                soakBar(ws.waterSoak, WetShiver::kWaterGraceSeconds);
+                soakBar(ws.waterSoak, WetShiver::kWaterGraceSeconds.value);
                 ImGui::Text("  submersion %.2f", ws.submersionFrac);
                 if (ws.waterActive)
                     ImGui::Text("  accumulates in %.1f s", ws.waterAccumRemain);
@@ -4605,7 +4386,7 @@ namespace
                 ImGui::ProgressBar(ws.waterEnv, ImVec2(-1, 0));
                 ImGui::Text("  Endurance scl:  %.3f", ws.enduranceScale);
                 ImGui::Text("  Magnitude:      %.3f  (cool-down %.0f s)",
-                    ws.waterMag, WetShiver::kWaterCooldownSeconds);
+                    ws.waterMag, WetShiver::kWaterCooldownSeconds.value);
                 ImGui::Spacing();
                 ImGui::Separator();
 
@@ -4688,9 +4469,8 @@ namespace
                 ImGui::Spacing();
                 ImGui::Separator();
 
-                // ── Application-side (downstream of every gate above) ──
-                // All 9 gates can be green and "engaged" can be firing every frame while THIS
-                // still silently zeroes the follower's actual on-screen output.
+                // Application-side (downstream of every gate above): all 9 gates can be green and this can still zero the
+                // follower's on-screen output.
                 ImGui::TextColored(ImVec4(1.0f, 1.0f, 0.6f, 1.0f), "Application-side (can silently zero output even when all gates above are green):");
                 if (afd.outputSuppressed) {
                     ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f),
@@ -4772,7 +4552,7 @@ namespace
 
             // ── CQB Aiming ───────────────────────────────────────────────────
             if (s_selectedSystemIndex == 3) {
-                ImGui::Checkbox("CQB Aiming Enabled", &CQBAiming::kEnabled);
+                ImGui::Checkbox("CQB Aiming Enabled", &CQBAiming::kEnabled.value);
 
                 bool cqbRemember = CQBAiming::GetRemember();
                 if (ImGui::Checkbox("Remember CQB Aim (reengage at sightedStateEnter)", &cqbRemember)) {
@@ -4825,19 +4605,22 @@ namespace
                 // ── Section 3: Pose Contribution Deflections ──
                 ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Pose Contribution (factor-scaled):");
                 {
-                    const CQBAiming::Params liveParams = CQBAiming::GetParams();
+                    // Every Params field is a GAHTunable<float> now — read directly instead of
+                    // through CQBAiming::GetParams() (removed once nothing else used it).
                     auto DrawDeflectionBarLocal = [](const char* label, float offset, float maxOffset) {
                         float norm = (maxOffset != 0.f) ? std::clamp((offset + std::abs(maxOffset)) / (2.f * std::abs(maxOffset)), 0.f, 1.f) : 0.5f;
                         char buf[64];
                         std::snprintf(buf, sizeof(buf), "%s: %.2f / %.2f", label, offset, maxOffset);
                         ImGui::ProgressBar(norm, ImVec2(-1.f, 15.f), buf);
                     };
-                    DrawDeflectionBarLocal("Trans X (right)  ", cqb.factor * liveParams.translateX, liveParams.translateX);
-                    DrawDeflectionBarLocal("Trans Y (fwd)    ", cqb.factor * liveParams.translateY, liveParams.translateY);
-                    DrawDeflectionBarLocal("Trans Z (up)     ", cqb.factor * liveParams.translateZ, liveParams.translateZ);
-                    DrawDeflectionBarLocal("Rot Roll         ", MathUtils::RadToDeg(cqb.factor * liveParams.rollAngle), MathUtils::RadToDeg(liveParams.rollAngle));
-                    DrawDeflectionBarLocal("Rot Pitch        ", MathUtils::RadToDeg(cqb.factor * liveParams.pitchAngle), MathUtils::RadToDeg(liveParams.pitchAngle));
-                    DrawDeflectionBarLocal("Rot Yaw          ", MathUtils::RadToDeg(cqb.factor * liveParams.yawAngle), MathUtils::RadToDeg(liveParams.yawAngle));
+                    DrawDeflectionBarLocal("Trans X (right)  ", cqb.factor * CQBAiming::kTranslateX, CQBAiming::kTranslateX);
+                    DrawDeflectionBarLocal("Trans Y (fwd)    ", cqb.factor * CQBAiming::kTranslateY, CQBAiming::kTranslateY);
+                    DrawDeflectionBarLocal("Trans Z (up)     ", cqb.factor * CQBAiming::kTranslateZ, CQBAiming::kTranslateZ);
+                    // Roll/pitch/yaw are GAHTunable<float> degrees (CQBAiming::kPoseRollAngleDeg
+                    // etc.) — read directly, already in degrees.
+                    DrawDeflectionBarLocal("Rot Roll         ", cqb.factor * CQBAiming::kPoseRollAngleDeg, CQBAiming::kPoseRollAngleDeg);
+                    DrawDeflectionBarLocal("Rot Pitch        ", cqb.factor * CQBAiming::kPosePitchAngleDeg, CQBAiming::kPosePitchAngleDeg);
+                    DrawDeflectionBarLocal("Rot Yaw          ", cqb.factor * CQBAiming::kPoseYawAngleDeg, CQBAiming::kPoseYawAngleDeg);
                 }
                 ImGui::Spacing();
 
@@ -4854,48 +4637,13 @@ namespace
                 }
                 ImGui::Spacing();
 
-                if (ImGui::CollapsingHeader("Tuning (live, no rebuild needed)", ImGuiTreeNodeFlags_DefaultOpen)) {
-                    static CQBAiming::Params s_cqbParams = CQBAiming::GetParams();
-                    static bool s_cqbParamsInit = false;
-                    if (!s_cqbParamsInit) {
-                        s_cqbParams = CQBAiming::GetParams();
-                        s_cqbParamsInit = true;
-                    }
-
-                    auto DegSlider = [](const char* label, float* radValue, float minDeg, float maxDeg) {
-                        float deg = MathUtils::RadToDeg(*radValue);
-                        const bool changed = ImGui::SliderFloat(label, &deg, minDeg, maxDeg, "%.2f deg");
-                        if (changed) *radValue = MathUtils::DegToRad(deg);
-                        return changed;
-                    };
-
-                    bool changed = false;
-                    ImGui::TextDisabled("Pose offset (reached at factor == 1):");
-                    changed |= DegSlider("Roll", &s_cqbParams.rollAngle, -45.f, 45.f);
-                    changed |= DegSlider("Pitch", &s_cqbParams.pitchAngle, -45.f, 45.f);
-                    changed |= DegSlider("Yaw", &s_cqbParams.yawAngle, -45.f, 45.f);
-                    changed |= ImGui::SliderFloat("Translate X (fwd)", &s_cqbParams.translateX, -20.f, 20.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Translate Y (right)", &s_cqbParams.translateY, -20.f, 20.f, "%.2f");
-                    changed |= ImGui::SliderFloat("Translate Z (up)", &s_cqbParams.translateZ, -20.f, 20.f, "%.2f");
-                    ImGui::Spacing();
-                    ImGui::TextDisabled("Spring:");
-                    changed |= ImGui::SliderFloat("Spring Stiffness (K)", &s_cqbParams.springK, 1.f, 1000.f, "%.1f");
-                    changed |= ImGui::SliderFloat("Damping Ratio (zeta)", &s_cqbParams.dampingRatio, 0.1f, 3.f, "%.2f");
-
-                    if (changed) {
-                        CQBAiming::SetParams(s_cqbParams);
-                    }
-
-                    if (ImGui::Button("Reset to Defaults")) {
-                        s_cqbParams = CQBAiming::kDefaults;
-                        CQBAiming::SetParams(s_cqbParams);
-                    }
-                }
+                // CQB Aiming's pose fields are all edited on its menu page, so there is no Tuning panel here.
+                // See ARCHITECTURE.md#CQBAiming.
             }
 
             // ── FOV Smoothing ────────────────────────────────────────────────
             if (s_selectedSystemIndex == 9) {
-                ImGui::Checkbox("FOV Smoothing Enabled", &FovSmoothing::kEnabled);
+                ImGui::Checkbox("FOV Smoothing Enabled", &FovSmoothing::kEnabled.value);
                 ImGui::Separator();
 
                 const auto fs = FovSmoothing::GetDebugData();
@@ -5069,9 +4817,8 @@ namespace
 
 void DebugOverlay::Install()
 {
-    // REL::ID(224250) + 0x419 is the call site of D3D11CreateDeviceAndSwapChain
-    // inside the game's renderer init function (verified in gunmover for F4 1.10.163).
-    // We patch this CALL so we can steal the device/swapchain after creation.
+    // REL::ID(224250) + 0x419 is the D3D11CreateDeviceAndSwapChain call inside the renderer init (verified in gunmover,
+    // 1.10.163); patched to capture the device and swapchain.
     constexpr REL::ID kD3DCreateCallSite{ 224250 };
     const auto callAddr = REL::Relocation<std::uintptr_t>{ kD3DCreateCallSite }.address() + 0x419;
 

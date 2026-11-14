@@ -14,13 +14,6 @@ namespace
 {
     using namespace SpeedLower;  // tuning constants now live in SpeedLower.h
 
-    static constexpr float kMaxRollAngle  = MathUtils::DegToRad(kMaxRollAngleDeg);
-    static constexpr float kMaxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg);
-    static constexpr float kMaxYawAngle   = MathUtils::DegToRad(kMaxYawAngleDeg);
-    static constexpr float kPistolRollAngle  = MathUtils::DegToRad(kPistolRollAngleDeg);
-    static constexpr float kPistolPitchAngle = MathUtils::DegToRad(kPistolPitchAngleDeg);
-    static constexpr float kPistolYawAngle   = MathUtils::DegToRad(kPistolYawAngleDeg);
-
     // See ARCHITECTURE.md#Pistol-pose-override.
     RE::BGSKeyword* GetPistolKeyword()
     {
@@ -67,11 +60,8 @@ namespace
         return std::pow(t, SpeedLower::kLoweringCurveExp);
     }
 
-    // Scales a base spring stiffness by the same contextual signals CrouchLower's
-    // ComputeEffectiveSpringK already uses — one shared multiplier set, applied to whichever
-    // baseK (Normal/Fast/Strafe) the caller passes in. No movement penalty (redundant — this
-    // whole feature is already speed-driven); combat pressure is a BONUS here (stiffer), not a
-    // penalty — matches RelaxedLower's Raise spring direction.
+    // Scales a base spring stiffness (Normal/Fast/Strafe) by the same signals as CrouchLower's ComputeEffectiveSpringK. No movement
+    // penalty (the feature is already speed-driven); combat pressure is a bonus here, like RelaxedLower's raise spring.
     struct SpringKBreakdown
     {
         float effectiveK = 0.f;
@@ -81,22 +71,29 @@ namespace
 
     SpringKBreakdown ComputeEffectiveSpringK(float a_baseK)
     {
-        const float weaponLerp     = WeightScaling::GetWeaponWeightLerp();
-        const float armLerp        = WeightScaling::GetArmArmorWeightLerp();
-        const float strLerp        = SpecialScaling::GetStrengthLerp();
-        const float fKSpring       = FatigueSystem::GetSpringControlFactor();
-        const float armCond        = FatigueSystem::GetArmConditionFactor();
-        const float crouchBlend    = MovementScaling::GetCrouchBlend();
-        const float combatPressure = Flinch::GetCombatPressure();
+        // Ground-truth isolation: while ANY Scaling simulate toggle is on, every other term reads
+        // neutral instead of live game state. See ARCHITECTURE.md#SpeedLower.
+        const bool anySim = kSimWeaponWeightPenalty || kSimArmArmorWeightPenalty || kSimFatiguePenalty ||
+            kSimStrBonus || kSimCrouchBonus || kSimPowerArmorBonus || kSimArmConditionPenalty ||
+            kSimCombatPressureBonus;
+
+        const float weaponLerp     = kSimWeaponWeightPenalty   ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+        const float armLerp        = kSimArmArmorWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+        const float strLerp        = kSimStrBonus              ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+        const float fatigueFactor  = kSimFatiguePenalty        ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+        const float armCond        = kSimArmConditionPenalty   ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+        const float crouchBlend    = kSimCrouchBonus           ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+        const float combatPressure = kSimCombatPressureBonus   ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+        const bool  inPowerArmor   = kSimPowerArmorBonus       || (!anySim && SpecialScaling::IsInPowerArmor());
 
         SpringKBreakdown b{};
         b.weightMult        = MathUtils::PenaltyMult(kWeightPenaltyFrac, weaponLerp) * MathUtils::PenaltyMult(kArmArmorWeightPenaltyFrac, armLerp);
         b.statMult          = MathUtils::BonusMult(kStrBonusFrac, strLerp);
-        b.fatigueMult       = MathUtils::PenaltyMult(kFatiguePenaltyFrac, 1.0f - fKSpring);
+        b.fatigueMult       = MathUtils::PenaltyMult(kFatiguePenaltyFrac, 1.0f - fatigueFactor);
         b.armCondMult       = MathUtils::PenaltyMult(kArmConditionPenaltyFrac, 1.0f - armCond);
         b.crouchMult        = MathUtils::BonusMult(kCrouchBonusFrac, crouchBlend);
         b.combatPressureMult = MathUtils::BonusMult(kCombatPressureBonusFrac, combatPressure);
-        b.powerArmorMult    = MathUtils::ConditionalBonusMult(SpecialScaling::IsInPowerArmor(), kPowerArmorBonusFrac);
+        b.powerArmorMult    = MathUtils::ConditionalBonusMult(inPowerArmor, kPowerArmorBonusFrac);
         b.effectiveK = a_baseK * b.weightMult * b.statMult * b.fatigueMult * b.armCondMult
                      * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
         return b;
@@ -105,6 +102,15 @@ namespace
 
 namespace SpeedLower
 {
+    // Mutually exclusive: turning one on turns the other off (direct .value write, so its own
+    // onChanged doesn't re-fire).
+    void SelectSimulatedStrafe(bool a_isRight, bool a_on)
+    {
+        if (a_on) {
+            (a_isRight ? kSimStrafeLeft : kSimStrafeRight).value = false;
+        }
+    }
+
     void Install()
     {
         Reset();
@@ -116,9 +122,9 @@ namespace SpeedLower
         if (!kEnabled) return;
 
         const float speed = MovementScaling::GetCurrentSpeed();
-        s_smoothedSpeed = s_smoothedSpeed + (speed - s_smoothedSpeed) * (std::min)(1.0f, dt * 8.0f);
+        s_smoothedSpeed = s_smoothedSpeed + (speed - s_smoothedSpeed) * (std::min)(1.0f, dt * kSpeedSmoothingRate);
 
-        float target = SpeedFactor(s_smoothedSpeed) * SpecialScaling::GetLoweringMagnitudeMult();
+        float target = kSimSpeedLowering ? 1.0f : SpeedFactor(s_smoothedSpeed) * SpecialScaling::GetLoweringMagnitudeMult();
 
         if (RaiseSuppression::IsSuppressed() || RelaxedLower::IsActive())
         {
@@ -152,9 +158,14 @@ namespace SpeedLower
 
         s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f); // small overshoot allowed past [0,1], not hard-clamped
 
-        const float lateralTarget = (RaiseSuppression::IsSuppressed() || RelaxedLower::IsActive())
-            ? 0.f
-            : MovementScaling::GetStrafeFactor() * kMaxStrafeLateral * SpecialScaling::GetLoweringMagnitudeMult();
+        float lateralTarget;
+        if (RaiseSuppression::IsSuppressed() || RelaxedLower::IsActive()) {
+            lateralTarget = 0.f;
+        } else if (kSimStrafeLeft || kSimStrafeRight) {
+            lateralTarget = (kSimStrafeRight ? 1.0f : -1.0f) * kMaxStrafeLateral; // right = +, like GetStrafeFactor()
+        } else {
+            lateralTarget = MovementScaling::GetStrafeFactor() * kMaxStrafeLateral * SpecialScaling::GetLoweringMagnitudeMult();
+        }
         const float lateralBaseK = s_fastRaiseActive ? kSpringK_Fast : kSpringK_Strafe;
         const float lateralK = ComputeEffectiveSpringK(lateralBaseK).effectiveK;
         const float cStrafe = MathUtils::CriticalDamping(lateralK, kDampingRatio);
@@ -189,11 +200,11 @@ namespace SpeedLower
         }
 
         const float lf = s_lowerFactor;
-        const bool  isPistol = kUsePistolPose && IsPistolEquipped();
+        const bool  isPistol = kSimPistolPose || (kUsePistolPose && IsPistolEquipped());
 
-        float roll   = lf * (isPistol ? kPistolRollAngle  : kMaxRollAngle);
-        float pitch  = lf * (isPistol ? kPistolPitchAngle : kMaxPitchAngle);
-        float yaw    = lf * (isPistol ? kPistolYawAngle   : kMaxYawAngle);
+        float roll   = lf * MathUtils::DegToRad(isPistol ? kPistolRollAngleDeg  : kMaxRollAngleDeg);
+        float pitch  = lf * MathUtils::DegToRad(isPistol ? kPistolPitchAngleDeg : kMaxPitchAngleDeg);
+        float yaw    = lf * MathUtils::DegToRad(isPistol ? kPistolYawAngleDeg   : kMaxYawAngleDeg);
         float transX = s_strafeLateralFactor;
         float transY = lf * (isPistol ? kPistolTranslateY    : kMaxTranslateY);
         float transZ = lf * (isPistol ? kPistolTranslateVert : kMaxTranslateVert);
@@ -209,7 +220,7 @@ namespace SpeedLower
 		const float spdFact = SpeedFactor(speed);
 		const float magMult = SpecialScaling::GetLoweringMagnitudeMult();
 
-		float target = spdFact * magMult;
+		float target = kSimSpeedLowering ? 1.0f : spdFact * magMult;
 		if (RaiseSuppression::IsSuppressed() || RelaxedLower::IsActive())
 		{
 			target = 0.f;
@@ -242,9 +253,9 @@ namespace SpeedLower
 			.maxStrafeLateral = kMaxStrafeLateral,
 			.maxTranslateY = kMaxTranslateY,
 			.maxTranslateVert = kMaxTranslateVert,
-			.maxRollAngle = kMaxRollAngle,
-			.maxPitchAngle = kMaxPitchAngle,
-			.maxYawAngle = kMaxYawAngle,
+			.maxRollAngle = MathUtils::DegToRad(kMaxRollAngleDeg),
+			.maxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg),
+			.maxYawAngle = MathUtils::DegToRad(kMaxYawAngleDeg),
 			.isPistolEquipped = IsPistolEquipped()
 		};
 	}

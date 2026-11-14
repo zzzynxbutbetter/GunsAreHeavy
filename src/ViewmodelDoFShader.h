@@ -1,4 +1,5 @@
 #pragma once
+#include "TunableRegistry.h"
 
 #ifdef GUNSAREHEAVY_OVERLAY
 #include <cstdint>
@@ -12,32 +13,162 @@ struct IDXGISwapChain;
 
 namespace ViewmodelDoFShader
 {
-	inline bool kEnabled = true;
+	// Forward-declared so the Simulate controls below can call them.
+	void OnFire();
+	void SimulateADSEntry();
+	bool IsPersistentDoFEnabled();
 
-	// Radius multiplier on top of kBlurRadiusUV and the focus-distance falloff, ADS-only. Scales
-	// blur RADIUS, not a sharp/blurred blend — see ARCHITECTURE.md#ViewmodelDoFShader.
-	inline float kGlobalBlurStrength = 0.75f;
+	// Tuning: see ARCHITECTURE.md#ViewmodelDoFShader. The blur only renders in first person; the Simulate controls
+	// preview it with the menu open.
 
-	// Fade window (0 = nearest viewmodel pixel this frame, 1 = farthest, from a per-frame GPU
-	// min/max depth reduction) center + width as fractions of that range. See ARCHITECTURE.md#ViewmodelDoFShader.
-	inline float kFadeWindowCenterFraction = 0.75f;
-	inline float kFadeWindowWidthFraction  = 0.30f;
+	// Master switch. While off, nothing is rendered and every other entry on this page is grayed out.
+	inline TunableRegistry::GAHTunable<bool> kEnabled{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "Enabled", .label = "Enabled",
+		.description = "Master switch. While off, no depth of field is rendered, and every other "
+			"setting on this page (including Simulate toggles and buttons) is grayed out.",
+		.defaultValue = true,
+	}};
 
-	// Blur radius in screen-space UV at full fade strength; IS the blur size, no downsample chain.
-	inline float kBlurRadiusUV = 0.0040f;
+	// ---- Blur ----
 
-	// ---- Legacy IMOD-parity knobs — see ARCHITECTURE.md#ViewmodelDoFShader ----
+	// Holds the persistent blur at full ramp as if fully aimed down sights.
+	inline TunableRegistry::GAHTunable<bool> kSimADSBlur{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "SimADSBlur",
+		.label = "Simulate ADS Blur",
+		.description = "Holds the persistent blur at full strength as if you were fully aimed down "
+			"sights, even when you are not, so strength, radius and the fade window can be tuned "
+			"in real time.",
+		.defaultValue = false, .transient = true,
+		.isEnabled = [] { return IsPersistentDoFEnabled(); },
+	}};
+	inline TunableRegistry::GAHActionButton kSimShot{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "SimShot",
+		.label = "Simulate Shot",
+		.description = "Plays the fire pulse once.",
+		.invoke = [] { OnFire(); },
+	}};
+	inline TunableRegistry::GAHActionButton kSimADSEntry{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "SimADSEntry",
+		.label = "Simulate ADS Entry",
+		.description = "Replays the ADS-entry ramp-in and focus pulse once.",
+		.invoke = [] { SimulateADSEntry(); },
+		.inlineWithPrevious = true,
+	}};
 
-	inline bool kPersistentDoFEnabled	= true;		// ramped ADS-hold blur; ported from kPersistentADSDoF
-	inline float kCombatPressureBlurGrowth = 1.6f;	// kBlurRadiusUV growth at full combat pressure, persistent-only
-	inline float kFireImpulseStrength	= 0.8f;		// fire pulse strength, additive on top of persistent strength
-	inline float kImpulseDecayDuration	= 1.5f;		// shared decay for fire pulse and persistent ramp-in
-	inline float kADSFocusImpulse		= 1.0f;		// ADS-entry focus pulse strength; ported from kADSFocusStrength
-	inline bool kFocusPulseOnADSEntry	= true;		// ported from kFocusOnADSEntry
-	inline bool kReticleRefocusEnabled	= true;		// reticle mask briefly withdraws on the same pull as the fade push
+	// Ramped ADS-hold blur; ported from kPersistentADSDoF.
+	inline TunableRegistry::GAHTunable<bool> kPersistentDoFEnabled{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "PersistentDoFEnabled",
+		.label = "Persistent DoF Enabled",
+		.description = "Whether the blur is held for as long as you are aimed down sights, ramping "
+			"in after entry. When off, only the fire and ADS-entry pulses blur the weapon. Grays "
+			"out Global Blur Strength and the Combat Pressure group",
+		.defaultValue = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kGlobalBlurStrength{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "GlobalBlurStrength",
+		.label = "Global Blur Strength",
+		.description = "Strength of the persistent blur while aiming down sights. Fire and ADS-entry "
+			"pulses add on top of it",
+		.defaultValue = 0.75f, .min = 0.0f, .max = 1.0f,
+		.hardMin = 0.0f, // a negative strength would invert the blend
+		.isEnabled = [] { return kPersistentDoFEnabled.value; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kBlurRadiusUV{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "BlurRadiusUV",
+		.label = "Blur Radius",
+		.description = "Blur size at full strength, as a fraction of the screen",
+		.defaultValue = 0.0040f, .min = 0.001f, .max = 0.010f,
+		.hardMin = 0.0f, // a negative radius would sample on the wrong side
+	}};
+	inline TunableRegistry::GAHTunable<float> kFadeWindowCenterFraction{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "FadeWindowCenterFraction",
+		.label = "Fade Window Center",
+		.description = "Middle of the blur's fade-out along the weapon's depth range (0 = nearest "
+			"part, 1 = farthest). Parts nearer than the window are blurred, parts beyond it stay sharp",
+		.defaultValue = 0.75f, .min = 0.0f, .max = 1.0f,
+		.hardMin = 0.0f, .hardMax = 1.0f, // c + (1 - c) * pull overshoots past 1 otherwise
+	}};
+	inline TunableRegistry::GAHTunable<float> kFadeWindowWidthFraction{{
+		.section = "Viewmodel Depth of Field", .group = "Blur", .key = "FadeWindowWidthFraction",
+		.label = "Fade Window Width",
+		.description = "How wide the blur's fade-out is. Low values give a sharp cutoff, high "
+			"values a gradual falloff",
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.01f, // the shader divides by the window width
+	}};
 
-	// Extra dilation radius (px) past the reticle diff mask's exact edge, for AA/bloom fringe. 0 = off.
-	inline float kReticleMaskPaddingPx = 0.0f;
+	// ---- Pulses ----
+
+	inline TunableRegistry::GAHTunable<float> kFireImpulseStrength{{
+		.section = "Viewmodel Depth of Field", .group = "Pulses", .key = "FireImpulseStrength",
+		.label = "Fire Impulse Strength",
+		.description = "Strength of the extra blur pulse each shot, added on top of the persistent "
+			"blur. The fade window and reticle also pull toward fully sharp for the pulse",
+		.defaultValue = 0.8f, .min = 0.0f, .max = 2.0f,
+		.hardMin = 0.0f,
+	}};
+	inline TunableRegistry::GAHTunable<bool> kFocusPulseOnADSEntry{{
+		.section = "Viewmodel Depth of Field", .group = "Pulses", .key = "FocusPulseOnADSEntry",
+		.label = "Focus Pulse On ADS Entry",
+		.description = "Whether entering ADS plays a focus pulse that fades out as the persistent "
+			"blur ramps in",
+		.defaultValue = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kADSFocusImpulse{{
+		.section = "Viewmodel Depth of Field", .group = "Pulses", .key = "ADSFocusImpulse",
+		.label = "ADS Focus Impulse",
+		.description = "Strength of the ADS-entry focus pulse",
+		.defaultValue = 1.0f, .min = 0.0f, .max = 2.0f,
+		.hardMin = 0.0f,
+		.isEnabled = [] { return kFocusPulseOnADSEntry.value; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kImpulseDecayDuration{{
+		.section = "Viewmodel Depth of Field", .group = "Pulses", .key = "ImpulseDecayDuration",
+		.label = "Impulse Decay Duration",
+		.description = "Seconds for the fire pulse to fade out, and for the persistent blur to ramp "
+			"in after ADS entry",
+		.defaultValue = 1.5f, .min = 0.02f, .max = 3.0f,
+		.hardMin = 0.01f, // elapsed / duration — zero divides by zero
+	}};
+
+	// ---- Combat Pressure ----
+
+	inline TunableRegistry::GAHTunable<bool> kSimCombatPressure{{
+		.section = "Viewmodel Depth of Field", .group = "Combat Pressure", .key = "SimCombatPressure",
+		.label = "Simulate Combat Pressure",
+		.description = "Simulates 100% Combat Pressure for the blur growth and focus pull below.",
+		.defaultValue = false, .transient = true,
+		.isEnabled = [] { return kPersistentDoFEnabled.value; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kCombatPressureBlurGrowth{{
+		.section = "Viewmodel Depth of Field", .group = "Combat Pressure", .key = "CombatPressureBlurGrowth",
+		.label = "Combat Pressure Blur Growth",
+		.description = "Percentage the blur radius grows at 100% Combat Pressure, persistent blur "
+			"only. The fade window and reticle also pull toward fully sharp as Combat Pressure "
+			"rises, the same as for a fresh shot",
+		.defaultValue = 1.6f, .min = 0.0f, .max = 2.0f,
+		.hardMin = 0.0f,
+		.isEnabled = [] { return kPersistentDoFEnabled.value; },
+	}};
+
+	// ---- Reticle ----
+
+	inline TunableRegistry::GAHTunable<bool> kReticleRefocusEnabled{{
+		.section = "Viewmodel Depth of Field", .group = "Reticle", .key = "ReticleRefocusEnabled",
+		.label = "Reticle Refocus Enabled",
+		.description = "Whether the reticle's protection from blur briefly lifts on the same pulses "
+			"that pull the fade window toward sharp",
+		.defaultValue = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kReticleMaskPaddingPx{{
+		.section = "Viewmodel Depth of Field", .group = "Reticle", .key = "ReticleMaskPaddingPx",
+		.label = "Reticle Mask Padding",
+		.description = "Extra pixels of padding around the reticle's protected area, to cover "
+			"anti-aliasing and bloom fringing. 0 is off",
+		.defaultValue = 0.0f, .min = 0.0f, .max = 12.0f,
+		.hardMin = 0.0f, // a negative dilation radius is meaningless
+		.step = 1.0f,
+	}};
 
 	// 0 = off, 1 = tint viewmodel mask magenta, 2 = color by fadeFactor, 3 = UI diff mask, 4 = reticle diff mask.
 	inline int kDebugVisualizeMode = 0;
@@ -46,8 +177,7 @@ namespace ViewmodelDoFShader
 	void AttachExternalDevice(ID3D11Device* a_device, ID3D11DeviceContext* a_context, IDXGISwapChain* a_swapChain);
 	void RenderFrame();
 
-	// Mirror ViewmodelDoF::OnFire()/OnADSEnter()/OnADSExit()'s call sites.
-	void OnFire();
+	// Mirror ViewmodelDoF::OnFire()/OnADSEnter()/OnADSExit()'s call sites (OnFire is declared above).
 	void OnADSEnter();
 	void OnADSExit();
 

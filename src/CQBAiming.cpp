@@ -1,8 +1,11 @@
 #include "pch.h"
+#include <Windows.h> // GetAsyncKeyState — see IsModifierHeld
 #include "CQBAiming.h"
+#include "HotkeyBinding.h"
 #include "RaiseSuppression.h"
 #include "ReloadADSHold.h"
 #include "WaterRaise.h"
+#include "InputBlockHooks.h"
 #include "MathUtils.h"
 #include "CameraHooks.h"
 #include "WeightScaling.h"
@@ -19,8 +22,6 @@ namespace
 	static bool  s_remember   = kRememberDefault; // survives a gate-loss (e.g. ADS reload) when true
 	static float s_factor     = 0.f;   // 0..1 pose-blend factor
 	static float s_velocity   = 0.f;
-
-	static Params s_params = kDefaults;
 
 	// ---- Anchor-swap / depth-cancellation compensation (camComp) ----
 	// See ARCHITECTURE.md#CQBAiming for the freeze architecture and the reverted designs.
@@ -61,26 +62,43 @@ namespace
 		      moveMult = 1.f, crouchMult = 1.f, combatPressureMult = 1.f, powerArmorMult = 1.f;
 	};
 
+	// Ground-truth isolation: while any Scaling simulate toggle is on, every other term reads neutral.
+	// See ARCHITECTURE.md#CQBAiming.
 	SpringKBreakdown ComputeEffectiveSpringK(float a_baseK)
 	{
-		const float weaponLerp     = WeightScaling::GetWeaponWeightLerp();
-		const float armLerp        = WeightScaling::GetArmArmorWeightLerp();
-		const float strLerp        = SpecialScaling::GetStrengthLerp();
-		const float fKSpring       = FatigueSystem::GetSpringControlFactor();
-		const float armCond        = FatigueSystem::GetArmConditionFactor();
-		const float speedFactor    = MovementScaling::GetSpeedFactor();
-		const float crouchBlend    = MovementScaling::GetCrouchBlend();
-		const float combatPressure = Flinch::GetCombatPressure();
+		const bool simWeapon         = kSimWeightPenalty;
+		const bool simArmArmor       = kSimArmArmorWeightPenalty;
+		const bool simFatigue        = kSimFatiguePenalty;
+		const bool simStr            = kSimStrBonus;
+		const bool simMove           = kSimMovePenalty;
+		const bool simCrouch         = kSimCrouchBonus;
+		const bool simPowerArmor     = kSimPowerArmorBonus;
+		const bool simArmCond        = kSimArmConditionPenalty;
+		const bool simCombatPressure = kSimCombatPressurePenalty;
+		const bool anySim = simWeapon || simArmArmor || simFatigue || simStr || simMove ||
+			simCrouch || simPowerArmor || simArmCond || simCombatPressure;
+
+		const float weaponLerp = simWeapon ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		const float armLerp    = simArmArmor ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		const float strLerp    = simStr ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		// fatigueFactor/armCond read as "1.0 = full/no penalty" — force 0.0 to simulate 0 AP / fully
+		// crippled, or 1.0 (the neutral/no-penalty value) while some OTHER term is being isolated.
+		const float fatigueFactor = simFatigue ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+		const float armCond  = simArmCond ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		const float speedFactor    = simMove ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+		const float crouchBlend    = simCrouch ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+		const float combatPressure = simCombatPressure ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		const bool  powerArmorActive = simPowerArmor ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
 
 		SpringKBreakdown b{};
 		b.weightMult        = (1.0f - kWeightPenaltyFrac * weaponLerp) * (1.0f - kArmArmorWeightPenaltyFrac * armLerp);
 		b.statMult          = 1.0f + kStrBonusFrac * strLerp;
-		b.fatigueMult       = 1.0f - kFatiguePenaltyFrac * (1.0f - fKSpring);
+		b.fatigueMult       = 1.0f - kFatiguePenaltyFrac * (1.0f - fatigueFactor);
 		b.armCondMult       = 1.0f - kArmConditionPenaltyFrac * (1.0f - armCond);
 		b.moveMult          = MathUtils::LinearPenaltyKMult(speedFactor, kMovePenaltyFrac);
 		b.crouchMult        = 1.0f + kCrouchBonusFrac * crouchBlend;
 		b.combatPressureMult = MathUtils::LinearPenaltyKMult(combatPressure, kCombatPressurePenaltyFrac);
-		b.powerArmorMult    = SpecialScaling::IsInPowerArmor() ? (1.0f + kPowerArmorBonusFrac) : 1.0f;
+		b.powerArmorMult    = powerArmorActive ? (1.0f + kPowerArmorBonusFrac) : 1.0f;
 		b.effectiveK = a_baseK * b.weightMult * b.statMult * b.fatigueMult * b.armCondMult
 		             * b.moveMult * b.crouchMult * b.combatPressureMult * b.powerArmorMult;
 		return b;
@@ -103,8 +121,8 @@ namespace CQBAiming
 		const bool available = ComputeAvailable();
 		const float target = (s_desiredOn && available) ? 1.0f : 0.0f;
 
-		const float effectiveK = ComputeEffectiveSpringK(s_params.springK).effectiveK;
-		const float c = MathUtils::CriticalDamping(effectiveK, s_params.dampingRatio);
+		const float effectiveK = ComputeEffectiveSpringK(kSpringK).effectiveK;
+		const float c = MathUtils::CriticalDamping(effectiveK, kDampingRatio);
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
 			const float accel = effectiveK * (target - s_factor) - c * s_velocity;
 			s_velocity += accel * stepDt;
@@ -137,6 +155,22 @@ namespace CQBAiming
 		}
 	}
 
+	// Menu simulate toggle: sets the pose state directly (unlike Toggle()'s flip). Turning on auto-enters ADS with a
+	// one-shot press if needed; turning off leaves ADS alone. See kSimTogglePose.
+	void SetSimulatedActive(bool a_active)
+	{
+		if (!kEnabled) return;
+
+		if (a_active) {
+			if (!ComputeAvailable()) {
+				InputBlockHooks::RequestSyntheticADSPress();
+			}
+			s_desiredOn = true;
+		} else {
+			s_desiredOn = false;
+		}
+	}
+
 	void OnADSEnter()
 	{
 		if (!kEnabled) return;
@@ -146,8 +180,22 @@ namespace CQBAiming
 		}
 	}
 
-	void SetParams(const Params& params) { s_params = params; }
-	Params GetParams() { return s_params; }
+	bool IsMouseHotkey()
+	{
+		return HotkeyBinding::IsMouse(kHotkeyCode);
+	}
+
+	std::int32_t GetMouseHotkeyIndex()
+	{
+		return HotkeyBinding::MouseIndex(kHotkeyCode);
+	}
+
+	// GetAsyncKeyState reads physical key state, so it doesn't matter whether the modifier went down before or after
+	// the hotkey, and no event state machine is needed. See ARCHITECTURE.md#CQBAiming.
+	bool IsModifierHeld()
+	{
+		return HotkeyBinding::IsModifierHeld(kHotkeyModifierCode);
+	}
 
 	void SetRemember(bool enabled) { s_remember = enabled; }
 	bool GetRemember() { return s_remember; }
@@ -174,19 +222,20 @@ namespace CQBAiming
 
 		const float f = s_factor;
 
-		// s_camCompScreen is a frozen screen-space value (see UpdateCamComp / ARCHITECTURE.md#CQBAiming),
-		// already in this translate's convention — a plain add routes it through the same pipeline as
-		// the authored pose offset above.
+		// s_camCompScreen is a frozen screen-space value in this translate's convention, so a plain add works.
+		// See ARCHITECTURE.md#CQBAiming.
 		outTranslate = {
-			s_params.translateX * f + s_camCompScreen.x * f,
-			s_params.translateY * f + s_camCompScreen.y * f,
-			s_params.translateZ * f + s_camCompScreen.z * f
+			kTranslateX * f + s_camCompScreen.x * f,
+			kTranslateY * f + s_camCompScreen.y * f,
+			kTranslateZ * f + s_camCompScreen.z * f
 		};
 
+		// Roll/pitch/yaw are read fresh from their tunables (degrees) every frame, not cached in
+		// s_params — see CQBAiming.h's Params comment.
 		outRotate = MathUtils::GetCameraRotationMatrix(
-			s_params.rollAngle * f,
-			s_params.pitchAngle * f,
-			s_params.yawAngle * f
+			MathUtils::DegToRad(kPoseRollAngleDeg) * f,
+			MathUtils::DegToRad(kPosePitchAngleDeg) * f,
+			MathUtils::DegToRad(kPoseYawAngleDeg) * f
 		);
 	}
 
@@ -217,12 +266,8 @@ namespace CQBAiming
 		}
 		s_wasADSActiveForBlend = a_isADSActive;
 
-		// Gated on a_isADSActive, not CQBAiming::IsActive() — tracking runs in the background for
-		// the whole ADS hold; GetNodeContribution gates the frozen value's visual effect separately.
-		//
-		// A stance transition observed while still tracking commits IMMEDIATELY (freezes at whatever
-		// s_camCompScreen currently holds) rather than pausing and resuming after — see
-		// ARCHITECTURE.md#CQBAiming for why pause/resume was tried and produced a wrong ~41-unit jump.
+		// Gated on a_isADSActive, not IsActive(): tracking runs for the whole ADS hold. A stance transition while tracking
+		// commits immediately (pause/resume gave a ~41-unit jump). See ARCHITECTURE.md#CQBAiming.
 		if (a_isADSActive && s_hipfireCamValid && !s_campCompFrozen) {
 			if (stanceTransitionNow) {
 				s_campCompFrozen = true;
@@ -248,8 +293,8 @@ namespace CQBAiming
 #ifdef GUNSAREHEAVY_OVERLAY
 	DebugData GetDebugData()
 	{
-		const SpringKBreakdown b = ComputeEffectiveSpringK(s_params.springK);
-		const float c = MathUtils::CriticalDamping(b.effectiveK, s_params.dampingRatio);
+		const SpringKBreakdown b = ComputeEffectiveSpringK(kSpringK);
+		const float c = MathUtils::CriticalDamping(b.effectiveK, kDampingRatio);
 
 		return DebugData{
 			.active     = IsActive(),

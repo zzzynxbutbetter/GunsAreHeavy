@@ -1,6 +1,10 @@
 #include "pch.h"
 #include "RaiseSuppression.h"
 #include "MovementScaling.h"
+#include "ProximityLower.h"
+#include "PitchLeveling.h"
+#include "SpeedLower.h"
+#include "RelaxedLower.h"
 
 namespace
 {
@@ -23,6 +27,8 @@ namespace RaiseSuppression
     void Install()
     {
         Reset();
+        kReversalSuppressDuration.SetNotice(TunableRegistry::Severity::kInfo,
+            "Movement reversal can be tested by counterstrafing (tapping opposite direction keys).");
         F4SE::log::info("RaiseSuppression::Install - ready");
     }
 
@@ -90,6 +96,25 @@ namespace RaiseSuppression
     void TriggerFastRaise()
     {
         s_fireSuppress = kFireSuppressDuration;
+    }
+
+    // Menu simulation: starts the same timer the real crouch-start trigger does.
+    void SimulateCrouchRaise()
+    {
+        s_crouchRaiseSuppress = kReversalSuppressDuration;
+    }
+
+    // Other-tab sims that make each Simulate button visible. See ARCHITECTURE.md#RaiseSuppression.
+    bool IsFireSuppressionVisible()
+    {
+        return ProximityLower::kSimWall || ProximityLower::kSimNPC ||
+               RelaxedLower::kSimToggleLowering || IsCrouchRaiseVisible();
+    }
+
+    bool IsCrouchRaiseVisible()
+    {
+        return SpeedLower::kSimSpeedLowering ||
+               PitchLeveling::kSimMaxPitchUp || PitchLeveling::kSimMaxPitchDown;
     }
 
     bool IsSuppressed()

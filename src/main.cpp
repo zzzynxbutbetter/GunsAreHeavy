@@ -37,11 +37,13 @@
 #include "ReloadADSHold.h"
 #include "DebugOverlay.h"
 #include "ViewmodelDoFShader.h"
+#include "TunableRegistry.h"
+#include "TransitionTuning.h"
+#include "Misc.h"
+#include "F4SEMenuFrameworkIntegration.h"
 
 
-// ============================================================
-//  F4SE message listener
-// ============================================================
+// F4SE message listener
 
 namespace
 {
@@ -49,18 +51,15 @@ namespace
 	{
 		switch (a_msg->type) {
 
-			// kPreLoadGame fires right before a save begins loading.
-			// The current session's 3D world is still live at this point — tear
-			// down any injected inertia node before the scene is destroyed.
+			// kPreLoadGame fires just before a save loads, while the old 3D world is still live: tear down the injected inertia
+			// node before the scene is destroyed.
 		case F4SE::MessagingInterface::kPreLoadGame:
 			VignetteOverlay::Invalidate();
 			WetShiver::SetWorldReady(false);  // suppress the acoustic-space scan during teardown/load
 			break;
 
-			// kGameLoaded fires after the new save is fully loaded and 3D is ready.
-			// PlayerCharacter singleton is valid here — install the anim event hook.
-			// firstPerson3D is almost always null (weapon not yet drawn), so the
-			// node scan is mostly for completeness; the hook is the real work.
+			// kGameLoaded fires once the save is loaded and 3D is ready; PlayerCharacter is valid, so install the anim event hook.
+			// firstPerson3D is usually null here, so the node scan is mostly for completeness.
 		case F4SE::MessagingInterface::kGameLoaded:
 			F4SE::log::info("{} v{}.{}.{} - kGameLoaded",
 				Plugin::Name,
@@ -114,15 +113,19 @@ namespace
 			WetShiver::SetWorldReady(true);
 			break;
 
+			// kPostPostLoad fires after every plugin's Load(), so F4SE Menu Framework's DLL (optional) is loaded by now.
+			// See ARCHITECTURE.md#MenuFrameworkIntegration.
+		case F4SE::MessagingInterface::kPostPostLoad:
+			F4SEMenuFrameworkIntegration::Install();
+			break;
+
 		default:
 			break;
 		}
 	}
 }
 
-// ============================================================
-//  Plugin entry point
-// ============================================================
+// Plugin entry point
 
 // F4SE 0.6.23 (pre-NG) uses F4SEPlugin_Query + F4SEPlugin_Load.
 // Both must be exported with C linkage and __cdecl (F4SEAPI) calling convention.
@@ -181,6 +184,10 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
 	// Register WetShiver co-save callbacks now (during load) so the rain cool-down persists across
 	// save/load and cell transitions. Must happen before any save is loaded.
 	WetShiver::InitSerialization(F4SE::GetSerializationInterface());
+
+	// All GAHTunable statics have already self-registered by now (static init completes before
+	// any exported function runs) - safe to load persisted values immediately.
+	TunableRegistry::Registry::Get().Load();
 
 	F4SE::log::info("{} loaded successfully", Plugin::Name);
 	return true;

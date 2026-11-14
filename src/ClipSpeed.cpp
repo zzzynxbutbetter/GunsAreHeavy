@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ClipSpeed.h"
+#include "AmmoUtils.h"
 #include "AnimGraphRE.h"
 #include "WeightScaling.h"
 #include "AttachmentScaling.h"
@@ -12,6 +13,8 @@
 #include "Flinch.h"
 #include "ReloadADSHold.h"
 #include "SharedTuning.h"
+#include "InputBlockHooks.h"
+#include "FireDeviationHook.h"
 
 #include <algorithm>
 #include <atomic>
@@ -55,16 +58,53 @@ namespace
 	// Dynamic transition window (Hill midpoint K)
 	float s_rampWindow{ 0.1f };
 
-	// Randomized speed dips — see ARCHITECTURE.md#ClipSpeed.
+	// Randomized speed dips (see ARCHITECTURE.md#ClipSpeed). The array bound is the fixed capacity, which the
+	// dip-count tunables are clamped to via their .max (see ClipSpeed.h).
 	struct SpeedDip { float center; float width; float depth; };
-	struct SpeedDipState { int count{ 0 }; SpeedDip dips[kChamberDipMaxCount]{}; };
+	struct SpeedDipState { int count{ 0 }; SpeedDip dips[kChamberDipCapacity]{}; };
 	SpeedDipState s_chamberDips{};
 
 	// Shared by draw and sheathe (mutually exclusive, one dip pool) — no reversals here.
-	struct DrawDipState { int count{ 0 }; SpeedDip dips[kDrawDipMaxCount]{}; };
+	struct DrawDipState { int count{ 0 }; SpeedDip dips[kDrawDipCapacity]{}; };
 	DrawDipState s_drawDips{};
 
 	std::mt19937 s_dipRng{ std::random_device{}() };
+
+	// Per-pool simulate-toggle context for RollDips — see that function's own comment for why
+	// each term needs an independent pressure override rather than one shared override.
+	struct DipSimFlags
+	{
+		bool calmWidth = false, stressedWidth = false;
+		bool calmDepth = false, stressedDepth = false;
+		bool edgePlacement = false, minSpacingSim = false;
+	};
+
+	// Chambering "Simulate" button state — see ClipSpeed::SimulateChamberFiring.
+	bool s_chamberFireRefundPending = false;
+	RE::BGSEquipIndex s_chamberFireEquipIndex{};
+	std::uint32_t s_chamberFireOriginalAmmo = 0; // magazine count immediately before this press
+	std::uint64_t s_chamberFireStartCount = 0;   // FireDeviationHook::GetFireCount() snapshot before requesting the shot
+	float s_chamberFireTimeout = 0.0f;
+	constexpr float kChamberFireTimeoutSec = 1.0f;
+
+	// "Play Drawing Animation" state: uses the same synthetic-input pipeline as SimulateChamberFiring, with a snapshot
+	// of weaponState and a timeout to confirm the transition. See ARCHITECTURE.md#ClipSpeed.
+	bool s_playDrawPending = false;
+	float s_playDrawTimeout = 0.0f;
+	constexpr float kPlayDrawTimeoutSec = 1.0f;
+
+	// Auto-expiring Notice timers for the three action buttons, so a stale error doesn't outlive its cause.
+	// <0 = no countdown. See ARCHITECTURE.md#ClipSpeed.
+	float s_chamberFiringNoticeTimer = -1.0f;
+	float s_playDrawNoticeTimer = -1.0f;
+	float s_playSheatheNoticeTimer = -1.0f;
+	constexpr float kNoticeDisplaySec = 5.0f;
+
+	// Ammo helpers shared with ADS Reloading's simulated reload. SetCurrentAmmoCount is NOT a raw
+	// write — see AmmoUtils.h and ARCHITECTURE.md#ClipSpeed.
+	using AmmoUtils::GetCurrentAmmoCount;
+	using AmmoUtils::SetCurrentAmmoCount;
+	using AmmoUtils::FindEquippedWeapon;
 
 	// Chamber reversal ("fumble-and-redo") — see ARCHITECTURE.md#ClipSpeed.
 	struct ChamberReversalPoint { float triggerProgress; bool armed; };
@@ -254,27 +294,71 @@ namespace
 		return std::clamp(t.minSpeed + (1.0f - t.minSpeed) * s, t.minSpeed, 1.0f);
 	}
 
-	// Generic dip roll/apply shared by chamber and draw/sheathe — see ARCHITECTURE.md#ClipSpeed.
+	// Generic dip roll/apply shared by chamber and draw/sheathe. Calm/Stressed sims override width and depth separately;
+	// Edge-Placement and Min-Spacing bypass the RNG for a repeatable demo. See ARCHITECTURE.md#ClipSpeed.
 	template <class State>
 	void RollDips(State& a_state, int a_maxCount, float a_baseChance, float a_maxChance,
 		float a_minWidth, float a_maxWidth, float a_minDepth, float a_maxDepth,
-		float a_edgeMargin, float a_minSpacing)
+		float a_edgeMargin, float a_minSpacing, const DipSimFlags& a_sim)
 	{
 		a_state = {};
-		const float pressure = std::clamp(Flinch::GetCombatPressure(), 0.0f, 1.0f);
-		const float width  = std::lerp(a_minWidth, a_maxWidth, pressure);
-		const float depth  = std::lerp(a_minDepth, a_maxDepth, pressure);
-		const float chance = std::lerp(a_baseChance, a_maxChance, pressure);
+		const float livePressure = std::clamp(Flinch::GetCombatPressure(), 0.0f, 1.0f);
+		const bool forceDeterministic = a_sim.edgePlacement || a_sim.minSpacingSim;
 
-		std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
-		int count = 0;
-		for (int i = 0; i < a_maxCount; ++i) {
-			if (chanceDist(s_dipRng) >= chance * std::pow(0.5f, static_cast<float>(i))) {
-				break;
-			}
-			++count;
+		float width, depth;
+		if (forceDeterministic) {
+			// Edge-Placement/Min-Spacing demo a positional constraint, so use the midpoint of the width/depth range instead
+			// of live combat pressure (which made the demo invisible). See ARCHITECTURE.md#ClipSpeed.
+			width = (a_minWidth + a_maxWidth) * 0.5f;
+			depth = (a_minDepth + a_maxDepth) * 0.5f;
+		} else {
+			const float pressureForWidth = a_sim.stressedWidth ? 1.0f : (a_sim.calmWidth ? 0.0f : livePressure);
+			const float pressureForDepth = a_sim.stressedDepth ? 1.0f : (a_sim.calmDepth ? 0.0f : livePressure);
+			width = std::lerp(a_minWidth, a_maxWidth, pressureForWidth);
+			depth = std::lerp(a_minDepth, a_maxDepth, pressureForDepth);
 		}
+		// No per-term toggle governs the count/probability roll itself (matches the template —
+		// only Width/Depth/Duration/Speed rows get Calm/Stressed toggles) — always live pressure.
+		const float chance = std::lerp(a_baseChance, a_maxChance, livePressure);
+
+		const bool previewingWidthOrDepth = a_sim.calmWidth || a_sim.stressedWidth || a_sim.calmDepth || a_sim.stressedDepth;
+
+		int count;
+		if (forceDeterministic) {
+			count = 2; // both demos need exactly 2 dips to show something meaningful
+		} else if (previewingWidthOrDepth) {
+			count = 2; // a width/depth preview still wants at least one visible dip
+		} else {
+			std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
+			count = 0;
+			for (int i = 0; i < a_maxCount; ++i) {
+				if (chanceDist(s_dipRng) >= chance * std::pow(0.5f, static_cast<float>(i))) {
+					break;
+				}
+				++count;
+			}
+		}
+		count = std::min(count, a_maxCount);
 		if (count <= 0) {
+			return;
+		}
+
+		if (a_sim.edgePlacement) {
+			// Alternates edges so a forced 2-dip preview shows both boundaries at once.
+			for (int i = 0; i < count; ++i) {
+				const float center = (i % 2 == 0) ? a_edgeMargin : (1.0f - a_edgeMargin);
+				a_state.dips[a_state.count++] = { center, width, depth };
+			}
+			return;
+		}
+
+		if (a_sim.minSpacingSim) {
+			// Two dips placed symmetrically around the clip's midpoint, exactly a_minSpacing apart.
+			const float mid = 0.5f;
+			a_state.dips[a_state.count++] = { mid - a_minSpacing * 0.5f, width, depth };
+			if (count > 1) {
+				a_state.dips[a_state.count++] = { mid + a_minSpacing * 0.5f, width, depth };
+			}
 			return;
 		}
 
@@ -298,9 +382,8 @@ namespace
 		}
 	}
 
-	// Depth reduces a nominal 1.0 reference, not a_speed itself, then combines multiplicatively —
-	// see ARCHITECTURE.md#ClipSpeed for why subtracting from the already-ramped speed could freeze
-	// playback entirely.
+	// Depth reduces a nominal 1.0 reference, not a_speed, then combines multiplicatively; subtracting from the ramped
+	// speed could freeze playback. See ARCHITECTURE.md#ClipSpeed.
 	template <class State>
 	float ApplyDips(const State& a_state, float a_speed, float a_p)
 	{
@@ -323,21 +406,32 @@ namespace
 			s_chamberDips = {};
 			return;
 		}
+		const DipSimFlags sim{
+			.calmWidth = kSimChamberDipCalmWidth, .stressedWidth = kSimChamberDipStressedWidth,
+			.calmDepth = kSimChamberDipCalmDepth, .stressedDepth = kSimChamberDipStressedDepth,
+			.edgePlacement = kSimChamberDipEdgePlacement, .minSpacingSim = kSimChamberDipMinSpacing,
+		};
 		RollDips(s_chamberDips, kChamberDipMaxCount, kChamberDipBaseChance, kChamberDipMaxChance,
 			kChamberDipMinWidth, kChamberDipMaxWidth, kChamberDipMinDepth, kChamberDipMaxDepth,
-			kChamberDipEdgeMargin, kChamberDipMinSpacing);
+			kChamberDipEdgeMargin, kChamberDipMinSpacing, sim);
 	}
 
-	// Rolls draw/sheathe dip count/positions — see ARCHITECTURE.md#ClipSpeed.
+	// Rolls draw/sheathe dip count and positions. Shares kChamberDipEnabled as its master gate (one menu toggle
+	// governs both pools). See ARCHITECTURE.md#ClipSpeed.
 	void RollDrawDips()
 	{
-		if (!kDrawDipEnabled) {
+		if (!kChamberDipEnabled) {
 			s_drawDips = {};
 			return;
 		}
+		const DipSimFlags sim{
+			.calmWidth = kSimDrawDipCalmWidth, .stressedWidth = kSimDrawDipStressedWidth,
+			.calmDepth = kSimDrawDipCalmDepth, .stressedDepth = kSimDrawDipStressedDepth,
+			.edgePlacement = kSimDrawDipEdgePlacement, .minSpacingSim = kSimDrawDipMinSpacing,
+		};
 		RollDips(s_drawDips, kDrawDipMaxCount, kDrawDipBaseChance, kDrawDipMaxChance,
 			kDrawDipMinWidth, kDrawDipMaxWidth, kDrawDipMinDepth, kDrawDipMaxDepth,
-			kDrawDipEdgeMargin, kDrawDipMinSpacing);
+			kDrawDipEdgeMargin, kDrawDipMinSpacing, sim);
 	}
 
 	float ApplyChamberDips(float speed, float p) { return ApplyDips(s_chamberDips, speed, p); }
@@ -412,15 +506,27 @@ namespace
 			return;
 		}
 
-		const float pressure = std::clamp(Flinch::GetCombatPressure(), 0.0f, 1.0f);
-		const float chance = std::lerp(kChamberReversalBaseChance, kChamberReversalMaxChance, pressure);
-		s_chamberReversal.duration = std::lerp(kChamberReversalMinDuration, kChamberReversalMaxDuration, pressure);
-		s_chamberReversal.speedMult = std::lerp(kChamberReversalMinSpeedMult, kChamberReversalMaxSpeedMult, pressure);
+		const float livePressure = std::clamp(Flinch::GetCombatPressure(), 0.0f, 1.0f);
+		const float chance = std::lerp(kChamberReversalBaseChance, kChamberReversalMaxChance, livePressure);
+
+		// Same per-term independent-pressure-override treatment as RollDips — see that function's
+		// own comment for why. See ARCHITECTURE.md#ClipSpeed.
+		const float pressureForDuration = kSimChamberReversalStressedDuration ? 1.0f
+			: (kSimChamberReversalCalmDuration ? 0.0f : livePressure);
+		const float pressureForSpeed = kSimChamberReversalStressedSpeed ? 1.0f
+			: (kSimChamberReversalCalmSpeed ? 0.0f : livePressure);
+		s_chamberReversal.duration = std::lerp(kChamberReversalMinDuration, kChamberReversalMaxDuration, pressureForDuration);
+		s_chamberReversal.speedMult = std::lerp(kChamberReversalMinSpeedMult, kChamberReversalMaxSpeedMult, pressureForSpeed);
+
+		// Previewing duration/speed force-arms every point so the demo definitely fires, instead
+		// of leaving it to the probability roll.
+		const bool forceArmed = kSimChamberReversalCalmDuration || kSimChamberReversalStressedDuration ||
+			kSimChamberReversalCalmSpeed || kSimChamberReversalStressedSpeed;
 
 		std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
 		s_chamberReversal.points.reserve(progresses.size());
 		for (float p : progresses) {
-			const bool armed = chanceDist(s_dipRng) < chance;
+			const bool armed = forceArmed || (chanceDist(s_dipRng) < chance);
 			s_chamberReversal.points.push_back({ p, armed });
 		}
 	}
@@ -481,31 +587,73 @@ namespace
 		return a_clip->GetLocalTimeRaw_0x140() < duration * 0.95f;
 	}
 
-	// Calculates the dynamic physical window (K) based on weight, stats, and live state.
-	void UpdateRampWindow(const TuningParams& t)
+	// Shared formula, given already-isolated effective inputs — see UpdateChamberRampWindow/
+	// UpdateDrawRampWindow for where ground-truth isolation is actually applied.
+	float ComputeRampWindowFromInputs(const TuningParams& t, float a_weaponLerp, float a_armLerp,
+		float a_strBonus, float a_apRatio, float a_armCond, float a_speedFactor,
+		bool a_crouching, bool a_inPowerArmor, float a_combatPressure)
 	{
-		const float weaponLerp = std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f);
-		const float armLerp    = std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f);
-		const float strBonus   = SpecialScaling::GetStrengthLerp(); // [0..1]
-		const float apRatio    = FatigueSystem::GetAPRatio();       // [0..1]
-		const float armCond    = FatigueSystem::GetArmConditionFactor(); // [0..1]
-		const float speedFactor = std::clamp(MovementScaling::GetSpeedFactor(), 0.0f, 1.0f);
-		const float crouchBonus = MovementScaling::IsCrouching() ? t.crouchWindowBonus : 0.0f;
-		const float powerArmorBonus = SpecialScaling::IsInPowerArmor() ? t.powerArmorWindowBonus : 0.0f;
+		const float crouchBonus = a_crouching ? t.crouchWindowBonus : 0.0f;
+		const float powerArmorBonus = a_inPowerArmor ? t.powerArmorWindowBonus : 0.0f;
 
 		// The "Window" (K) emerges naturally from the sum of physical factors.
-		s_rampWindow = t.baseWindow
-		             + (weaponLerp * t.weightWindowPenalty)
-		             + (armLerp * t.armWeightWindowPenalty)
-		             + (speedFactor * t.moveWindowPenalty)
-		             + ((1.0f - apRatio) * t.fatigueWindowPenalty)
-		             + ((1.0f - armCond) * t.armConditionWindowPenalty)
-		             - (strBonus * t.strengthWindowBonus)
+		float window = t.baseWindow
+		             + (a_weaponLerp * t.weightWindowPenalty)
+		             + (a_armLerp * t.armWeightWindowPenalty)
+		             + (a_speedFactor * t.moveWindowPenalty)
+		             + ((1.0f - a_apRatio) * t.fatigueWindowPenalty)
+		             + ((1.0f - a_armCond) * t.armConditionWindowPenalty)
+		             - (a_strBonus * t.strengthWindowBonus)
 		             - crouchBonus
 		             - powerArmorBonus
-		             + (Flinch::GetCombatPressure() * t.combatPressureWindowPenalty);
+		             + (a_combatPressure * t.combatPressureWindowPenalty);
 
-		s_rampWindow = std::max(0.001f, s_rampWindow); // reload never calls this — flat penalty instead
+		return std::max(0.001f, window); // reload never calls this — flat penalty instead
+	}
+
+	// Calculates the Chambering window (K) with the ground-truth isolation pattern: while any Scaling simulate toggle
+	// is on, the other terms read neutral. See ARCHITECTURE.md#ClipSpeed.
+	void UpdateChamberRampWindow(const TuningParams& t)
+	{
+		const bool anyScalingSim = kSimChamberWeightPenalty || kSimChamberArmWeightPenalty ||
+			kSimChamberFatiguePenalty || kSimChamberStrengthBonus || kSimChamberMoveSpeedPenalty ||
+			kSimChamberCrouchBonus || kSimChamberPowerArmorBonus || kSimChamberArmConditionPenalty ||
+			kSimChamberCombatPressurePenalty;
+
+		const float weaponLerp = kSimChamberWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f));
+		const float armLerp = kSimChamberArmWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f));
+		const float apRatio = kSimChamberFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetAPRatio());
+		const float strBonus = kSimChamberStrengthBonus ? 1.0f : (anyScalingSim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		const float speedFactor = kSimChamberMoveSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(MovementScaling::GetSpeedFactor(), 0.0f, 1.0f));
+		const bool crouching = kSimChamberCrouchBonus || (!anyScalingSim && MovementScaling::IsCrouching());
+		const bool inPowerArmor = kSimChamberPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+		const float armCond = kSimChamberArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		const float combatPressure = kSimChamberCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+
+		s_rampWindow = ComputeRampWindowFromInputs(t, weaponLerp, armLerp, strBonus, apRatio,
+			armCond, speedFactor, crouching, inPowerArmor, combatPressure);
+	}
+
+	// Same as UpdateChamberRampWindow, bound to the Drawing/Sheathing Scaling toggles instead.
+	void UpdateDrawRampWindow(const TuningParams& t)
+	{
+		const bool anyScalingSim = kSimDrawWeightPenalty || kSimDrawArmWeightPenalty ||
+			kSimDrawFatiguePenalty || kSimDrawStrengthBonus || kSimDrawMoveSpeedPenalty ||
+			kSimDrawCrouchBonus || kSimDrawPowerArmorBonus || kSimDrawArmConditionPenalty ||
+			kSimDrawCombatPressurePenalty;
+
+		const float weaponLerp = kSimDrawWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f));
+		const float armLerp = kSimDrawArmWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f));
+		const float apRatio = kSimDrawFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetAPRatio());
+		const float strBonus = kSimDrawStrengthBonus ? 1.0f : (anyScalingSim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		const float speedFactor = kSimDrawMoveSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(MovementScaling::GetSpeedFactor(), 0.0f, 1.0f));
+		const bool crouching = kSimDrawCrouchBonus || (!anyScalingSim && MovementScaling::IsCrouching());
+		const bool inPowerArmor = kSimDrawPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+		const float armCond = kSimDrawArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		const float combatPressure = kSimDrawCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+
+		s_rampWindow = ComputeRampWindowFromInputs(t, weaponLerp, armLerp, strBonus, apRatio,
+			armCond, speedFactor, crouching, inPowerArmor, combatPressure);
 	}
 
 	// kADSReloadSpeedPenalty + zoom-scaled kADSReloadZoomSpeedPenalty, summed (not multiplied).
@@ -594,6 +742,118 @@ namespace
 
 namespace ClipSpeed
 {
+	TuningParams BuildChamberTuning()
+	{
+		return TuningParams{
+			.minSpeed = kChamberMinSpeed.value,
+			.baseWindow = kChamberBaseWindow.value,
+			.weightWindowPenalty = kChamberWeightWindowPenalty.value,
+			.armWeightWindowPenalty = kChamberArmWeightWindowPenalty.value,
+			.moveWindowPenalty = kChamberMoveWindowPenalty.value,
+			.fatigueWindowPenalty = kChamberFatigueWindowPenalty.value,
+			.armConditionWindowPenalty = kChamberArmConditionWindowPenalty.value,
+			.strengthWindowBonus = kChamberStrengthWindowBonus.value,
+			.crouchWindowBonus = kChamberCrouchWindowBonus.value,
+			.combatPressureWindowPenalty = kChamberCombatPressureWindowPenalty.value,
+			.powerArmorWindowBonus = kChamberPowerArmorWindowBonus.value,
+		};
+	}
+
+	TuningParams BuildDrawTuning()
+	{
+		return TuningParams{
+			.minSpeed = kDrawMinSpeed.value,
+			.baseWindow = kDrawBaseWindow.value,
+			.weightWindowPenalty = kDrawWeightWindowPenalty.value,
+			.armWeightWindowPenalty = kDrawArmWeightWindowPenalty.value,
+			.moveWindowPenalty = kDrawMoveWindowPenalty.value,
+			.fatigueWindowPenalty = kDrawFatigueWindowPenalty.value,
+			.armConditionWindowPenalty = kDrawArmConditionWindowPenalty.value,
+			.strengthWindowBonus = kDrawStrengthWindowBonus.value,
+			.crouchWindowBonus = kDrawCrouchWindowBonus.value,
+			.combatPressureWindowPenalty = kDrawCombatPressureWindowPenalty.value,
+			.powerArmorWindowBonus = kDrawPowerArmorWindowBonus.value,
+		};
+	}
+
+	// Plays the real sheathe animation via the engine event, like PutUrGunIn; not a synthetic ReadyWeapon input, which is
+	// overloaded with activation logic. See ARCHITECTURE.md#ClipSpeed.
+	void SimulateSheathe()
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player || player->weaponState == RE::WEAPON_STATE::kSheathed) {
+			kSimPlaySheathe.SetNotice(TunableRegistry::Severity::kError, "Weapon already sheathed.");
+			kSimPlaySheatheDips.SetNotice(TunableRegistry::Severity::kError, "Weapon already sheathed.");
+			s_playSheatheNoticeTimer = kNoticeDisplaySec;
+			return;
+		}
+		kSimPlaySheathe.ClearNotice();
+		kSimPlaySheatheDips.ClearNotice();
+		s_playSheatheNoticeTimer = -1.0f;
+		player->NotifyAnimationGraphImpl("Unequip");
+	}
+
+	// Plays the real draw animation via a synthetic ReadyWeapon press, the lever vanilla uses to draw a holstered weapon.
+	// EquipObject was tried and failed; see ARCHITECTURE.md#ClipSpeed for the history.
+	void SimulateDraw()
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (!player || player->weaponState != RE::WEAPON_STATE::kSheathed) {
+			kSimPlayDraw.SetNotice(TunableRegistry::Severity::kError, "Weapon already drawn.");
+			kSimPlayDrawDips.SetNotice(TunableRegistry::Severity::kError, "Weapon already drawn.");
+			s_playDrawNoticeTimer = kNoticeDisplaySec;
+			return;
+		}
+		RE::BGSObjectInstance item{};
+		RE::BGSEquipIndex equipIndex{};
+		if (!FindEquippedWeapon(player, item, equipIndex)) {
+			kSimPlayDraw.SetNotice(TunableRegistry::Severity::kError, "No weapon equipped to draw.");
+			kSimPlayDrawDips.SetNotice(TunableRegistry::Severity::kError, "No weapon equipped to draw.");
+			s_playDrawNoticeTimer = kNoticeDisplaySec;
+			return;
+		}
+		kSimPlayDraw.ClearNotice();
+		kSimPlayDrawDips.ClearNotice();
+		s_playDrawNoticeTimer = -1.0f;
+		s_playDrawPending = true;
+		s_playDrawTimeout = 0.0f;
+		InputBlockHooks::RequestSyntheticReadyWeaponPress();
+	}
+
+	// Fires a real shot to play the chambering animation, then Tick() gives back 1 round via AddObjectToContainer (not a
+	// SetCurrentAmmoCount restore, which would cost ammo). See ARCHITECTURE.md#ClipSpeed.
+	void SimulateChamberFiring()
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		RE::BGSObjectInstance item{};
+		RE::BGSEquipIndex equipIndex{};
+		if (!player || !player->currentProcess || !FindEquippedWeapon(player, item, equipIndex)) {
+			kSimChamberFiring.SetNotice(TunableRegistry::Severity::kError, "No weapon equipped to simulate chambering with.");
+			kSimChamberFiringDips.SetNotice(TunableRegistry::Severity::kError, "No weapon equipped to simulate chambering with.");
+			s_chamberFiringNoticeTimer = kNoticeDisplaySec;
+			return;
+		}
+		kSimChamberFiring.ClearNotice();
+		kSimChamberFiringDips.ClearNotice();
+		s_chamberFiringNoticeTimer = -1.0f;
+
+		auto* process = player->currentProcess;
+		const std::uint32_t originalAmmo = GetCurrentAmmoCount(process, equipIndex);
+		if (originalAmmo == 0) {
+			// Tops the magazine off from inventory so a shot can fire without a chambered round; Tick() always restores
+			// the magazine to originalAmmo afterward.
+			SetCurrentAmmoCount(process, equipIndex, 1);
+		}
+
+		s_chamberFireEquipIndex = equipIndex;
+		s_chamberFireOriginalAmmo = originalAmmo;
+		s_chamberFireStartCount = FireDeviationHook::GetFireCount();
+		s_chamberFireRefundPending = true;
+		s_chamberFireTimeout = 0.0f;
+
+		InputBlockHooks::RequestSyntheticFirePress();
+	}
+
 	void RestoreAllOriginals(RE::hkbBehaviorGraph* a_graph)
 	{
 		if (a_graph) {
@@ -642,7 +902,7 @@ namespace ClipSpeed
 
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
-		UpdateRampWindow(kDrawTuning);
+		UpdateDrawRampWindow(BuildDrawTuning());
 		RollDrawDips();
 
 		s_draw = TrackedClip{};
@@ -670,7 +930,7 @@ namespace ClipSpeed
 
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
-		UpdateRampWindow(kDrawTuning);
+		UpdateDrawRampWindow(BuildDrawTuning());
 		RollDrawDips();
 
 		s_sheathe = TrackedClip{};
@@ -698,7 +958,7 @@ namespace ClipSpeed
 
 		WeightScaling::ForceRefresh();
 		AttachmentScaling::ForceRefresh();
-		UpdateRampWindow(kChamberTuning);
+		UpdateChamberRampWindow(BuildChamberTuning());
 		RollChamberDips();
 		s_chamberReversal = ChamberReversalState{};
 		// s_chamberHasEjected intentionally not reset here — see ShouldSuppressCasingEject.
@@ -772,6 +1032,84 @@ namespace ClipSpeed
 
 	void Tick(float a_dt)
 	{
+		// Chambering ammo refund runs before the kEnabled early-return so ammo is always given back; the "no chambering
+		// animation" notice stays gated on kEnabled. See ARCHITECTURE.md#ClipSpeed.
+		if (s_chamberFireRefundPending) {
+			s_chamberFireTimeout += a_dt;
+			// Confirmed via the engine launch hook (FireDeviationHook): the synthetic press can silently fail, and then
+			// refunding would be a gain, not a refund.
+			const bool shotFired = FireDeviationHook::GetFireCount() != s_chamberFireStartCount;
+			if (IsChamberActive() || s_chamberFireTimeout >= kChamberFireTimeoutSec) {
+				if (auto* player = RE::PlayerCharacter::GetSingleton(); player && player->currentProcess) {
+					if (shotFired) {
+						// Refund in two steps so the magazine is topped back up, not just the pool: first give 1 round to the inventory
+						// pool, then restore the magazine. See ARCHITECTURE.md#ClipSpeed.
+						if (auto* ammo = player->currentProcess->GetCurrentAmmo(s_chamberFireEquipIndex)) {
+							player->AddObjectToContainer(ammo, RE::BSTSmartPointer<RE::ExtraDataList>{}, 1, nullptr, static_cast<RE::ITEM_REMOVE_REASON>(0));
+						}
+						// 2. Top the magazine back to its pre-press count; this pulls the round just given back, so the net change is zero.
+						SetCurrentAmmoCount(player->currentProcess, s_chamberFireEquipIndex, s_chamberFireOriginalAmmo);
+					} else if (s_chamberFireOriginalAmmo == 0) {
+						// No shot fired: reverse the pre-fire 0->1 top-up exactly (not a give-back), so the magazine ends at its
+						// original state.
+						SetCurrentAmmoCount(player->currentProcess, s_chamberFireEquipIndex, 0);
+					}
+				}
+				// Not gated on kEnabled: whether a shot fired is unrelated to the speed-modulation toggle, and gating hid a real
+				// failure. Only the IsChamberActive() branch below stays gated.
+				if (!shotFired) {
+					kSimChamberFiring.SetNotice(TunableRegistry::Severity::kError, "The weapon did not fire.");
+					kSimChamberFiringDips.SetNotice(TunableRegistry::Severity::kError, "The weapon did not fire.");
+					s_chamberFiringNoticeTimer = kNoticeDisplaySec;
+				} else if (kEnabled && !IsChamberActive()) {
+					kSimChamberFiring.SetNotice(TunableRegistry::Severity::kError, "This weapon has no chambering animation to demo.");
+					kSimChamberFiringDips.SetNotice(TunableRegistry::Severity::kError, "This weapon has no chambering animation to demo.");
+					s_chamberFiringNoticeTimer = kNoticeDisplaySec;
+				}
+				s_chamberFireRefundPending = false;
+			}
+		}
+
+		// "Play Drawing Animation" — confirms the synthetic ReadyWeapon press actually drew the
+		// weapon. See ARCHITECTURE.md#ClipSpeed.
+		if (s_playDrawPending) {
+			s_playDrawTimeout += a_dt;
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			const bool drew = player && player->weaponState != RE::WEAPON_STATE::kSheathed;
+			if (drew || s_playDrawTimeout >= kPlayDrawTimeoutSec) {
+				if (!drew) {
+					kSimPlayDraw.SetNotice(TunableRegistry::Severity::kError, "The weapon did not draw.");
+					kSimPlayDrawDips.SetNotice(TunableRegistry::Severity::kError, "The weapon did not draw.");
+					s_playDrawNoticeTimer = kNoticeDisplaySec;
+				}
+				s_playDrawPending = false;
+			}
+		}
+
+		// Auto-expire the three action buttons' error Notices after kNoticeDisplaySec, so a stale error doesn't linger.
+		// See ARCHITECTURE.md#ClipSpeed.
+		if (s_chamberFiringNoticeTimer >= 0.0f) {
+			s_chamberFiringNoticeTimer -= a_dt;
+			if (s_chamberFiringNoticeTimer < 0.0f) {
+				kSimChamberFiring.ClearNotice();
+				kSimChamberFiringDips.ClearNotice();
+			}
+		}
+		if (s_playDrawNoticeTimer >= 0.0f) {
+			s_playDrawNoticeTimer -= a_dt;
+			if (s_playDrawNoticeTimer < 0.0f) {
+				kSimPlayDraw.ClearNotice();
+				kSimPlayDrawDips.ClearNotice();
+			}
+		}
+		if (s_playSheatheNoticeTimer >= 0.0f) {
+			s_playSheatheNoticeTimer -= a_dt;
+			if (s_playSheatheNoticeTimer < 0.0f) {
+				kSimPlaySheathe.ClearNotice();
+				kSimPlaySheatheDips.ClearNotice();
+			}
+		}
+
 		if (!kEnabled) {
 			// Restores any modified playback speed and clears tracking left over from being
 			// disabled mid-cycle, so Is*Active() callers never see a stale "still active" signal.
@@ -826,8 +1164,9 @@ namespace ClipSpeed
 				/*incrementTimerAlways=*/false, 0.01f,
 				FindEquipClip,
 				[&](float p) {
-					UpdateRampWindow(kDrawTuning);
-					return ApplyDrawDips(ComputeSpeed(p, kDrawTuning), p);
+					const TuningParams t = BuildDrawTuning();
+					UpdateDrawRampWindow(t);
+					return ApplyDrawDips(ComputeSpeed(p, t), p);
 				},
 				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); s_drawDips = {}; });
 		}
@@ -838,8 +1177,9 @@ namespace ClipSpeed
 				/*incrementTimerAlways=*/false, 0.01f,
 				FindSheatheClip,
 				[&](float p) {
-					UpdateRampWindow(kDrawTuning);
-					return ApplyDrawDips(ComputeSpeed(p, kDrawTuning), p);
+					const TuningParams t = BuildDrawTuning();
+					UpdateDrawRampWindow(t);
+					return ApplyDrawDips(ComputeSpeed(p, t), p);
 				},
 				[](RE::hkbBehaviorGraph* a_g) { RestoreAllOriginals(a_g); s_drawDips = {}; });
 		}
@@ -849,9 +1189,10 @@ namespace ClipSpeed
 				/*incrementTimerAlways=*/true, 0.50f,
 				FindChamberClip,
 				[&](float p) {
-					UpdateRampWindow(kChamberTuning);
+					const TuningParams t = BuildChamberTuning();
+					UpdateChamberRampWindow(t);
 					EnsureChamberReversalsRolled(graph);
-					const float speed = ApplyChamberDips(ComputeSpeed(p, kChamberTuning), p);
+					const float speed = ApplyChamberDips(ComputeSpeed(p, t), p);
 					return ApplyChamberReversal(speed, p, a_dt);
 				},
 				[](RE::hkbBehaviorGraph* a_g) { EndChamberActive(a_g); });
@@ -878,7 +1219,7 @@ namespace ClipSpeed
 				auto* clip = FindEquipClip(graph);
 				if (clip) {
 					drawP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_draw.duration, 0.f, 1.f);
-					drawMult = ApplyDrawDips(ComputeSpeed(drawP, kDrawTuning), drawP);
+					drawMult = ApplyDrawDips(ComputeSpeed(drawP, BuildDrawTuning()), drawP);
 				}
 			}
 		}
@@ -891,7 +1232,7 @@ namespace ClipSpeed
 				auto* clip = FindSheatheClip(graph);
 				if (clip) {
 					sheatheP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_sheathe.duration, 0.f, 1.f);
-					sheatheMult = ApplyDrawDips(ComputeSpeed(sheatheP, kDrawTuning), sheatheP);
+					sheatheMult = ApplyDrawDips(ComputeSpeed(sheatheP, BuildDrawTuning()), sheatheP);
 				}
 			}
 		}
@@ -904,7 +1245,7 @@ namespace ClipSpeed
 				auto* clip = FindChamberClip(graph);
 				if (clip) {
 					chamberP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_chamber.duration, 0.f, 1.f);
-					chamberMult = ApplyChamberDips(ComputeSpeed(chamberP, kChamberTuning), chamberP);
+					chamberMult = ApplyChamberDips(ComputeSpeed(chamberP, BuildChamberTuning()), chamberP);
 					// Read-only — must not call ApplyChamberReversal (mutates the shared timer).
 					if (s_chamberReversal.active) {
 						chamberMult = s_chamberReversal.speedMult;

@@ -59,11 +59,19 @@ namespace LimbPainOverride
 
 		if (!s_painkillerEffect) {
 			F4SE::log::warn("LimbPainOverride::Install - Effect_Painkillers (MAIM.esp:0xA7) not found!");
+			kEnabled.SetNotice(TunableRegistry::Severity::kWarning, "MAIM is not in your load order");
+		} else {
+			kEnabled.ClearNotice();
 		}
 		F4SE::log::info("LimbPainOverride::Install - ready");
 
 		s_active = false;
 		s_frameCounter = 0;
+	}
+
+	bool IsMaimPresent()
+	{
+		return s_painkillerEffect != nullptr;
 	}
 
 	void Tick()

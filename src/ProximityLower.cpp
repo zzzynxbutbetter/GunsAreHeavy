@@ -12,15 +12,12 @@ namespace
 {
     using namespace ProximityLower;  // tuning constants now live in ProximityLower.h
 
-    static constexpr float kMaxRollAngle  = MathUtils::DegToRad(kMaxRollAngleDeg);
-    static constexpr float kMaxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg);
-    static constexpr float kMaxYawAngle   = MathUtils::DegToRad(kMaxYawAngleDeg);
-    static constexpr float kPistolRollAngle  = MathUtils::DegToRad(kPistolRollAngleDeg);
-    static constexpr float kPistolPitchAngle = MathUtils::DegToRad(kPistolPitchAngleDeg);
-    static constexpr float kPistolYawAngle   = MathUtils::DegToRad(kPistolYawAngleDeg);
-    static constexpr float kProximityWaterRaiseRoll  = MathUtils::DegToRad(kProximityWaterRaiseRollDeg);
-    static constexpr float kProximityWaterRaisePitch = MathUtils::DegToRad(kProximityWaterRaisePitchDeg);
-    static constexpr float kProximityWaterRaiseYaw   = MathUtils::DegToRad(kProximityWaterRaiseYawDeg);
+    // Detection-ray "no hit" sentinel — runtime since the range is tunable.
+    float NoHit() noexcept { return kMaxDist.value; }
+
+    // While the steep-pitch exclusion is active, hits on near-horizontal surfaces (|normal.z|) are dropped as floor/ceiling.
+    // See ARCHITECTURE.md#PitchLeveling.
+    constexpr float kFlatSurfaceNormalZ = 0.7f;
 
     static float s_lowerFactor   = 0.0f;
     static float s_lowerVelocity = 0.0f;
@@ -36,16 +33,16 @@ namespace
     // ── Physics raycast ───────────────────────────────────────────────────────
     float DoRaycast()
     {
-        if (!RaycastUtils::TryInitLayer()) return kNoHit;
+        if (!RaycastUtils::TryInitLayer()) return NoHit();
 
         auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!player) return kNoHit;
+        if (!player) return NoHit();
         auto* cell = RaycastUtils::GetCellForPlayer();
-        if (!cell) return kNoHit;
+        if (!cell) return NoHit();
 
         auto* cam     = RE::PlayerCamera::GetSingleton();
         auto* camRoot = cam ? cam->cameraRoot.get() : nullptr;
-        if (!camRoot) return kNoHit;
+        if (!camRoot) return NoHit();
 
         // Forward direction from player angles (same convention as CameraHooks).
         const float az    = player->data.angle.z;
@@ -69,14 +66,21 @@ namespace
         }
 
         const RE::NiPoint3 cameraPos = camRoot->world.translate;
-        const float dist  = RaycastUtils::CastRay3D(cell, cameraPos, normX, normY, normZ, kMaxDist, excludeMask);
-        const bool hasHit = dist < RaycastUtils::kNoHit;
+        float dist  = RaycastUtils::CastRay3D(cell, cameraPos, normX, normY, normZ, kMaxDist, excludeMask);
+        bool hasHit = dist < RaycastUtils::kNoHit;
+
+        const float hitNormalZ = hasHit ? RaycastUtils::GetLastHitNormalZ() : 0.0f;
+        const bool flatRejected = hasHit && suppressGroundWaterPitch && std::abs(hitNormalZ) >= kFlatSurfaceNormalZ;
+        if (flatRejected) {
+            dist = RaycastUtils::kNoHit;
+            hasHit = false;
+        }
 
 #ifdef GUNSAREHEAVY_OVERLAY
-        s_rayDebug = { cameraPos, normX, normY, normZ, dist, hasHit, kMaxDist, suppressGroundWater, suppressGroundWaterPitch };
+        s_rayDebug = { cameraPos, normX, normY, normZ, dist, hasHit, kMaxDist, suppressGroundWater, suppressGroundWaterPitch, hitNormalZ, flatRejected };
 #endif
 
-        if (!hasHit) return kNoHit;
+        if (!hasHit) return NoHit();
         return dist;
     }
 
@@ -87,6 +91,10 @@ namespace
         float linearFactor = 1.0f - (dist - kMinDist) / (kMaxDist - kMinDist);
         return std::pow(linearFactor, kPowerCurveExponent);
     }
+
+    // The Simulate Wall/NPC toggles force one channel to 1.0 and the other to 0; the gates that raise the weapon
+    // still apply. Shared by Tick() and GetDebugData().
+    bool IsSimulatingProximity() noexcept { return kSimWall || kSimNPC; }
 
     // Shared by Tick() and GetDebugData().
     struct NPCLowerInfo
@@ -172,9 +180,7 @@ namespace
     }
 }
 
-// ============================================================
-//  Public API
-// ============================================================
+// Public API
 
 namespace ProximityLower
 {
@@ -187,6 +193,30 @@ namespace ProximityLower
         Reset();
         F4SE::log::info("ProximityLower::Install - ready");
     }
+
+    // Mutually exclusive: turning one on turns the other off (direct .value write). Turning the active one off latches
+    // the fast spring for the raise when Simulate Fast Raise is on. See ARCHITECTURE.md#ProximityLower.
+    void OnSimProximityChanged(bool a_isNpc, bool a_on)
+    {
+        if (a_on) {
+            (a_isNpc ? kSimWall : kSimNPC).value = false;
+        } else if (kSimFastRaise) {
+            s_fastRaiseActive = true;
+        }
+    }
+
+    // Pose simulations only show up while lowered, so they start a wall lowering if none is running.
+    void EngageSimLoweringIfIdle()
+    {
+        if (!kSimWall && !kSimNPC) {
+            kSimWall.value = true;
+        }
+    }
+
+    void KeepObstacleMaxAboveMin() { if (kMaxDist.value < kMinDist.value) kMaxDist.value = kMinDist.value; }
+    void KeepObstacleMinBelowMax() { if (kMinDist.value > kMaxDist.value) kMinDist.value = kMaxDist.value; }
+    void KeepNpcMaxAboveMin()      { if (kFriendlyMaxDist.value < kFriendlyMinDist.value) kFriendlyMaxDist.value = kFriendlyMinDist.value; }
+    void KeepNpcMinBelowMax()      { if (kFriendlyMinDist.value > kFriendlyMaxDist.value) kFriendlyMinDist.value = kFriendlyMaxDist.value; }
 
     void Reset()
     {
@@ -201,10 +231,14 @@ namespace ProximityLower
     {
         if (!kEnabled) return;
 
-        const float dist      = DoRaycast();
-        const float npcFactor = GetNPCLowerInfo().factor;
-
-        float proxFactor = ProximityFactor(dist);
+        float proxFactor, npcFactor;
+        if (IsSimulatingProximity()) {
+            proxFactor = kSimWall ? 1.0f : 0.0f;
+            npcFactor  = kSimNPC  ? 1.0f : 0.0f;
+        } else {
+            proxFactor = ProximityFactor(DoRaycast());
+            npcFactor  = GetNPCLowerInfo().factor;
+        }
         s_npcDominant = (npcFactor > proxFactor);
 
         float target = std::max(proxFactor, npcFactor);
@@ -249,21 +283,21 @@ namespace ProximityLower
         }
 
         const float lf = s_lowerFactor;
-        const float rf = std::clamp(WaterRaise::GetRaiseFactor(), 0.f, 1.f);
+        const float rf = kSimWaterRaise ? 1.0f : std::clamp(WaterRaise::GetRaiseFactor(), 0.f, 1.f);
 
-        const bool  isPistol  = kUsePistolPose && IsPistolEquipped();
-        const float baseRoll  = isPistol ? kPistolRollAngle  : kMaxRollAngle;
-        const float basePitch = isPistol ? kPistolPitchAngle : kMaxPitchAngle;
-        const float baseYaw   = isPistol ? kPistolYawAngle   : kMaxYawAngle;
+        const bool  isPistol  = kSimPistolPose || (kUsePistolPose && IsPistolEquipped());
+        const float baseRoll  = MathUtils::DegToRad(isPistol ? kPistolRollAngleDeg  : kMaxRollAngleDeg);
+        const float basePitch = MathUtils::DegToRad(isPistol ? kPistolPitchAngleDeg : kMaxPitchAngleDeg);
+        const float baseYaw   = MathUtils::DegToRad(isPistol ? kPistolYawAngleDeg   : kMaxYawAngleDeg);
         const float baseTX    = isPistol ? kPistolTranslateX : kMaxTranslateX;
         const float baseTY    = isPistol ? kPistolTranslateY : kMaxTranslateY;
         const float baseTZ    = isPistol ? kPistolTranslateZ : kMaxTranslateZ;
 
         // Lerp angles/translate (never NiMatrix3 directly — not orthonormal-preserving) between
         // the lowered and ProximityWaterRaise poses, weighted by rf; both stay scaled by lf.
-        const float roll  = lf * MathUtils::Lerp(baseRoll,  kProximityWaterRaiseRoll,  rf);
-        const float pitch = lf * MathUtils::Lerp(basePitch, kProximityWaterRaisePitch, rf);
-        const float yaw   = lf * MathUtils::Lerp(baseYaw,   kProximityWaterRaiseYaw,   rf);
+        const float roll  = lf * MathUtils::Lerp(baseRoll,  MathUtils::DegToRad(kProximityWaterRaiseRollDeg),  rf);
+        const float pitch = lf * MathUtils::Lerp(basePitch, MathUtils::DegToRad(kProximityWaterRaisePitchDeg), rf);
+        const float yaw   = lf * MathUtils::Lerp(baseYaw,   MathUtils::DegToRad(kProximityWaterRaiseYawDeg),   rf);
         outRotate = MathUtils::GetCameraRotationMatrix(roll, pitch, yaw);
 
         // Z not blended — WaterRaise's own clearance-tracking Z addition handles it independently.
@@ -301,8 +335,12 @@ namespace ProximityLower
         const float npcDistance = npcInfo.distance;
         const bool isFriendly = npcInfo.isFriendly;
         const bool isNeutral = npcInfo.isNeutral;
-        const float npcFactor = npcInfo.factor;
+        float npcFactor = npcInfo.factor;
 
+        if (IsSimulatingProximity()) {
+            proxFactor = kSimWall ? 1.0f : 0.0f;
+            npcFactor  = kSimNPC  ? 1.0f : 0.0f;
+        }
         float target = std::max(proxFactor, npcFactor);
         if (RelaxedLower::IsActive() || RaiseSuppression::IsHardLowered() ||
             RaiseSuppression::IsADSActive() || RaiseSuppression::IsSprinting() || RaiseSuppression::IsFireSuppressActive()) {
@@ -338,9 +376,9 @@ namespace ProximityLower
             .maxTranslateX = kMaxTranslateX,
             .maxTranslateY = kMaxTranslateY,
             .maxTranslateZ = kMaxTranslateZ,
-            .maxRollAngle  = kMaxRollAngle,
-            .maxPitchAngle = kMaxPitchAngle,
-            .maxYawAngle   = kMaxYawAngle,
+            .maxRollAngle  = MathUtils::DegToRad(kMaxRollAngleDeg),
+            .maxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg),
+            .maxYawAngle   = MathUtils::DegToRad(kMaxYawAngleDeg),
             .isPistolEquipped = IsPistolEquipped()
         };
     }

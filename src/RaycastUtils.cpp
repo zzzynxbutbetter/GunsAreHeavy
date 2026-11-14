@@ -1,14 +1,8 @@
 #include "pch.h"
 #include "RaycastUtils.h"
 
-// ============================================================
-//  bhkPickData — RE'd from Commonwealth Ballistics PDB, cross-checked against
-//  Ryan-rsm-McKenzie/CommonLibF4 and Dear-Modding-FO4/CommonLibF4. Total size 0xE0, align 0x8.
-//  field_0 (0x00): hknpCollisionFilter* — must be set by the real ctor, not left zeroed
-//  (see ARCHITECTURE.md#RaycastUtils). collisionFilter (0x0C): CFilter bitmask input.
-//  rayOrigin/rayDest (0x20/0x30): hkVector4f in Havok coords. result (0x60): hknpCollisionResult,
-//  fraction at +0x20. collisionLayer (0xC8): 64-bit layer bitmask input.
-// ============================================================
+// bhkPickData: from the Commonwealth Ballistics PDB, cross-checked against both CommonLibF4 forks; size 0xE0. field_0 must
+// be set by the real ctor, not left zeroed (see ARCHITECTURE.md#RaycastUtils).
 
 namespace
 {
@@ -141,6 +135,12 @@ namespace RaycastUtils
 
         const float frac = s_pick.result.fraction.storage;
         return (frac < 1.0f) ? frac : 1.0f;
+    }
+
+    float GetLastHitNormalZ()
+    {
+        if (s_pick.result.hitResult.storage == 0) return 0.0f;
+        return s_pick.result.normal.quad.m128_f32[2];
     }
 
     float CastRay3D(RE::TESObjectCELL* cell, const RE::NiPoint3& origin,

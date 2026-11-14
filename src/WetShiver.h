@@ -5,6 +5,9 @@
 
 #include <vector>
 
+#include "AdrenalineJitter.h"  // registers the Shared Oscillator source tunables first
+#include "TunableRegistry.h"
+
 namespace F4SE { class SerializationInterface; }
 
 namespace WetShiver
@@ -20,32 +23,309 @@ namespace WetShiver
 		bool          inside = false;   // player currently inside this volume
 	};
 
-	// ---- Master toggle ----
-	inline bool kEnabled = true;
+	// Forward-declared so kDryOff's invoke can call it; defined in WetShiver.cpp.
+	void DryOff();
 
-	// ---- Water tuning ----
-	inline constexpr float kWaterGraceSeconds = 3.0f;      // grace before any build-up begins
-	inline constexpr float kWaterRampToMaxSeconds = 5.0f;  // seconds at full submersion, past grace, to reach full magnitude
-	inline constexpr float kWaterCooldownSeconds = 120.0f; // wall-clock decay scales with how high the envelope got
-	inline constexpr float kEnduranceReliefFrac = 0.70f;   // higher END => less shivering from being wet
+	// Tuning: see ARCHITECTURE.md#WetShiver.
 
-	// ---- Rain tuning ----
-	inline constexpr float kRainGraceSeconds = 5.0f;
-	inline constexpr float kRainRampToMaxSeconds = 20.0f; // seconds of continuous exposure past grace to reach full magnitude
-	inline constexpr float kRainCooldownSeconds = 60.0f;  // fixed ramp-down window once no longer exposed
-	inline constexpr float kShelterScanRadius = 4096.0f;  // game units, ~1 exterior cell
+	// Master switch. While off, no build-up is tracked and no shiver is applied; also grays out every
+	// other entry on this page.
+	inline TunableRegistry::GAHTunable<bool> kEnabled{{
+		.section = "Wet Shiver", .group = "Core", .key = "Enabled", .label = "Enabled",
+		.description = "Master switch. While off, no wet or rain shivering is applied and no build-up is "
+			"tracked, and every other setting on this page (including the Simulate toggles) is grayed out.",
+		.defaultValue = true,
+	}};
 
-	// ---- Presentation-layer scaling (applied in AdrenalineJitter.cpp) ----
-	inline constexpr float kShiverWeaponWeightBonusFrac   = 0.40f; // amplitude lost at max weapon weight
-	inline constexpr float kShiverArmArmorWeightBonusFrac = 0.12f; // amplitude lost at max arm-armor weight
-	inline constexpr float kShiverMovementPenaltyFrac = 0.30f; // max amplitude increase at reference speed
-	inline constexpr float kShiverCrouchBonusFrac     = 0.50f; // amplitude lost while crouching
-	inline constexpr float kShiverArmConditionPenaltyFrac_Max = 0.60f; // max amplitude increase at 0 arm condition
-	inline constexpr float kShiverCombatPressureSuppressionFrac_Max = 1.0f; // max amplitude suppression at 100% combat pressure
-	inline constexpr float kShiverFatiguePenaltyFrac_Max = 0.50f; // max amplitude increase at 0 stability
-	inline constexpr float kShiverPowerArmorBonusFrac    = 0.85f; // amplitude lost while in power armor
+	// Full amplitude regardless of wetness, power armor or Aquaboy/Aquagirl. Every Scaling simulate
+	// toggle below turns it on too.
+	inline TunableRegistry::GAHTunable<bool> kSimMaxShiver{{
+		.section = "Wet Shiver", .group = "Core", .key = "SimMaxShiver",
+		.label = "Simulate Maximum Shiver",
+		.description = "Applies full shiver amplitude regardless of wetness, power armor or "
+			"Aquaboy/Aquagirl, so the Scaling below can be seen and tuned. Turning on any Scaling "
+			"toggle turns this on too.",
+		.defaultValue = false, .transient = true,
+	}};
 
-	inline constexpr float kMaxShiverAmp = 1.0f; // full-saturation amplitude; maps linearly, no curve
+	inline TunableRegistry::GAHTunable<float> kMaxShiverAmp{{
+		.section = "Wet Shiver", .group = "Core", .key = "MaxShiverAmp",
+		.label = "Maximum Shiver Amplitude",
+		.description = "Shiver amplitude at full wetness, before the scaling below, relative to the "
+			"Maximum Roll/Pitch/Yaw in Shared Oscillator. 1.0 shivers as hard as peak adrenaline",
+		.defaultValue = 1.0f, .min = 0.01f, .max = 2.0f,
+		.hardMin = 0.0f,
+	}};
+	inline TunableRegistry::GAHTunable<float> kEnduranceReliefFrac{{
+		.section = "Wet Shiver", .group = "Core", .key = "EnduranceReliefFrac",
+		.label = "Endurance Relief",
+		.description = "Percentage of shiver amplitude lost at 10 Endurance, for both rain and water",
+		.defaultValue = 0.70f, .min = 0.0f, .max = 1.0f,
+		.hardMin = 0.0f, .hardMax = 1.0f, // endScale = 1 - lerp*frac must stay >= 0
+	}};
+	inline TunableRegistry::GAHActionButton kDryOff{{
+		.section = "Wet Shiver", .group = "Core", .key = "DryOff", .label = "Dry Off",
+		.description = "Instantly resets rain and water build-up to zero, so the build-up timings below "
+			"can be re-tested from dry.",
+		.invoke = [] { DryOff(); },
+	}};
+
+	// ---- Shared Oscillator: same values as Adrenaline Jitter's Core group (one underlying value each) ----
+
+	inline TunableRegistry::GAHGroupNote kSharedOscillatorNote{{
+		.section = "Wet Shiver", .group = "Shared Oscillator",
+		.text = "These settings shake both Adrenaline Jitter and Wet Shiver together, and are the "
+			"same on both pages.",
+	}};
+
+	inline TunableRegistry::GAHTunableMirror kSharedRollFreq{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedRollFreq",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "RollFreq",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedPitchFreq{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedPitchFreq",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "PitchFreq",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedYawFreq{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedYawFreq",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "YawFreq",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedRollModRate{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedRollModRate",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "RollModRate",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedPitchModRate{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedPitchModRate",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "PitchModRate",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedYawModRate{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedYawModRate",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "YawModRate",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedFreqModDepth{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedFreqModDepth",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "FreqModDepth",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedMaxRollDeg{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedMaxRollDeg",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "MaxRollDeg",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedMaxPitchDeg{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedMaxPitchDeg",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "MaxPitchDeg",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedMaxYawDeg{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedMaxYawDeg",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "MaxYawDeg",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedFireSuppressMin{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedFireSuppressMin",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "FireSuppressMin",
+	}};
+	inline TunableRegistry::GAHTunableMirror kSharedFireSuppressMax{{
+		.section = "Wet Shiver", .group = "Shared Oscillator", .key = "SharedFireSuppressMax",
+		.sourceSection = "Adrenaline Jitter", .sourceKey = "FireSuppressMax",
+	}};
+
+	// ---- Rain ----
+
+	// Treats the player as standing in the open in rainy weather; the real grace/ramp/cooldown play out.
+	inline TunableRegistry::GAHTunable<bool> kSimRain{{
+		.section = "Wet Shiver", .group = "Rain", .key = "SimRain",
+		.label = "Simulate Rain Exposure",
+		.description = "Treats the player as standing in the open in rainy weather, regardless of the "
+			"real weather or any cover, so the grace period, ramp and cooldown play out for real.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kRainGraceSeconds{{
+		.section = "Wet Shiver", .group = "Rain", .key = "RainGraceSeconds",
+		.label = "Rain Grace Period",
+		.description = "Seconds of continuous rain exposure before any build-up begins. Also the "
+			"seconds of cover needed before it starts to fade",
+		.defaultValue = 5.0f, .min = 0.0f, .max = 30.0f,
+		.hardMin = 0.0f,
+	}};
+	inline TunableRegistry::GAHTunable<float> kRainRampToMaxSeconds{{
+		.section = "Wet Shiver", .group = "Rain", .key = "RainRampToMaxSeconds",
+		.label = "Rain Ramp Time",
+		.description = "Seconds of continuous exposure after the grace period to reach full shiver",
+		.defaultValue = 20.0f, .min = 1.0f, .max = 120.0f,
+		.hardMin = 0.01f, // dt / ramp — zero divides by zero
+	}};
+	inline TunableRegistry::GAHTunable<float> kRainCooldownSeconds{{
+		.section = "Wet Shiver", .group = "Rain", .key = "RainCooldownSeconds",
+		.label = "Rain Cooldown",
+		.description = "Seconds for the shiver to fade from full to nothing once out of the rain",
+		.defaultValue = 60.0f, .min = 1.0f, .max = 600.0f,
+		.hardMin = 0.01f, // dt / cooldown — zero divides by zero
+	}};
+	inline TunableRegistry::GAHTunable<float> kShelterScanRadius{{
+		.section = "Wet Shiver", .group = "Rain", .key = "ShelterScanRadius",
+		.label = "Shelter Scan Radius",
+		.description = "Game units around the player searched for covered areas (acoustic spaces) that "
+			"count as shelter from rain. About one exterior cell by default",
+		.defaultValue = 4096.0f, .min = 256.0f, .max = 16384.0f,
+		.hardMin = 0.0f,
+		.step = 256.0f,
+	}};
+
+	// ---- Water ----
+
+	// Treats the player as fully submerged; the real grace/ramp/cooldown play out.
+	inline TunableRegistry::GAHTunable<bool> kSimWater{{
+		.section = "Wet Shiver", .group = "Water", .key = "SimWater",
+		.label = "Simulate Water Submersion",
+		.description = "Treats the player as fully submerged, regardless of real water, so the grace "
+			"period, ramp and cooldown play out for real.",
+		.defaultValue = false, .transient = true,
+	}};
+	inline TunableRegistry::GAHTunable<float> kWaterGraceSeconds{{
+		.section = "Wet Shiver", .group = "Water", .key = "WaterGraceSeconds",
+		.label = "Water Grace Period",
+		.description = "Seconds of contact with water before any build-up begins. Also the seconds out "
+			"of the water needed before it starts to fade",
+		.defaultValue = 3.0f, .min = 0.0f, .max = 30.0f,
+		.hardMin = 0.0f,
+	}};
+	inline TunableRegistry::GAHTunable<float> kWaterRampToMaxSeconds{{
+		.section = "Wet Shiver", .group = "Water", .key = "WaterRampToMaxSeconds",
+		.label = "Water Ramp Time",
+		.description = "Seconds at full submersion after the grace period to reach full shiver. "
+			"Shallower water takes proportionally longer",
+		.defaultValue = 5.0f, .min = 1.0f, .max = 120.0f,
+		.hardMin = 0.01f, // dt / ramp — zero divides by zero
+	}};
+	inline TunableRegistry::GAHTunable<float> kWaterCooldownSeconds{{
+		.section = "Wet Shiver", .group = "Water", .key = "WaterCooldownSeconds",
+		.label = "Water Cooldown",
+		.description = "Seconds for the shiver to fade from full to nothing once out of the water. "
+			"Fading starts from however high it got",
+		.defaultValue = 120.0f, .min = 1.0f, .max = 600.0f,
+		.hardMin = 0.01f, // dt / cooldown — zero divides by zero
+	}};
+
+	// Scaling (ComputeShiverScale): each simulate toggle forces one factor to max and turns on Simulate Maximum
+	// Shiver; the rest read neutral. Reductions are limited to 0-1, increases to >= 0.
+
+	inline TunableRegistry::GAHTunable<bool> kSimWeaponWeightBonus{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimWeaponWeightBonus",
+		.label = "Simulate Weapon Weight Bonus",
+		.description = "Simulates maximum equipped weapon weight for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverWeaponWeightBonusFrac{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverWeaponWeightBonusFrac",
+		.label = "Weapon Weight Bonus",
+		.description = "Percentage of amplitude reduction at maximum equipped weapon weight",
+		.defaultValue = 0.40f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .hardMax = 1.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimArmArmorWeightBonus{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimArmArmorWeightBonus",
+		.label = "Simulate Arm Armor Weight Bonus",
+		.description = "Simulates maximum equipped arm armor weight for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverArmArmorWeightBonusFrac{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverArmArmorWeightBonusFrac",
+		.label = "Arm Armor Weight Bonus",
+		.description = "Percentage of amplitude reduction at maximum equipped arm armor weight",
+		.defaultValue = 0.12f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .hardMax = 1.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimMovementSpeedPenalty{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimMovementSpeedPenalty",
+		.label = "Simulate Movement Speed Penalty",
+		.description = "Simulates maximum move speed for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverMovementPenaltyFrac{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverMovementPenaltyFrac",
+		.label = "Movement Speed Penalty",
+		.description = "Percentage of amplitude increase at maximum move speed",
+		.defaultValue = 0.30f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimCrouchBonus{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimCrouchBonus",
+		.label = "Simulate Crouch Bonus",
+		.description = "Simulates fully crouched for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverCrouchBonusFrac{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverCrouchBonusFrac",
+		.label = "Crouch Bonus",
+		.description = "Percentage of amplitude reduction when crouched",
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .hardMax = 1.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimArmConditionPenalty{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimArmConditionPenalty",
+		.label = "Simulate Arm Limb Condition Penalty",
+		.description = "Simulates both arms fully crippled for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverArmConditionPenaltyFrac_Max{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverArmConditionPenaltyFrac_Max",
+		.label = "Arm Limb Condition Penalty",
+		.description = "Percentage of amplitude increase when both arms are crippled",
+		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimCombatPressureBonus{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimCombatPressureBonus",
+		.label = "Simulate Combat Pressure Bonus",
+		.description = "Simulates 100% Combat Pressure for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverCombatPressureSuppressionFrac_Max{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverCombatPressureSuppressionFrac_Max",
+		.label = "Combat Pressure Suppression Bonus",
+		.description = "Percentage of amplitude reduction at 100% Combat Pressure",
+		.defaultValue = 1.00f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .hardMax = 1.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimFatiguePenalty{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimFatiguePenalty",
+		.label = "Simulate Fatigue Penalty",
+		.description = "Simulates 0 AP for this penalty's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverFatiguePenaltyFrac_Max{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverFatiguePenaltyFrac_Max",
+		.label = "Fatigue Penalty",
+		.description = "Percentage of amplitude increase at 0 AP",
+		.defaultValue = 0.50f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimPowerArmorBonus{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "SimPowerArmorBonus",
+		.label = "Simulate Power Armor Bonus",
+		.description = "Simulates power armor for this bonus's preview.",
+		.defaultValue = false, .transient = true,
+		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { if (self.value) kSimMaxShiver.value = true; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kShiverPowerArmorBonusFrac{{
+		.section = "Wet Shiver", .group = "Scaling", .key = "ShiverPowerArmorBonusFrac",
+		.label = "Power Armor Bonus",
+		.description = "Percentage of amplitude reduction while using power armor",
+		.defaultValue = 0.85f, .min = 0.01f, .max = 1.0f,
+		.hardMin = 0.0f, .hardMax = 1.0f, .inlineWithPrevious = true,
+	}};
 
 	// Full contextual scaling of GetShiverAmp01()*kMaxShiverAmp, shared by AdrenalineJitter::Tick()
 	// and this file's GetDebugData() — see ARCHITECTURE.md#AdrenalineJitter.
@@ -75,7 +355,7 @@ namespace WetShiver
 #ifdef GUNSAREHEAVY_OVERLAY
 	struct DebugData
 	{
-		bool  enabled = kEnabled;
+		bool  enabled = kEnabled.value;
 		bool  hasAquaticBreathing = false;  // Aquaboy/Aquagirl — masks shiverAmp01/shiverScaledAmp to 0 when true
 		// Detection
 		bool  rainExposed = false;      // rainy weather AND not sheltered

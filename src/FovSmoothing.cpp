@@ -55,16 +55,16 @@ void FovSmoothing::Tick(float dt)
 
 	const float kScale = InertiaUpdate::GetADSKScale();
 
-	const float effectiveK = kSpring.stiffness * kScale;
-	const float effectiveC = 2.0f * kSpring.dampingMult * std::sqrt(effectiveK);
+	const float effectiveK = kSpringStiffness * kScale;
+	const float effectiveC = 2.0f * kSpringDampingZeta * std::sqrt(effectiveK);
 
 	const float dtClamped = std::clamp(dt, 0.001f, 0.1f);
 	MathUtils::ExecuteSubsteps(dtClamped, [&](float stepDt) {
 		const float accel = -effectiveK * (s_currentFov - s_trueTarget) - effectiveC * s_velocity;
 		s_velocity   += accel * stepDt;
-		s_velocity    = std::clamp(s_velocity, -kSpring.maxSpeed, kSpring.maxSpeed);
+		s_velocity    = std::clamp(s_velocity, -kSpringMaxSpeed.value, kSpringMaxSpeed.value);
 		s_currentFov += s_velocity * stepDt;
-		s_currentFov  = std::clamp(s_currentFov, s_trueTarget - kSpring.maxOffset, s_trueTarget + kSpring.maxOffset);
+		s_currentFov  = std::clamp(s_currentFov, s_trueTarget - kSpringMaxOffset.value, s_trueTarget + kSpringMaxOffset.value);
 	});
 
 	cam->fovAdjustCurrent = s_currentFov;
@@ -97,12 +97,12 @@ FovSmoothing::DebugData FovSmoothing::GetDebugData()
 	dd.trueTarget       = s_trueTarget;
 	dd.velocity         = s_velocity;
 	dd.kScale           = InertiaUpdate::GetADSKScale();
-	dd.effectiveK       = kSpring.stiffness * dd.kScale;
-	dd.effectiveC       = 2.0f * kSpring.dampingMult * std::sqrt(dd.effectiveK);
-	dd.stiffness        = kSpring.stiffness;
-	dd.dampingMult      = kSpring.dampingMult;
-	dd.maxOffset        = kSpring.maxOffset;
-	dd.maxSpeed         = kSpring.maxSpeed;
+	dd.effectiveK       = kSpringStiffness * dd.kScale;
+	dd.effectiveC       = 2.0f * kSpringDampingZeta * std::sqrt(dd.effectiveK);
+	dd.stiffness        = kSpringStiffness;
+	dd.dampingMult      = kSpringDampingZeta;
+	dd.maxOffset        = kSpringMaxOffset;
+	dd.maxSpeed         = kSpringMaxSpeed;
 	dd.zoomMagnification = CameraHooks::GetCurrentZoomMagnification();
 	dd.initialized      = s_initialized;
 	dd.hipfireFovTarget  = s_hipfireFovTarget;

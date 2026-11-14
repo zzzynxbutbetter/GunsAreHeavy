@@ -12,9 +12,8 @@
 #include "ViewmodelDoFShader.h"
 #include "MathUtils.h"
 
-// Hooks RE::ObjectRefHandle fn(RE::ProjectileLaunchData*) at REL::ID 0x16292E via MinHook
-// (RIP-relative prologue — see top-level CLAUDE.md). ProjectileLaunchData: +0x20 shooter,
-// +0x4C zAngle (yaw), +0x50 xAngle (pitch).
+// MinHook on RE::ObjectRefHandle fn(ProjectileLaunchData*) at REL::ID 0x16292E (RIP-relative prologue). Fields:
+// +0x20 shooter, +0x4C zAngle (yaw), +0x50 xAngle (pitch).
 
 namespace
 {
@@ -26,6 +25,9 @@ namespace
 	static std::uint64_t s_lastFireFrame{ UINT64_MAX };
 	static RE::NiMatrix3 s_cachedDeviationRotate;
 	static RE::NiPoint3  s_shotCameraPos{ FLT_MAX, FLT_MAX, FLT_MAX };
+
+	// See FireDeviationHook::GetFireCount's own comment.
+	static std::uint64_t s_fireCount{ 0 };
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	static FireDeviationHook::ShotDebugData s_lastShotDebug;
@@ -57,6 +59,10 @@ namespace
 					}
 				}
 
+				// Confirms a real ranged shot launched, whatever triggered it (see GetFireCount). Placed before the first-person gate,
+				// which guards only the deviation work.
+				++s_fireCount;
+
 				// First-person only — third person uses the engine's own accuracy system.
 				const auto* playerCam = RE::PlayerCamera::GetSingleton();
 				if (!playerCam || !playerCam->currentState ||
@@ -64,10 +70,8 @@ namespace
 					return s_origLaunch(a_data);
 				}
 
-				// Gate per-shot effects to once per frame — all pellets of one shotgun blast fire
-				// within the same frame. First pellet's a_data->origin (camera world pos) is kept
-				// as the shared base so multi-pellet weapons that spread each pellet's engine
-				// origin (e.g. Munitions Ballistics shotguns) don't diverge (candy-cane muzzle).
+				// Per-shot effects run once per frame, since a shotgun's pellets all fire in the same frame. The first pellet's origin
+				// is the shared base so spread-origin shotguns don't diverge. See ARCHITECTURE.md#FireDeviationHook.
 				const std::uint64_t curFrame = CameraHooks::GetFrameCounter();
 				if (curFrame != s_lastFireFrame) {
 					s_lastFireFrame = curFrame;
@@ -144,6 +148,11 @@ FireDeviationHook::ShotDebugData FireDeviationHook::GetLastShotDebug()
 	return s_lastShotDebug;
 }
 #endif
+
+std::uint64_t FireDeviationHook::GetFireCount()
+{
+	return s_fireCount;
+}
 
 void FireDeviationHook::Install()
 {

@@ -11,10 +11,6 @@ namespace
 {
     using namespace WaterRaise;
 
-    static constexpr float kRaiseRollAngle  = MathUtils::DegToRad(kRaiseRollAngleDeg);
-    static constexpr float kRaisePitchAngle = MathUtils::DegToRad(kRaisePitchAngleDeg);
-    static constexpr float kRaiseYawAngle   = MathUtils::DegToRad(kRaiseYawAngleDeg);
-
     // Two channels of one spring, integrated together in Tick().
     static float s_raiseZ         = 0.0f;
     static float s_raiseZVelocity = 0.0f;
@@ -81,7 +77,7 @@ namespace
             m.haveNode = true;
             m.nodeWorldZ = camPos.z + nodeCamRel.z;
             m.nodeClearance = m.nodeWorldZ - waterHeightGame;
-            m.zTarget = std::max(0.0f, kMuzzleClearanceTarget - m.nodeClearance);
+            m.zTarget = std::max(0.0f, kMuzzleClearanceTarget.value - m.nodeClearance);
         }
 
         const RE::NiPoint3 muzCamRel = CameraHooks::GetMuzzleCamRelRenderPos();
@@ -90,8 +86,8 @@ namespace
             m.muzzleWorldZ = camPos.z + muzCamRel.z;
             m.muzzleClearance = m.muzzleWorldZ - waterHeightGame;
 
-            const float muzzleDeficit = kMuzzleClearanceTarget - m.muzzleClearance;
-            m.levelFactorTarget = std::clamp(s_levelFactor + muzzleDeficit * kLevelFactorGain, 0.0f, 1.0f);
+            const float muzzleDeficit = kMuzzleClearanceTarget.value - m.muzzleClearance;
+            m.levelFactorTarget = std::clamp(s_levelFactor + muzzleDeficit * kLevelFactorGain.value, 0.0f, 1.0f);
 
             if (m.haveNode) {
                 const RE::NiPoint3 horizDelta{
@@ -117,21 +113,25 @@ namespace WaterRaise
 
     void Tick(float dt)
     {
-        if (!kEnabled) return;
+        if (!kEnabled.value) return;
 
-        const Measurements m = ComputeMeasurements();
+        Measurements m = ComputeMeasurements();
+        if (kSimWaterRaise.value) {
+            m.zTarget = kRaiseZFullPoseRange.value;
+            m.levelFactorTarget = 1.0f;
+        }
 
-        s_muzzleUnderClearance = m.haveMuzzle && (m.muzzleClearance < kMuzzleClearanceTarget);
+        s_muzzleUnderClearance = m.haveMuzzle && (m.muzzleClearance < kMuzzleClearanceTarget.value);
 
         s_downPitch = 0.0f;
         if (auto* player = RE::PlayerCharacter::GetSingleton()) {
             s_downPitch = std::max(0.0f, player->data.angle.x);
         }
 
-        const float c = MathUtils::CriticalDamping(kSpringK, kDampingRatio);
+        const float c = MathUtils::CriticalDamping(kSpringK.value, kDampingRatio.value);
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-            MathUtils::StepSpring(m.zTarget, s_raiseZ, s_raiseZVelocity, kSpringK, c, stepDt);
-            MathUtils::StepSpring(m.levelFactorTarget, s_levelFactor, s_levelFactorVelocity, kSpringK, c, stepDt);
+            MathUtils::StepSpring(m.zTarget, s_raiseZ, s_raiseZVelocity, kSpringK.value, c, stepDt);
+            MathUtils::StepSpring(m.levelFactorTarget, s_levelFactor, s_levelFactorVelocity, kSpringK.value, c, stepDt);
         });
 
         if (s_raiseZ <= -0.5f && s_raiseZVelocity < 0.0f) {
@@ -139,13 +139,13 @@ namespace WaterRaise
         }
         s_raiseZ = std::max(s_raiseZ, -0.5f);
 
-        s_raiseFactor = std::clamp(s_raiseZ / kRaiseZFullPoseRange, 0.0f, 1.0f);
+        s_raiseFactor = std::clamp(s_raiseZ / kRaiseZFullPoseRange.value, 0.0f, 1.0f);
 
         if (s_levelFactor >= 1.0f && s_levelFactorVelocity > 0.0f) s_levelFactorVelocity = 0.0f;
         if (s_levelFactor <= 0.0f && s_levelFactorVelocity < 0.0f) s_levelFactorVelocity = 0.0f;
         s_levelFactor = std::clamp(s_levelFactor, 0.0f, 1.0f);
 
-        if (s_raiseFactor >= kInputBlockThreshold) {
+        if (s_raiseFactor >= kInputBlockThreshold.value) {
             if (auto* player = RE::PlayerCharacter::GetSingleton()) {
                 if (player->sprintToggled) {
                     player->sprintToggled = false;
@@ -169,16 +169,16 @@ namespace WaterRaise
             .nodeWorldZ = m.nodeWorldZ,
             .nodeClearance = m.nodeClearance,
             .nodeMuzzleHorizDist = m.nodeMuzzleHorizDist,
-            .stiffnessK = kSpringK,
+            .stiffnessK = kSpringK.value,
             .dampingC = c,
             .levelFactor = s_levelFactor,
             .levelFactorVelocity = s_levelFactorVelocity,
             .levelFactorTarget = m.levelFactorTarget,
-            .maxRollAngle = kRaiseRollAngle,
-            .maxPitchAngle = kRaisePitchAngle,
-            .maxYawAngle = kRaiseYawAngle,
-            .maxTranslateX = kRaiseTranslateX,
-            .maxTranslateY = kRaiseTranslateY,
+            .maxRollAngle = MathUtils::DegToRad(kRaiseRollAngleDeg.value),
+            .maxPitchAngle = MathUtils::DegToRad(kRaisePitchAngleDeg.value),
+            .maxYawAngle = MathUtils::DegToRad(kRaiseYawAngleDeg.value),
+            .maxTranslateX = kRaiseTranslateX.value,
+            .maxTranslateY = kRaiseTranslateY.value,
             .downPitch = s_downPitch
         };
 #endif
@@ -197,7 +197,7 @@ namespace WaterRaise
 
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate)
     {
-        if (!kEnabled) {
+        if (!kEnabled.value) {
             outTranslate = { 0.f, 0.f, 0.f };
             outRotate.MakeIdentity();
             return;
@@ -205,16 +205,16 @@ namespace WaterRaise
 
         const float rf = s_raiseFactor;
 
-        const RE::NiMatrix3 raisePoseRot = MathUtils::GetCameraRotationMatrix(rf * kRaiseRollAngle,
-                                                                                rf * kRaisePitchAngle,
-                                                                                rf * kRaiseYawAngle);
+        const RE::NiMatrix3 raisePoseRot = MathUtils::GetCameraRotationMatrix(rf * MathUtils::DegToRad(kRaiseRollAngleDeg.value),
+                                                                                rf * MathUtils::DegToRad(kRaisePitchAngleDeg.value),
+                                                                                rf * MathUtils::DegToRad(kRaiseYawAngleDeg.value));
 
         // See ARCHITECTURE.md#WaterRaise for the composition-order caveat.
         const RE::NiMatrix3 levelCorrection = MathUtils::GetCameraRotationMatrix(
             0.f, s_downPitch * s_levelFactor, 0.f);
 
         outRotate = MathUtils::MatMul(levelCorrection, raisePoseRot);
-        outTranslate = { rf * kRaiseTranslateX, rf * kRaiseTranslateY, s_raiseZ };
+        outTranslate = { rf * kRaiseTranslateX.value, rf * kRaiseTranslateY.value, s_raiseZ };
     }
 
     bool IsActive()
@@ -244,7 +244,7 @@ namespace WaterRaise
 
     float GetInputBlockThreshold()
     {
-        return kInputBlockThreshold;
+        return kInputBlockThreshold.value;
     }
 
 #ifdef GUNSAREHEAVY_OVERLAY

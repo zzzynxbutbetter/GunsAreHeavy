@@ -14,6 +14,8 @@
 #include "SpecialScaling.h"
 #include "CrouchLower.h"
 #include "CQBAiming.h"
+#include "HotkeyBinding.h"
+#include "ReloadADSHold.h"
 #include "RaiseSuppression.h"
 #include "StrafeRoll.h"
 #include "LoweringBlock.h"
@@ -34,9 +36,7 @@
 #include "PitchLeveling.h"
 #include "InstabilityLayer.h"
 
-// ============================================================
-//  Internal types and state
-// ============================================================
+// Internal types and state
 namespace
 {
 	struct SpringState
@@ -169,13 +169,13 @@ namespace
 	float GetEffectiveKScale(InertiaUpdate::SpringType a_type) {
 		using namespace MathUtils;
 
-		const float fK = FatigueSystem::GetControlFactor(); // recoil
-		const float fKSpring = FatigueSystem::GetSpringControlFactor(); // transitions
+		const float fatigueFactor = FatigueSystem::GetControlFactor(); // shared by every case below
 		const float armCond = FatigueSystem::GetArmConditionFactor();
 		const float legCond = FatigueSystem::GetLegConditionFactor();
 		
 		const float strLerp = SpecialScaling::GetStrengthLerp();
 		const float agiLerp = SpecialScaling::GetAgilityLerp();
+		const float perLerp = SpecialScaling::GetPerceptionLerp(); // shared by Flinch/Explosion cases below
 		
 		const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
 		const float armLerp = WeightScaling::GetArmArmorWeightLerp();
@@ -185,64 +185,125 @@ namespace
 		case InertiaUpdate::SpringType::kADS:
 		case InertiaUpdate::SpringType::kADS_Rot:
 		{
-			const float weaponCurve = std::pow(weaponLerp, TransitionTuning::ADS::kWeaponWeightCurveExp);
-			float weightMult = (1.0f - TransitionTuning::ADS::kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 0.6f, armLerp);
-			float statMult = 1.0f + (TransitionTuning::ADS::kStrBonusFrac * strLerp);
-			float fatigueMult = 1.0f - TransitionTuning::ADS::kFatiguePenaltyFrac * (1.0f - fKSpring);
-			float armCondMult = 1.0f - TransitionTuning::ADS::kArmConditionPenaltyFrac * (1.0f - armCond);
-			return weightMult * statMult * fatigueMult * armCondMult;
+			// Ground-truth isolation: while any Scaling simulate toggle is on, every other factor reads neutral (0, or 1 for
+			// fatigueFactor/armCond). Stacked toggles combine. See ARCHITECTURE.md#ADSTransitions.
+			using namespace TransitionTuning::ADS;
+			const bool anyScalingSim = kSimWeaponWeightPenalty || kSimArmWeightPenalty || kSimFatiguePenalty ||
+				kSimStrBonus || kSimMoveSpeedPenalty || kSimCrouchBonus || kSimPowerArmorBonus ||
+				kSimArmConditionPenalty || kSimCombatPressurePenalty;
+
+			const float weaponLerpEff  = kSimWeaponWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
+			const float armLerpEff     = kSimArmWeightPenalty    ? 1.0f : (anyScalingSim ? 0.0f : armLerp);
+			const float strLerpEff     = kSimStrBonus            ? 1.0f : (anyScalingSim ? 0.0f : strLerp);
+			const float fatigueFactorEff    = kSimFatiguePenalty      ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
+			const float armCondEff     = kSimArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : armCond);
+			const float speedFactor    = kSimMoveSpeedPenalty    ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+			const float crouchBlend    = kSimCrouchBonus         ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+			const bool  inPowerArmor   = kSimPowerArmorBonus     || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+			const float combatPressure = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+
+			const float weaponCurve = std::pow(weaponLerpEff, kWeaponWeightCurveExp);
+			float weightMult = (1.0f - kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 1.0f - kArmWeightPenaltyFrac, armLerpEff);
+			float statMult = 1.0f + (kStrBonusFrac * strLerpEff);
+			float fatigueMult = 1.0f - kFatiguePenaltyFrac * (1.0f - fatigueFactorEff);
+			float armCondMult = 1.0f - kArmConditionPenaltyFrac * (1.0f - armCondEff);
+			float moveMult = MathUtils::LinearPenaltyKMult(speedFactor, kMoveSpeedPenaltyFrac);
+			float crouchMult = 1.0f + kCrouchBonusFrac * crouchBlend;
+			float combatPressureMult = MathUtils::LinearPenaltyKMult(combatPressure, kCombatPressurePenaltyFrac);
+			float powerArmorMult = inPowerArmor ? (1.0f + kPowerArmorBonusFrac) : 1.0f;
+			return weightMult * statMult * fatigueMult * armCondMult
+			     * moveMult * crouchMult * combatPressureMult * powerArmorMult;
 		}
 
 		case InertiaUpdate::SpringType::kStance:
 		case InertiaUpdate::SpringType::kStance_Rot:
 		{
-			const float weaponCurve = std::pow(weaponLerp, TransitionTuning::Stance::kWeaponWeightCurveExp);
-			float weightMult = (1.0f - TransitionTuning::Stance::kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 0.6f, totalLerp);
-			float statMult = 1.0f + (TransitionTuning::Stance::kAgiBonusFrac * agiLerp);
-			float fatigueMult = 1.0f - TransitionTuning::Stance::kFatiguePenaltyFrac * (1.0f - fKSpring);
-			float legCondMult = 1.0f - TransitionTuning::Stance::kLegConditionPenaltyFrac * (1.0f - legCond);
-			return weightMult * statMult * fatigueMult * legCondMult * GetMovementKMult(TransitionTuning::Stance::kMovePenaltyFrac);
+			// Ground-truth isolation, same shape as ADS's. No kWeaponWeightCurveExp here (an erroneous carry-over, removed);
+			// weaponLerpEff is linear. See ARCHITECTURE.md#StanceTransitions.
+			using namespace TransitionTuning::Stance;
+			const bool anyScalingSim = kSimWeaponWeightPenalty || kSimFullArmorWeightPenalty ||
+				kSimFatiguePenalty || kSimAgiBonus || kSimMoveSpeedPenalty || kSimPowerArmorBonus ||
+				kSimLegConditionPenalty || kSimCombatPressurePenalty;
+
+			const float weaponLerpEff  = kSimWeaponWeightPenalty    ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
+			const float totalLerpEff   = kSimFullArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : totalLerp);
+			const float agiLerpEff     = kSimAgiBonus               ? 1.0f : (anyScalingSim ? 0.0f : agiLerp);
+			const float fatigueFactorEff    = kSimFatiguePenalty         ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
+			const float legCondEff     = kSimLegConditionPenalty    ? 0.0f : (anyScalingSim ? 1.0f : legCond);
+			const float speedFactorEff = kSimMoveSpeedPenalty       ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+			const bool  inPowerArmorEff = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+			const float combatPressureEff = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+
+			float weightMult = (1.0f - kWeightPenaltyFrac * weaponLerpEff) * Lerp(1.0f, 1.0f - kFullArmorWeightPenaltyFrac, totalLerpEff);
+			float statMult = 1.0f + (kAgiBonusFrac * agiLerpEff);
+			float fatigueMult = 1.0f - kFatiguePenaltyFrac * (1.0f - fatigueFactorEff);
+			float legCondMult = 1.0f - kLegConditionPenaltyFrac * (1.0f - legCondEff);
+			float moveMult = MathUtils::LinearPenaltyKMult(speedFactorEff, kMovePenaltyFrac);
+			float powerArmorMult = inPowerArmorEff ? (1.0f + kPowerArmorBonusFrac) : 1.0f;
+			float combatPressureMult = MathUtils::LinearPenaltyKMult(combatPressureEff, kCombatPressurePenaltyFrac);
+			return weightMult * statMult * fatigueMult * legCondMult * moveMult * powerArmorMult * combatPressureMult;
 		}
 
 		case InertiaUpdate::SpringType::kRecoil_Rot:
 		case InertiaUpdate::SpringType::kRecoil_Trans:
-		{
-			const float recoilWeaponCurve = std::pow(weaponLerp, ProcRecoil::kWeaponWeightCurveExp);
-			float weightMult = (1.0f - ProcRecoil::kRecoil_WeightPenaltyFrac * recoilWeaponCurve) * Lerp(1.0f, 0.6f, armLerp);
-			float statMult = 1.0f + (ProcRecoil::kRecoil_StrBonusFrac * strLerp);
-			float fatigueMult = 1.0f - ProcRecoil::kRecoil_FatiguePenaltyFrac * (1.0f - fK);
-			float armCondMult = 1.0f - ProcRecoil::kRecoil_ArmConditionPenaltyFrac * (1.0f - armCond);
-			float moveMult = GetMovementKMult(ProcRecoil::kRecoil_MovePenaltyFrac);
-			float crouchMult = 1.0f + ProcRecoil::kRecoil_CrouchBonusFrac * MovementScaling::GetCrouchBlend();
-			float combatPressureMult = MathUtils::LinearPenaltyKMult(Flinch::GetCombatPressure(), ProcRecoil::kRecoil_CombatPressurePenaltyFrac);
-			float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f + ProcRecoil::kRecoil_PowerArmorBonusFrac) : 1.0f;
-			return weightMult * statMult * fatigueMult * armCondMult * moveMult * crouchMult * combatPressureMult * powerArmorMult;
-		}
+			return ProcRecoil::GetStiffnessMults().Total(); // isolation lives with the tunables
 
 		case InertiaUpdate::SpringType::kFlinch_Rot:
 		case InertiaUpdate::SpringType::kFlinch_Trans:
 		{
-			const float flinchWeaponCurve = std::pow(weaponLerp, Flinch::kWeaponWeightCurveExp);
-			float weightMult = 1.0f - Flinch::kFlinch_WeightPenaltyFrac * flinchWeaponCurve;
-			float armCondMult = 1.0f - Flinch::kFlinch_ArmConditionPenaltyFrac * (1.0f - armCond);
-			float fatigueMult = 1.0f - Flinch::kFlinch_FatiguePenaltyFrac * (1.0f - fKSpring);
-			float moveMult = GetMovementKMult(Flinch::kFlinch_MovePenaltyFrac);
-			float crouchMult = 1.0f + Flinch::kFlinch_CrouchBonusFrac * MovementScaling::GetCrouchBlend();
-			float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f + Flinch::kFlinch_PowerArmorBonusFrac) : 1.0f;
-			return weightMult * armCondMult * fatigueMult * moveMult * crouchMult * powerArmorMult;
+			// Ground-truth isolation, same shape as ADS's — see ARCHITECTURE.md#Flinch.
+			const bool anyScalingSim = Flinch::kSimFlinchWeightPenalty || Flinch::kSimFlinchArmArmorWeightPenalty ||
+				Flinch::kSimFlinchFatiguePenalty || Flinch::kSimFlinchPerceptionBonus || Flinch::kSimFlinchMovePenalty ||
+				Flinch::kSimFlinchCrouchBonus || Flinch::kSimFlinchPowerArmorBonus || Flinch::kSimFlinchArmConditionPenalty;
+
+			const float weaponLerpEff  = Flinch::kSimFlinchWeightPenalty      ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
+			const float armLerpEff     = Flinch::kSimFlinchArmArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : armLerp);
+			const float perLerpEff     = Flinch::kSimFlinchPerceptionBonus   ? 1.0f : (anyScalingSim ? 0.0f : perLerp);
+			const float fatigueFactorEff = Flinch::kSimFlinchFatiguePenalty  ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
+			const float armCondEff     = Flinch::kSimFlinchArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : armCond);
+			const float speedFactor    = Flinch::kSimFlinchMovePenalty      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+			const float crouchBlend    = Flinch::kSimFlinchCrouchBonus      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+			const bool  inPowerArmor   = Flinch::kSimFlinchPowerArmorBonus  || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+
+			const float flinchWeaponCurve = std::pow(weaponLerpEff, Flinch::kWeaponWeightCurveExp);
+			float weightMult = (1.0f - Flinch::kFlinch_WeightPenaltyFrac * flinchWeaponCurve)
+			                 * Lerp(1.0f, 1.0f - Flinch::kFlinch_ArmArmorWeightPenaltyFrac, armLerpEff);
+			float perceptionMult = 1.0f + Flinch::kFlinch_PerceptionBonusFrac_Max * perLerpEff;
+			float armCondMult = 1.0f - Flinch::kFlinch_ArmConditionPenaltyFrac * (1.0f - armCondEff);
+			float fatigueMult = 1.0f - Flinch::kFlinch_FatiguePenaltyFrac * (1.0f - fatigueFactorEff);
+			float moveMult = MathUtils::LinearPenaltyKMult(speedFactor, Flinch::kFlinch_MovePenaltyFrac);
+			float crouchMult = 1.0f + Flinch::kFlinch_CrouchBonusFrac * crouchBlend;
+			float powerArmorMult = inPowerArmor ? (1.0f + Flinch::kFlinch_PowerArmorBonusFrac) : 1.0f;
+			return weightMult * perceptionMult * armCondMult * fatigueMult * moveMult * crouchMult * powerArmorMult;
 		}
 
 		case InertiaUpdate::SpringType::kExplosion_Rot:
 		case InertiaUpdate::SpringType::kExplosion_Trans:
 		{
-			const float explosionWeaponCurve = std::pow(weaponLerp, Flinch::kWeaponWeightCurveExp);
-			float weightMult = 1.0f - Flinch::kExplosion_WeightPenaltyFrac * explosionWeaponCurve;
-			float armCondMult = 1.0f - Flinch::kExplosion_ArmConditionPenaltyFrac * (1.0f - armCond);
-			float fatigueMult = 1.0f - Flinch::kExplosion_FatiguePenaltyFrac * (1.0f - fKSpring);
-			float moveMult = GetMovementKMult(Flinch::kExplosion_MovePenaltyFrac);
-			float crouchMult = 1.0f + Flinch::kExplosion_CrouchBonusFrac * MovementScaling::GetCrouchBlend();
-			float powerArmorMult = SpecialScaling::IsInPowerArmor() ? (1.0f + Flinch::kExplosion_PowerArmorBonusFrac) : 1.0f;
-			return weightMult * armCondMult * fatigueMult * moveMult * crouchMult * powerArmorMult;
+			// Ground-truth isolation, same shape as Flinch's above — see ARCHITECTURE.md#Flinch.
+			const bool anyScalingSim = Flinch::kSimExplosionWeightPenalty || Flinch::kSimExplosionArmArmorWeightPenalty ||
+				Flinch::kSimExplosionFatiguePenalty || Flinch::kSimExplosionPerceptionBonus || Flinch::kSimExplosionMovePenalty ||
+				Flinch::kSimExplosionCrouchBonus || Flinch::kSimExplosionPowerArmorBonus || Flinch::kSimExplosionArmConditionPenalty;
+
+			const float weaponLerpEff  = Flinch::kSimExplosionWeightPenalty      ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
+			const float armLerpEff     = Flinch::kSimExplosionArmArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : armLerp);
+			const float perLerpEff     = Flinch::kSimExplosionPerceptionBonus   ? 1.0f : (anyScalingSim ? 0.0f : perLerp);
+			const float fatigueFactorEff = Flinch::kSimExplosionFatiguePenalty  ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
+			const float armCondEff     = Flinch::kSimExplosionArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : armCond);
+			const float speedFactor    = Flinch::kSimExplosionMovePenalty      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+			const float crouchBlend    = Flinch::kSimExplosionCrouchBonus      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+			const bool  inPowerArmor   = Flinch::kSimExplosionPowerArmorBonus  || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+
+			const float explosionWeaponCurve = std::pow(weaponLerpEff, Flinch::kWeaponWeightCurveExp);
+			float weightMult = (1.0f - Flinch::kExplosion_WeightPenaltyFrac * explosionWeaponCurve)
+			                 * Lerp(1.0f, 1.0f - Flinch::kExplosion_ArmArmorWeightPenaltyFrac, armLerpEff);
+			float perceptionMult = 1.0f + Flinch::kExplosion_PerceptionBonusFrac_Max * perLerpEff;
+			float armCondMult = 1.0f - Flinch::kExplosion_ArmConditionPenaltyFrac * (1.0f - armCondEff);
+			float fatigueMult = 1.0f - Flinch::kExplosion_FatiguePenaltyFrac * (1.0f - fatigueFactorEff);
+			float moveMult = MathUtils::LinearPenaltyKMult(speedFactor, Flinch::kExplosion_MovePenaltyFrac);
+			float crouchMult = 1.0f + Flinch::kExplosion_CrouchBonusFrac * crouchBlend;
+			float powerArmorMult = inPowerArmor ? (1.0f + Flinch::kExplosion_PowerArmorBonusFrac) : 1.0f;
+			return weightMult * perceptionMult * armCondMult * fatigueMult * moveMult * crouchMult * powerArmorMult;
 		}
 
 		default:
@@ -357,6 +418,7 @@ namespace
 
 		LimbPainOverride::Tick(); // before any consumer of FatigueSystem's arm/leg getters (ClipSpeed is earliest)
 		ClipSpeed::Tick(dtClamped);
+		ReloadADSHold::TickSimulation(dtClamped);
 
 		auto* player = RE::PlayerCharacter::GetSingleton();
 
@@ -387,8 +449,15 @@ namespace
 		if (playerCam && playerCam->currentState &&
 			playerCam->currentState->id == RE::CameraStates::kFirstPerson) {
 
-			TickSpring(s_adsState, s_adsParams, GetEffectiveKScale(InertiaUpdate::SpringType::kADS), dtClamped);
-			TickSpring(s_adsRotState, s_adsRotParams, GetEffectiveKScale(InertiaUpdate::SpringType::kADS_Rot), dtClamped);
+			// Simulate toggles (via kSimHoldAim) bypass kEnabled, like AdrenalineJitter, so motion previews with the feature off.
+			// Otherwise pin the offset at zero so a displaced spring settles instead of freezing.
+			if (TransitionTuning::ADS::kEnabled.value || TransitionTuning::ADS::kSimHoldAim.value) {
+				TickSpring(s_adsState, s_adsParams, GetEffectiveKScale(InertiaUpdate::SpringType::kADS), dtClamped);
+				TickSpring(s_adsRotState, s_adsRotParams, GetEffectiveKScale(InertiaUpdate::SpringType::kADS_Rot), dtClamped);
+			} else {
+				s_adsState.Reset();
+				s_adsRotState.Reset();
+			}
 			TickSpring(s_recoilRotState, s_recoilRotParams, GetEffectiveKScale(InertiaUpdate::SpringType::kRecoil_Rot), dtClamped);
 			TickSpring(s_recoilTransState, s_recoilTransParams, GetEffectiveKScale(InertiaUpdate::SpringType::kRecoil_Trans), dtClamped);
 			TickSpring(s_flinchRotState, s_flinchRotParams, GetEffectiveKScale(InertiaUpdate::SpringType::kFlinch_Rot), dtClamped);
@@ -435,15 +504,15 @@ namespace
 
 		bool ShouldHandleEvent(const RE::InputEvent* a_event) override
 		{
-			if (a_event->eventType == RE::INPUT_EVENT_TYPE::kButton) {
-				const auto* buttonEvent = static_cast<const RE::ButtonEvent*>(a_event);
-				if (buttonEvent->device == RE::INPUT_DEVICE::kKeyboard &&
-					(buttonEvent->idCode == static_cast<std::int32_t>(RelaxedLower::kHotkeyCode) ||
-					 buttonEvent->idCode == static_cast<std::int32_t>(CQBAiming::kHotkeyCode))) {
-					return true;
-				}
+			if (a_event->eventType != RE::INPUT_EVENT_TYPE::kButton) {
+				return false;
 			}
-			return false;
+			const auto* buttonEvent = static_cast<const RE::ButtonEvent*>(a_event);
+
+			// Hotkeys are keyboard or mouse-button codes, -1 = unbound; HotkeyBinding never matches -1 (some synthetic
+			// events use it). See ARCHITECTURE.md#CQBAiming.
+			return HotkeyBinding::MatchesEvent(buttonEvent, RelaxedLower::kHotkeyCode) ||
+			       HotkeyBinding::MatchesEvent(buttonEvent, CQBAiming::kHotkeyCode);
 		}
 
 		void HandleEvent(const RE::ButtonEvent* a_event) override
@@ -452,11 +521,25 @@ namespace
 				return;
 			}
 
-			if (a_event->idCode == static_cast<std::int32_t>(CQBAiming::kHotkeyCode)) {
-				CQBAiming::Toggle();
+			const bool isCQBHotkeyEvent = HotkeyBinding::MatchesEvent(a_event, CQBAiming::kHotkeyCode);
+			if (isCQBHotkeyEvent) {
+				// Logs the mouse idCode numbering (0=Left, 1=Right, 2=Middle, 3=X1, 4=X2; inferred from MagnaScopes) so a silent mouse
+				// hotkey is diagnosable from the F4SE log. See ARCHITECTURE.md#CQBAiming.
+				if (a_event->device == RE::INPUT_DEVICE::kMouse) {
+					F4SE::log::debug("CQBAiming: mouse hotkey fired, idCode={}", a_event->idCode);
+				}
+				// Modifier check reads live physical state (GetAsyncKeyState); see CQBAiming::IsModifierHeld.
+				if (CQBAiming::IsModifierHeld()) {
+					CQBAiming::Toggle();
+				}
 				return;
 			}
 
+			// Only RelaxedLower's own hotkey can reach here now (ShouldHandleEvent filters to the two).
+			if (!HotkeyBinding::MatchesEvent(a_event, RelaxedLower::kHotkeyCode) ||
+				!HotkeyBinding::IsModifierHeld(RelaxedLower::kHotkeyModifierCode)) {
+				return;
+			}
 			const bool wouldGunDown = !RelaxedLower::IsActive();
 			if (wouldGunDown && WaterRaise::GetRaiseFactor() > WaterRaise::kInputBlockThreshold) {
 				return;  // WaterRaise dominance: refuse to manually lower the weapon into water
@@ -471,9 +554,7 @@ namespace
 	static InertiaUpdateHandler* s_handler{ nullptr };
 }
 
-// ============================================================
-//  Public API
-// ============================================================
+// Public API
 
 void InertiaUpdate::Install()
 {
@@ -528,20 +609,8 @@ void InertiaUpdate::ApplyImpulse(float x, float y, float z, SpringType type)
 	SpringParams* pm = nullptr;
 	ResolveSpring(type, st, pm);
 
-	// Recoil/Flinch/Explosion apply their own weight/SPECIAL/crouch scaling before calling here.
-	const bool applyAutoScale = (type != SpringType::kRecoil_Rot &&
-								 type != SpringType::kRecoil_Trans &&
-								 type != SpringType::kFlinch_Rot  &&
-	                             type != SpringType::kFlinch_Trans &&
-	                             type != SpringType::kExplosion_Rot &&
-	                             type != SpringType::kExplosion_Trans);
-	if (applyAutoScale) {
-		const float scale = WeightScaling::GetImpulseScale();
-		x *= scale;
-		y *= scale;
-		z *= scale;
-	}
-
+	// Recoil/Flinch/Explosion — the only SpringTypes ApplyImpulse is ever called with — apply
+	// their own weight/SPECIAL/crouch scaling before calling here.
 	st->velocity.x += x;
 	st->velocity.y += y;
 	st->velocity.z += z;
@@ -552,6 +621,16 @@ void InertiaUpdate::UpdateStanceFollower(const RE::NiPoint3& a_transDelta, const
 {
 	UpdatePipboyFader();
 	const float dtClamped = std::clamp(a_dt, 0.001f, 0.1f);
+
+	// kEnabled gate, bypassed by Hold Crouch like ADS::kEnabled. Pinned at zero, not skipped, so a displaced spring
+	// settles. See ARCHITECTURE.md#StanceTransitions.
+	if (!TransitionTuning::Stance::kEnabled.value && !TransitionTuning::Stance::kSimHoldCrouch.value) {
+		s_stanceState.Reset();
+		s_stanceRotState.Reset();
+		a_outTrans = { 0.f, 0.f, 0.f };
+		a_outRot   = { 0.f, 0.f, 0.f };
+		return;
+	}
 
 	// Caller is responsible for a_transDelta/a_rotDelta being stance-only.
 	s_stanceState.offset.x -= a_transDelta.x;
@@ -771,17 +850,17 @@ namespace
 	void ComputeOrbitedRotationNoJitter(RE::NiMatrix3& a_rotate)
 	{
 	// x=Pitch, y=Yaw, z=Roll (recoil doesn't use Roll). Trans (auto-fire kick) is in GetProceduralTransform.
-	float recoilPitch = s_recoilRotState.offset.x * ProcRecoil::kRotRadiansPerUnit;
-	float recoilYaw   = s_recoilRotState.offset.y * ProcRecoil::kRotRadiansPerUnit;
+	float recoilPitch = s_recoilRotState.offset.x * ProcRecoil::GetRotRadiansPerUnit();
+	float recoilYaw   = s_recoilRotState.offset.y * ProcRecoil::GetRotRadiansPerUnit();
 	RE::NiMatrix3 recoilRot = MathUtils::GetCameraRotationMatrix(0.f, recoilPitch, recoilYaw);
 
-	float flinchRoll  = s_flinchRotState.offset.z * Flinch::kFlinchRotRadiansPerUnit;
-	float flinchPitch = s_flinchRotState.offset.x * Flinch::kFlinchRotRadiansPerUnit;
-	float flinchYaw   = s_flinchRotState.offset.y * Flinch::kFlinchRotRadiansPerUnit;
+	float flinchRoll  = s_flinchRotState.offset.z * Flinch::GetFlinchRotRadiansPerUnit();
+	float flinchPitch = s_flinchRotState.offset.x * Flinch::GetFlinchRotRadiansPerUnit();
+	float flinchYaw   = s_flinchRotState.offset.y * Flinch::GetFlinchRotRadiansPerUnit();
 
-	float explosionRoll  = s_explosionRotState.offset.z * Flinch::kExplosionRotRadiansPerUnit;
-	float explosionPitch = s_explosionRotState.offset.x * Flinch::kExplosionRotRadiansPerUnit;
-	float explosionYaw   = s_explosionRotState.offset.y * Flinch::kExplosionRotRadiansPerUnit;
+	float explosionRoll  = s_explosionRotState.offset.z * Flinch::GetExplosionRotRadiansPerUnit();
+	float explosionPitch = s_explosionRotState.offset.x * Flinch::GetExplosionRotRadiansPerUnit();
+	float explosionYaw   = s_explosionRotState.offset.y * Flinch::GetExplosionRotRadiansPerUnit();
 
 	RE::NiMatrix3 flinchExplosionRot = MathUtils::GetCameraRotationMatrix(
 		flinchRoll + explosionRoll,
@@ -1002,9 +1081,9 @@ void InertiaUpdate::GetFlinchContribution(RE::NiPoint3& outTrans, RE::NiPoint3& 
 {
 	outTrans = s_flinchTransState.offset;
 	outRot = {
-		s_flinchRotState.offset.z * Flinch::kFlinchRotRadiansPerUnit, // roll
-		s_flinchRotState.offset.x * Flinch::kFlinchRotRadiansPerUnit, // pitch
-		s_flinchRotState.offset.y * Flinch::kFlinchRotRadiansPerUnit  // yaw
+		s_flinchRotState.offset.z * Flinch::GetFlinchRotRadiansPerUnit(), // roll
+		s_flinchRotState.offset.x * Flinch::GetFlinchRotRadiansPerUnit(), // pitch
+		s_flinchRotState.offset.y * Flinch::GetFlinchRotRadiansPerUnit()  // yaw
 	};
 }
 
@@ -1012,9 +1091,9 @@ void InertiaUpdate::GetFlinchExplosionContribution(RE::NiPoint3& outTrans, RE::N
 {
 	outTrans = s_explosionTransState.offset;
 	outRot = {
-		s_explosionRotState.offset.z * Flinch::kExplosionRotRadiansPerUnit, // roll
-		s_explosionRotState.offset.x * Flinch::kExplosionRotRadiansPerUnit, // pitch
-		s_explosionRotState.offset.y * Flinch::kExplosionRotRadiansPerUnit  // yaw
+		s_explosionRotState.offset.z * Flinch::GetExplosionRotRadiansPerUnit(), // roll
+		s_explosionRotState.offset.x * Flinch::GetExplosionRotRadiansPerUnit(), // pitch
+		s_explosionRotState.offset.y * Flinch::GetExplosionRotRadiansPerUnit()  // yaw
 	};
 }
 
@@ -1036,101 +1115,125 @@ float InertiaUpdate::GetADSKScale()
 	InertiaUpdate::SpringScaleData GetADSScaleData()
 	{
 		using namespace MathUtils;
-		const float fKSpring = FatigueSystem::GetSpringControlFactor();
-		const float armCond = FatigueSystem::GetArmConditionFactor();
-		const float strLerp = SpecialScaling::GetStrengthLerp();
-		const float weaponCurve = std::pow(WeightScaling::GetWeaponWeightLerp(), TransitionTuning::ADS::kWeaponWeightCurveExp);
-		const float armLerp = WeightScaling::GetArmArmorWeightLerp();
+		using namespace TransitionTuning::ADS;
+		// Same ground-truth isolation as GetEffectiveKScale's ADS case — see
+		// ARCHITECTURE.md#ADSTransitions.
+		const bool anyScalingSim = kSimWeaponWeightPenalty || kSimArmWeightPenalty || kSimFatiguePenalty ||
+			kSimStrBonus || kSimMoveSpeedPenalty || kSimCrouchBonus || kSimPowerArmorBonus ||
+			kSimArmConditionPenalty || kSimCombatPressurePenalty;
 
-		float weight = (1.0f - TransitionTuning::ADS::kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 0.6f, armLerp);
-		float stat = 1.0f + (TransitionTuning::ADS::kStrBonusFrac * strLerp);
-		float fatigue = 1.0f - TransitionTuning::ADS::kFatiguePenaltyFrac * (1.0f - fKSpring);
-		float cond = 1.0f - TransitionTuning::ADS::kArmConditionPenaltyFrac * (1.0f - armCond);
+		const float fatigueFactor = kSimFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetControlFactor());
+		const float armCond = kSimArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+		const float strLerp = kSimStrBonus ? 1.0f : (anyScalingSim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		const float weaponLerp = kSimWeaponWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+		const float armLerp = kSimArmWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		const float weaponCurve = std::pow(weaponLerp, kWeaponWeightCurveExp);
+		const float speedFactor = kSimMoveSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+		const float crouchBlend = kSimCrouchBonus ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+		const bool  inPowerArmor = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+		const float combatPressure = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+
+		float weight = (1.0f - kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 1.0f - kArmWeightPenaltyFrac, armLerp);
+		float stat = 1.0f + (kStrBonusFrac * strLerp);
+		float fatigue = 1.0f - kFatiguePenaltyFrac * (1.0f - fatigueFactor);
+		float cond = 1.0f - kArmConditionPenaltyFrac * (1.0f - armCond);
+		float move = MathUtils::LinearPenaltyKMult(speedFactor, kMoveSpeedPenaltyFrac);
+		float crouch = 1.0f + kCrouchBonusFrac * crouchBlend;
+		float pa = inPowerArmor ? (1.0f + kPowerArmorBonusFrac) : 1.0f;
+		float combatPressureMult = MathUtils::LinearPenaltyKMult(combatPressure, kCombatPressurePenaltyFrac);
 
 		return InertiaUpdate::SpringScaleData{
-			.kScale = weight * stat * fatigue * cond,
+			.kScale = weight * stat * fatigue * cond * move * crouch * combatPressureMult * pa,
 			.weightMult = weight,
 			.statMult = stat,
 			.fatigueMult = fatigue,
 			.condMult = cond,
-			.moveMult = 1.0f
+			.moveMult = move,
+			.crouchMult = crouch,
+			.paMult = pa,
+			.combatPressureMult = combatPressureMult
 		};
 	}
 
 	InertiaUpdate::SpringScaleData GetStanceScaleData()
 	{
 		using namespace MathUtils;
-		const float fKSpring = FatigueSystem::GetSpringControlFactor();
+		using namespace TransitionTuning::Stance;
+		const float fatigueFactor = FatigueSystem::GetControlFactor();
 		const float legCond = FatigueSystem::GetLegConditionFactor();
 		const float agiLerp = SpecialScaling::GetAgilityLerp();
-		const float weaponCurve = std::pow(WeightScaling::GetWeaponWeightLerp(), TransitionTuning::Stance::kWeaponWeightCurveExp);
+		const float weaponLerp = WeightScaling::GetWeaponWeightLerp();
 		const float totalLerp = WeightScaling::GetTotalArmorWeightLerp();
 
-		float weight = (1.0f - TransitionTuning::Stance::kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 0.6f, totalLerp);
-		float stat = 1.0f + (TransitionTuning::Stance::kAgiBonusFrac * agiLerp);
-		float fatigue = 1.0f - TransitionTuning::Stance::kFatiguePenaltyFrac * (1.0f - fKSpring);
-		float cond = 1.0f - TransitionTuning::Stance::kLegConditionPenaltyFrac * (1.0f - legCond);
-		float move = GetMovementKMult(TransitionTuning::Stance::kMovePenaltyFrac);
+		const bool anyScalingSim = kSimWeaponWeightPenalty || kSimFullArmorWeightPenalty ||
+			kSimFatiguePenalty || kSimAgiBonus || kSimMoveSpeedPenalty || kSimPowerArmorBonus ||
+			kSimLegConditionPenalty || kSimCombatPressurePenalty;
+
+		const float weaponLerpEff  = kSimWeaponWeightPenalty    ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
+		const float totalLerpEff   = kSimFullArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : totalLerp);
+		const float agiLerpEff     = kSimAgiBonus               ? 1.0f : (anyScalingSim ? 0.0f : agiLerp);
+		const float fatigueFactorEff    = kSimFatiguePenalty         ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
+		const float legCondEff     = kSimLegConditionPenalty    ? 0.0f : (anyScalingSim ? 1.0f : legCond);
+		const float speedFactorEff = kSimMoveSpeedPenalty       ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+		const bool  inPowerArmorEff = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
+		const float combatPressureEff = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+
+		float weight = (1.0f - kWeightPenaltyFrac * weaponLerpEff) * Lerp(1.0f, 1.0f - kFullArmorWeightPenaltyFrac, totalLerpEff);
+		float stat = 1.0f + (kAgiBonusFrac * agiLerpEff);
+		float fatigue = 1.0f - kFatiguePenaltyFrac * (1.0f - fatigueFactorEff);
+		float cond = 1.0f - kLegConditionPenaltyFrac * (1.0f - legCondEff);
+		float move = MathUtils::LinearPenaltyKMult(speedFactorEff, kMovePenaltyFrac);
+		float pa = inPowerArmorEff ? (1.0f + kPowerArmorBonusFrac) : 1.0f;
+		float combatPressureMult = MathUtils::LinearPenaltyKMult(combatPressureEff, kCombatPressurePenaltyFrac);
 
 		return InertiaUpdate::SpringScaleData{
-			.kScale = weight * stat * fatigue * cond * move,
+			.kScale = weight * stat * fatigue * cond * move * pa * combatPressureMult,
 			.weightMult = weight,
 			.statMult = stat,
 			.fatigueMult = fatigue,
 			.condMult = cond,
-			.moveMult = move
+			.moveMult = move,
+			.paMult = pa,
+			.combatPressureMult = combatPressureMult
 		};
 	}
 
 InertiaUpdate::SpringScaleData GetRecoilScaleData()
 {
-	using namespace MathUtils;
-	const float fK = FatigueSystem::GetControlFactor();
-	const float armCond = FatigueSystem::GetArmConditionFactor();
-	const float strLerp = SpecialScaling::GetStrengthLerp();
-	const float weaponCurve = std::pow(WeightScaling::GetWeaponWeightLerp(), ProcRecoil::kWeaponWeightCurveExp);
-	const float armLerp = WeightScaling::GetArmArmorWeightLerp();
-
-	float weight = (1.0f - ProcRecoil::kRecoil_WeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 0.6f, armLerp);
-	float stat = 1.0f + (ProcRecoil::kRecoil_StrBonusFrac * strLerp);
-	float fatigue = 1.0f - ProcRecoil::kRecoil_FatiguePenaltyFrac * (1.0f - fK);
-	float cond = 1.0f - ProcRecoil::kRecoil_ArmConditionPenaltyFrac * (1.0f - armCond);
-	float move = GetMovementKMult(ProcRecoil::kRecoil_MovePenaltyFrac);
-	float crouch = 1.0f + ProcRecoil::kRecoil_CrouchBonusFrac * MovementScaling::GetCrouchBlend();
-	float combatPressure = MathUtils::LinearPenaltyKMult(Flinch::GetCombatPressure(), ProcRecoil::kRecoil_CombatPressurePenaltyFrac);
-	float pa = SpecialScaling::IsInPowerArmor() ? (1.0f + ProcRecoil::kRecoil_PowerArmorBonusFrac) : 1.0f;
-
+	const auto m = ProcRecoil::GetStiffnessMults();
 	return InertiaUpdate::SpringScaleData{
-		.kScale = weight * stat * fatigue * cond * move * crouch * combatPressure * pa,
-		.weightMult = weight,
-		.statMult = stat,
-		.fatigueMult = fatigue,
-		.condMult = cond,
-		.moveMult = move,
-		.crouchMult = crouch,
-		.paMult = pa,
-		.combatPressureMult = combatPressure
+		.kScale = m.Total(),
+		.weightMult = m.weight,
+		.statMult = m.stat,
+		.fatigueMult = m.fatigue,
+		.condMult = m.cond,
+		.moveMult = m.move,
+		.crouchMult = m.crouch,
+		.paMult = m.powerArmor,
+		.combatPressureMult = m.combatPressure
 	};
 }
 
 InertiaUpdate::SpringScaleData GetFlinchScaleData()
 {
 	using namespace MathUtils;
-	const float fKSpring = FatigueSystem::GetSpringControlFactor();
+	const float fatigueFactor = FatigueSystem::GetControlFactor();
 	const float armCond = FatigueSystem::GetArmConditionFactor();
 	const float flinchWeaponCurve = std::pow(WeightScaling::GetWeaponWeightLerp(), Flinch::kWeaponWeightCurveExp);
 
-	float weight = 1.0f - Flinch::kFlinch_WeightPenaltyFrac * flinchWeaponCurve;
+	float weight = (1.0f - Flinch::kFlinch_WeightPenaltyFrac * flinchWeaponCurve)
+	             * Lerp(1.0f, 1.0f - Flinch::kFlinch_ArmArmorWeightPenaltyFrac, WeightScaling::GetArmArmorWeightLerp());
+	float perception = 1.0f + Flinch::kFlinch_PerceptionBonusFrac_Max * SpecialScaling::GetPerceptionLerp();
 	float cond = 1.0f - Flinch::kFlinch_ArmConditionPenaltyFrac * (1.0f - armCond);
-	float fatigue = 1.0f - Flinch::kFlinch_FatiguePenaltyFrac * (1.0f - fKSpring);
+	float fatigue = 1.0f - Flinch::kFlinch_FatiguePenaltyFrac * (1.0f - fatigueFactor);
 	float move = GetMovementKMult(Flinch::kFlinch_MovePenaltyFrac);
 	float crouch = 1.0f + Flinch::kFlinch_CrouchBonusFrac * MovementScaling::GetCrouchBlend();
 	float pa = SpecialScaling::IsInPowerArmor() ? (1.0f + Flinch::kFlinch_PowerArmorBonusFrac) : 1.0f;
 
 	return InertiaUpdate::SpringScaleData{
-		.kScale = weight * cond * fatigue * move * crouch * pa,
+		.kScale = weight * perception * cond * fatigue * move * crouch * pa,
 		.weightMult = weight,
-		.statMult = 1.0f,
+		.statMult = perception, // reused slot: Perception stiffness bonus for this spring type
 		.fatigueMult = fatigue,
 		.condMult = cond,
 		.moveMult = move,
@@ -1142,21 +1245,23 @@ InertiaUpdate::SpringScaleData GetFlinchScaleData()
 InertiaUpdate::SpringScaleData GetExplosionScaleData()
 {
 	using namespace MathUtils;
-	const float fKSpring = FatigueSystem::GetSpringControlFactor();
+	const float fatigueFactor = FatigueSystem::GetControlFactor();
 	const float armCond = FatigueSystem::GetArmConditionFactor();
 	const float explosionWeaponCurve = std::pow(WeightScaling::GetWeaponWeightLerp(), Flinch::kWeaponWeightCurveExp);
 
-	float weight = 1.0f - Flinch::kExplosion_WeightPenaltyFrac * explosionWeaponCurve;
+	float weight = (1.0f - Flinch::kExplosion_WeightPenaltyFrac * explosionWeaponCurve)
+	             * Lerp(1.0f, 1.0f - Flinch::kExplosion_ArmArmorWeightPenaltyFrac, WeightScaling::GetArmArmorWeightLerp());
+	float perception = 1.0f + Flinch::kExplosion_PerceptionBonusFrac_Max * SpecialScaling::GetPerceptionLerp();
 	float cond = 1.0f - Flinch::kExplosion_ArmConditionPenaltyFrac * (1.0f - armCond);
-	float fatigue = 1.0f - Flinch::kExplosion_FatiguePenaltyFrac * (1.0f - fKSpring);
+	float fatigue = 1.0f - Flinch::kExplosion_FatiguePenaltyFrac * (1.0f - fatigueFactor);
 	float move = GetMovementKMult(Flinch::kExplosion_MovePenaltyFrac);
 	float crouch = 1.0f + Flinch::kExplosion_CrouchBonusFrac * MovementScaling::GetCrouchBlend();
 	float pa = SpecialScaling::IsInPowerArmor() ? (1.0f + Flinch::kExplosion_PowerArmorBonusFrac) : 1.0f;
 
 	return InertiaUpdate::SpringScaleData{
-		.kScale = weight * cond * fatigue * move * crouch * pa,
+		.kScale = weight * perception * cond * fatigue * move * crouch * pa,
 		.weightMult = weight,
-		.statMult = 1.0f,
+		.statMult = perception, // reused slot: Perception stiffness bonus for this spring type
 		.fatigueMult = fatigue,
 		.condMult = cond,
 		.moveMult = move,

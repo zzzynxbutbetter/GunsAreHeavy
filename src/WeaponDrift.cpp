@@ -9,10 +9,6 @@ namespace
 {
 	using namespace WeaponDrift;  // tuning constants now live in WeaponDrift.h
 
-	static constexpr float kMaxRoll  = MathUtils::DegToRad(kMaxRollDeg);
-	static constexpr float kMaxPitch = MathUtils::DegToRad(kMaxPitchDeg);
-	static constexpr float kMaxYaw   = MathUtils::DegToRad(kMaxYawDeg);
-
 	// --- Per-axis oscillator state (X / Y / Z / Roll / Pitch / Yaw) ---
 	// Each axis is fully independent: cycle [0,1], current freq, target freq, drift timer.
 
@@ -47,14 +43,17 @@ namespace
 
 	static std::mt19937 s_rng{ std::random_device{}() };
 
+	// min/max are order-guarded in case a loaded config has them swapped.
 	inline float RandomCycleTime()
 	{
-		return std::uniform_real_distribution<float>(kMinCycleTime, kMaxCycleTime)(s_rng);
+		const auto [lo, hi] = std::minmax(kMinCycleTime.value, kMaxCycleTime.value);
+		return std::uniform_real_distribution<float>(lo, hi)(s_rng);
 	}
 
 	inline float RandomDriftTimer()
 	{
-		return std::uniform_real_distribution<float>(kDriftTimerMin, kDriftTimerMax)(s_rng);
+		const auto [lo, hi] = std::minmax(kDriftTimerMin.value, kDriftTimerMax.value);
+		return std::uniform_real_distribution<float>(lo, hi)(s_rng);
 	}
 
 	// Trapezoidal wave with smoothstep-rounded corners.
@@ -64,20 +63,29 @@ namespace
 		auto smoothstep = [](float x) {
 			return x * x * (3.f - 2.f * x);
 		};
-		if (t < kRampFraction) {
-			return -1.f + 2.f * smoothstep(t / kRampFraction);
+		const float ramp = kRampFraction.value;
+		if (t < ramp) {
+			return -1.f + 2.f * smoothstep(t / ramp);
 		} else if (t < 0.5f) {
 			return 1.f;
-		} else if (t < 0.5f + kRampFraction) {
-			return 1.f - 2.f * smoothstep((t - 0.5f) / kRampFraction);
+		} else if (t < 0.5f + ramp) {
+			return 1.f - 2.f * smoothstep((t - 0.5f) / ramp);
 		} else {
 			return -1.f;
 		}
 	}
 
+	// The simulate toggles hold every axis at its extreme instead of following the cycle.
+	float Wave(float a_cycle)
+	{
+		if (kSimMaxDriftPositive.value) return 1.f;
+		if (kSimMaxDriftNegative.value) return -1.f;
+		return TrapezoidWave(a_cycle);
+	}
+
 	void TickAxis(float a_dt, float& a_cycle, float& a_freq, float& a_targetFreq, float& a_timer)
 	{
-		const float lerpAlpha = std::min(1.0f, a_dt * kFreqLerpRate);
+		const float lerpAlpha = std::min(1.0f, a_dt * kFreqLerpRate.value);
 		a_timer -= a_dt;
 		if (a_timer <= 0.f) {
 			a_targetFreq = 1.f / RandomCycleTime();
@@ -90,6 +98,29 @@ namespace
 
 namespace WeaponDrift
 {
+	// Turning either simulate toggle ON drives it true and its sibling false; OFF clears both.
+	// Direct .value writes never re-trigger onChanged.
+	void SyncSimMaxDrift(bool a_value, bool a_positive)
+	{
+		kSimMaxDriftPositive.value = a_value && a_positive;
+		kSimMaxDriftNegative.value = a_value && !a_positive;
+	}
+
+	// A min/max pair can't cross: the slider just moved drags its partner along.
+	void ClampCycleTimes(bool a_minChanged)
+	{
+		if (kMinCycleTime.value <= kMaxCycleTime.value) return;
+		if (a_minChanged) kMaxCycleTime.value = kMinCycleTime.value;
+		else              kMinCycleTime.value = kMaxCycleTime.value;
+	}
+
+	void ClampDriftTimers(bool a_minChanged)
+	{
+		if (kDriftTimerMin.value <= kDriftTimerMax.value) return;
+		if (a_minChanged) kDriftTimerMax.value = kDriftTimerMin.value;
+		else              kDriftTimerMin.value = kDriftTimerMax.value;
+	}
+
 	void Install()
 	{
 		s_cycleX = 0.f; s_freqX = 1.f / 75.f;  s_targetFreqX = s_freqX; s_timerX = 0.f;
@@ -112,13 +143,13 @@ namespace WeaponDrift
 
 	void Tick(float a_dt, RE::NiPoint3& a_outTranslate, RE::NiMatrix3& a_outRotate)
 	{
-		if (!kEnabled) {
+		if (!kEnabled.value) {
 			a_outTranslate = { 0.f, 0.f, 0.f };
 			a_outRotate.MakeIdentity();
 			return;
 		}
 
-		s_blendFactor = std::min(1.0f, s_blendFactor + a_dt * kBlendInSpeed);
+		s_blendFactor = std::min(1.0f, s_blendFactor + a_dt * kBlendInSpeed.value);
 
 		const bool adsActive = RaiseSuppression::IsADSActive();
 		s_wasADSActive = adsActive;
@@ -126,8 +157,8 @@ namespace WeaponDrift
 		// Critically-damped spring, not a fixed-duration timer — see ARCHITECTURE.md#WeaponDrift for
 		// the confirmed single-frame-spike and re-toggle-snap bugs this fixes.
 		const float target = adsActive ? 0.f : 1.f;
-		const float c = MathUtils::CriticalDamping(kAdsFadeSpringK, kAdsFadeDampingRatio);
-		const float accel = kAdsFadeSpringK * (target - s_adsFade) - c * s_adsFadeVel;
+		const float c = MathUtils::CriticalDamping(kAdsFadeSpringK.value, kAdsFadeDampingRatio.value);
+		const float accel = kAdsFadeSpringK.value * (target - s_adsFade) - c * s_adsFadeVel;
 		s_adsFadeVel += accel * a_dt;
 		s_adsFade += s_adsFadeVel * a_dt;
 		s_adsFade = std::clamp(s_adsFade, 0.f, 1.f);
@@ -139,21 +170,21 @@ namespace WeaponDrift
 		TickAxis(a_dt, s_cyclePitch, s_freqPitch, s_targetFreqPitch, s_timerPitch);
 		TickAxis(a_dt, s_cycleYaw,   s_freqYaw,   s_targetFreqYaw,   s_timerYaw);
 
-		const float waveX = TrapezoidWave(s_cycleX);
-		const float waveY = TrapezoidWave(s_cycleY);
-		const float waveZ = TrapezoidWave(s_cycleZ);
-		const float waveRoll  = TrapezoidWave(s_cycleRoll);
-		const float wavePitch = TrapezoidWave(s_cyclePitch);
-		const float waveYaw   = TrapezoidWave(s_cycleYaw);
+		const float waveX = Wave(s_cycleX);
+		const float waveY = Wave(s_cycleY);
+		const float waveZ = Wave(s_cycleZ);
+		const float waveRoll  = Wave(s_cycleRoll);
+		const float wavePitch = Wave(s_cyclePitch);
+		const float waveYaw   = Wave(s_cycleYaw);
 
 		const float amplitude = s_blendFactor * s_adsFade;
-		a_outTranslate.x = kMaxTransX * amplitude * waveX;
-		a_outTranslate.y = kMaxTransY * amplitude * waveY;
-		a_outTranslate.z = kMaxTransZ * amplitude * waveZ;
+		a_outTranslate.x = kMaxTransX.value * amplitude * waveX;
+		a_outTranslate.y = kMaxTransY.value * amplitude * waveY;
+		a_outTranslate.z = kMaxTransZ.value * amplitude * waveZ;
 
-		const float roll  = kMaxRoll  * amplitude * waveRoll;
-		const float pitch = kMaxPitch * amplitude * wavePitch;
-		const float yaw   = kMaxYaw   * amplitude * waveYaw;
+		const float roll  = MathUtils::DegToRad(kMaxRollDeg.value)  * amplitude * waveRoll;
+		const float pitch = MathUtils::DegToRad(kMaxPitchDeg.value) * amplitude * wavePitch;
+		const float yaw   = MathUtils::DegToRad(kMaxYawDeg.value)   * amplitude * waveYaw;
 		a_outRotate = MathUtils::GetCameraRotationMatrix(roll, pitch, -yaw);
 
 		// See ARCHITECTURE.md#FidgetSound.
@@ -161,8 +192,8 @@ namespace WeaponDrift
 		for (int i = 0; i < kNumDriftAxes; ++i) {
 			const float speed = s_fidgetSpeedTrackers[i].Update(waves[i], a_dt);
 			if (s_fidgetCooldownTimer <= 0.f &&
-				FidgetSound::TryTriggerSettleFidget(s_fidgetStates[i], speed, kFidgetSettleSpeedThreshold)) {
-				s_fidgetCooldownTimer = kFidgetCooldown;
+				FidgetSound::TryTriggerSettleFidget(s_fidgetStates[i], speed, kFidgetSettleSpeedThreshold.value)) {
+				s_fidgetCooldownTimer = kFidgetCooldown.value;
 			}
 		}
 		s_fidgetCooldownTimer = std::max(0.f, s_fidgetCooldownTimer - a_dt);
@@ -200,53 +231,53 @@ namespace WeaponDrift
 				.freq = s_freqX,
 				.targetFreq = s_targetFreqX,
 				.timer = s_timerX,
-				.maxVal = kMaxTransX,
-				.currentVal = kMaxTransX * amplitude * TrapezoidWave(s_cycleX)
+				.maxVal = kMaxTransX.value,
+				.currentVal = kMaxTransX.value * amplitude * Wave(s_cycleX)
 			},
 			.y = {
 				.cycle = s_cycleY,
 				.freq = s_freqY,
 				.targetFreq = s_targetFreqY,
 				.timer = s_timerY,
-				.maxVal = kMaxTransY,
-				.currentVal = kMaxTransY * amplitude * TrapezoidWave(s_cycleY)
+				.maxVal = kMaxTransY.value,
+				.currentVal = kMaxTransY.value * amplitude * Wave(s_cycleY)
 			},
 			.z = {
 				.cycle = s_cycleZ,
 				.freq = s_freqZ,
 				.targetFreq = s_targetFreqZ,
 				.timer = s_timerZ,
-				.maxVal = kMaxTransZ,
-				.currentVal = kMaxTransZ * amplitude * TrapezoidWave(s_cycleZ)
+				.maxVal = kMaxTransZ.value,
+				.currentVal = kMaxTransZ.value * amplitude * Wave(s_cycleZ)
 			},
 			.roll = {
 				.cycle = s_cycleRoll,
 				.freq = s_freqRoll,
 				.targetFreq = s_targetFreqRoll,
 				.timer = s_timerRoll,
-				.maxVal = kMaxRoll,
-				.currentVal = kMaxRoll * amplitude * TrapezoidWave(s_cycleRoll)
+				.maxVal = MathUtils::DegToRad(kMaxRollDeg.value),
+				.currentVal = MathUtils::DegToRad(kMaxRollDeg.value) * amplitude * Wave(s_cycleRoll)
 			},
 			.pitch = {
 				.cycle = s_cyclePitch,
 				.freq = s_freqPitch,
 				.targetFreq = s_targetFreqPitch,
 				.timer = s_timerPitch,
-				.maxVal = kMaxPitch,
-				.currentVal = kMaxPitch * amplitude * TrapezoidWave(s_cyclePitch)
+				.maxVal = MathUtils::DegToRad(kMaxPitchDeg.value),
+				.currentVal = MathUtils::DegToRad(kMaxPitchDeg.value) * amplitude * Wave(s_cyclePitch)
 			},
 			.yaw = {
 				.cycle = s_cycleYaw,
 				.freq = s_freqYaw,
 				.targetFreq = s_targetFreqYaw,
 				.timer = s_timerYaw,
-				.maxVal = kMaxYaw,
-				.currentVal = kMaxYaw * amplitude * TrapezoidWave(s_cycleYaw)
+				.maxVal = MathUtils::DegToRad(kMaxYawDeg.value),
+				.currentVal = MathUtils::DegToRad(kMaxYawDeg.value) * amplitude * Wave(s_cycleYaw)
 			},
 			.blendFactor = s_blendFactor,
 			.adsFade = s_adsFade,
 			.adsProgress = s_adsFadeVel,
-			.rampFraction = kRampFraction,
+			.rampFraction = kRampFraction.value,
 			.fidgetCooldownTimer = s_fidgetCooldownTimer
 		};
 	}

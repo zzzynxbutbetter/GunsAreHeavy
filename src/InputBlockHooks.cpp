@@ -4,6 +4,7 @@
 #include "RaiseSuppression.h"
 #include "WaterRaise.h"
 #include <MinHook.h>
+#include <atomic>
 
 namespace InputBlockHooks
 {
@@ -19,14 +20,26 @@ namespace InputBlockHooks
 	static bool s_waterCancelSent = false;
 	static bool s_pendingSyntheticPress = false;
 
+	// Hold Aim test toggle, independent of the reload-resume machinery. Atomic: written on the menu thread, read on the game
+	// thread. Level-triggered, since a real hold is a stream of events. See ARCHITECTURE.md#InputBlockHooks.
+	static std::atomic<bool> s_holdAimEngaged{ false };
+	static int s_holdAimReleaseFramesRemaining = 0; // game-thread only
+
+	// Hold Crouch test toggle: one-shot, since SneakHandler reacts once per release with no held state.
+	// Written from the menu thread. See ARCHITECTURE.md#StanceTransitions.
+	static std::atomic<bool> s_pendingSneakToggle{ false };
+
+	// FatigueSystem's "Trigger Jump" simulate button — one-shot, single press event, no release
+	// needed. See RequestSyntheticJumpPress's own header comment.
+	static std::atomic<bool> s_pendingJumpPress{ false };
+
 	// True after the synthetic press fires, until the follow-up release fires or times out — see ARCHITECTURE.md#InputBlockHooks.
 	static bool s_awaitingHoldRestoreRelease = false;
 	static int  s_holdRestoreTimeoutFrames = 0;
 	static constexpr int kHoldRestoreTimeoutMaxFrames = 180; // ~3s at 60fps
 
-	// Fills an ALREADY-CONSTRUCTED RE::ButtonEvent in place — never return one by value or copy it
-	// afterward (novtable; the manually-patched vtable pointer isn't a declared member, so a copy
-	// silently drops it — reproducible CTD). See ARCHITECTURE.md#InputBlockHooks.
+	// Fills an already-constructed ButtonEvent in place; never copy it (novtable, a copy drops the patched vtable and
+	// crashes). See ARCHITECTURE.md#InputBlockHooks.
 	void FillSyntheticSecondaryAttackEvent(RE::ButtonEvent& a_ev, bool a_pressed, const RE::InputEvent* a_next)
 	{
 		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
@@ -38,6 +51,91 @@ namespace InputBlockHooks
 		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
 		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
 		a_ev.strUserEvent = RE::BSFixedString("SecondaryAttack");
+		a_ev.idCode = -1;
+		a_ev.disabled = false;
+		a_ev.value = a_pressed ? 1.0f : 0.0f;
+		a_ev.heldDownSecs = 0.0f;
+	}
+
+	// ClipSpeed's Chambering button: a one-shot press with an unconditional release next frame, since firing has no
+	// state to confirm. PrimaryAttack is a HeldStateHandler like ADS. See ARCHITECTURE.md#ClipSpeed.
+	static std::atomic<bool> s_pendingFirePress{ false };
+	static bool s_awaitingFireRelease = false; // game-thread only
+
+	// ClipSpeed's "Play Drawing Animation" button — same one-shot press-then-auto-release shape
+	// as s_pendingFirePress above. See RequestSyntheticReadyWeaponPress's own header comment.
+	static std::atomic<bool> s_pendingReadyWeaponPress{ false };
+	static bool s_awaitingReadyWeaponRelease = false; // game-thread only
+
+	// Fills a synthetic Sneak release (in place, like the event above): release is the only edge SneakHandler reacts to,
+	// so there is no press variant.
+	void FillSyntheticSneakReleaseEvent(RE::ButtonEvent& a_ev, const RE::InputEvent* a_next)
+	{
+		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
+			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
+		a_ev.device = RE::INPUT_DEVICE::kKeyboard;
+		a_ev.deviceID = 0;
+		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
+		a_ev.next = const_cast<RE::InputEvent*>(a_next);
+		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
+		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
+		a_ev.strUserEvent = RE::BSFixedString("Sneak");
+		a_ev.idCode = -1;
+		a_ev.disabled = false;
+		a_ev.value = 0.0f;
+		a_ev.heldDownSecs = 0.0f;
+	}
+
+	// Fills a synthetic Jump press: JumpHandler only jumps on value != 0 and heldDownSecs == 0 (confirmed via Ghidra),
+	// so no held state or release is needed.
+	void FillSyntheticJumpEvent(RE::ButtonEvent& a_ev, const RE::InputEvent* a_next)
+	{
+		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
+			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
+		a_ev.device = RE::INPUT_DEVICE::kKeyboard;
+		a_ev.deviceID = 0;
+		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
+		a_ev.next = const_cast<RE::InputEvent*>(a_next);
+		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
+		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
+		a_ev.strUserEvent = RE::BSFixedString("Jump");
+		a_ev.idCode = -1;
+		a_ev.disabled = false;
+		a_ev.value = 1.0f;
+		a_ev.heldDownSecs = 0.0f;
+	}
+
+	// Fills a synthetic "PrimaryAttack" event — mirrors FillSyntheticSecondaryAttackEvent's
+	// in-place-fill convention exactly, just a different strUserEvent.
+	void FillSyntheticPrimaryAttackEvent(RE::ButtonEvent& a_ev, bool a_pressed, const RE::InputEvent* a_next)
+	{
+		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
+			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
+		a_ev.device = RE::INPUT_DEVICE::kMouse;
+		a_ev.deviceID = 0;
+		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
+		a_ev.next = const_cast<RE::InputEvent*>(a_next);
+		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
+		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
+		a_ev.strUserEvent = RE::BSFixedString("PrimaryAttack");
+		a_ev.idCode = -1;
+		a_ev.disabled = false;
+		a_ev.value = a_pressed ? 1.0f : 0.0f;
+		a_ev.heldDownSecs = 0.0f;
+	}
+
+	// Fills a synthetic ReadyWeapon event in place, like the attack event; the device is keyboard ("R"), not mouse.
+	void FillSyntheticReadyWeaponEvent(RE::ButtonEvent& a_ev, bool a_pressed, const RE::InputEvent* a_next)
+	{
+		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
+			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
+		a_ev.device = RE::INPUT_DEVICE::kKeyboard;
+		a_ev.deviceID = 0;
+		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
+		a_ev.next = const_cast<RE::InputEvent*>(a_next);
+		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
+		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
+		a_ev.strUserEvent = RE::BSFixedString("ReadyWeapon");
 		a_ev.idCode = -1;
 		a_ev.disabled = false;
 		a_ev.value = a_pressed ? 1.0f : 0.0f;
@@ -73,6 +171,12 @@ namespace InputBlockHooks
 			if (const auto* btn = adsEvent->As<RE::ButtonEvent>()) {
 				s_adsButtonHeldRaw = (btn->value > 0.0f);
 			}
+		}
+
+		// A synthetic sustained hold (Hold Aim / ADS Reloading's simulated reload) is a held ADS button
+		// as far as every consumer of IsADSButtonHeld() is concerned, exactly like a real hold.
+		if (s_holdAimEngaged.load()) {
+			s_adsButtonHeldRaw = true;
 		}
 
 		// Re-engage is immediate; release requires kAdsReleaseDebounceFrames consecutive zero reads.
@@ -169,9 +273,8 @@ namespace InputBlockHooks
 								}
 							}
 
-							// Deliberately not disabled=true here (unlike above) — ADS/Sprint are HELD
-							// states re-read every frame; disabling skips the event and leaves the hold
-							// stuck, so zeroing value/heldDownSecs lets it read as a real release instead.
+							// Not disabled=true here: ADS/Sprint are held states re-read every frame, so disabling would leave the hold stuck;
+							// zeroing value/heldDownSecs reads as a real release.
 							if (waterBlockActive &&
 								(std::strcmp(evName, "SecondaryAttack") == 0 ||
 								 std::strcmp(evName, "Sprint") == 0))
@@ -193,6 +296,83 @@ namespace InputBlockHooks
 		if (haveSyntheticPress) {
 			newHead = &syntheticPress;
 		}
+
+		// Hold Aim: re-asserted every frame while engaged, like a real hold's event stream. On release it sends release frames for
+		// a short debounce window. See ARCHITECTURE.md#InputBlockHooks.
+		RE::ButtonEvent holdAimEvent{};
+		bool haveHoldAimEvent = false;
+		const bool holdAimEngagedNow = s_holdAimEngaged.load();
+		{
+			// Diagnostic: logs only on engage/disengage transitions, so a missing entry here means this hook isn't seeing the flag.
+			// See ARCHITECTURE.md#InputBlockHooks.
+			static bool s_lastLoggedEngaged = false;
+			if (holdAimEngagedNow != s_lastLoggedEngaged) {
+				s_lastLoggedEngaged = holdAimEngagedNow;
+				F4SE::log::info("InputBlockHooks: Hold Aim synthetic input now {}", holdAimEngagedNow ? "engaged" : "disengaged");
+			}
+		}
+		if (holdAimEngagedNow) {
+			FillSyntheticSecondaryAttackEvent(holdAimEvent, /*a_pressed=*/true, newHead);
+			haveHoldAimEvent = true;
+			s_holdAimReleaseFramesRemaining = kAdsReleaseDebounceFrames + 2;
+		} else if (s_holdAimReleaseFramesRemaining > 0) {
+			--s_holdAimReleaseFramesRemaining;
+			FillSyntheticSecondaryAttackEvent(holdAimEvent, /*a_pressed=*/false, newHead);
+			haveHoldAimEvent = true;
+		}
+		if (haveHoldAimEvent) {
+			newHead = &holdAimEvent;
+		}
+
+		// Hold Crouch: a one-shot toggle tap (see s_pendingSneakToggle). Only one splice slot is used per frame, and a collision
+		// with the others is very unlikely, so no extra priority logic.
+		RE::ButtonEvent sneakToggleEvent{};
+		if (s_pendingSneakToggle.exchange(false)) {
+			FillSyntheticSneakReleaseEvent(sneakToggleEvent, newHead);
+			newHead = &sneakToggleEvent;
+		}
+
+		// FatigueSystem "Trigger Jump" simulate button — one-shot press, no release needed. See
+		// s_pendingJumpPress's own comment.
+		RE::ButtonEvent jumpPressEvent{};
+		if (s_pendingJumpPress.exchange(false)) {
+			FillSyntheticJumpEvent(jumpPressEvent, newHead);
+			newHead = &jumpPressEvent;
+		}
+
+		// ClipSpeed "Chambering" simulate — one-shot press this frame, unconditional release next
+		// frame. See s_pendingFirePress's own comment.
+		RE::ButtonEvent fireEvent{};
+		bool haveFireEvent = false;
+		if (s_pendingFirePress.exchange(false)) {
+			FillSyntheticPrimaryAttackEvent(fireEvent, /*a_pressed=*/true, newHead);
+			haveFireEvent = true;
+			s_awaitingFireRelease = true;
+		} else if (s_awaitingFireRelease) {
+			FillSyntheticPrimaryAttackEvent(fireEvent, /*a_pressed=*/false, newHead);
+			haveFireEvent = true;
+			s_awaitingFireRelease = false;
+		}
+		if (haveFireEvent) {
+			newHead = &fireEvent;
+		}
+
+		// ClipSpeed "Play Drawing Animation" — same one-shot press-then-release shape as fire above.
+		RE::ButtonEvent readyWeaponEvent{};
+		bool haveReadyWeaponEvent = false;
+		if (s_pendingReadyWeaponPress.exchange(false)) {
+			FillSyntheticReadyWeaponEvent(readyWeaponEvent, /*a_pressed=*/true, newHead);
+			haveReadyWeaponEvent = true;
+			s_awaitingReadyWeaponRelease = true;
+		} else if (s_awaitingReadyWeaponRelease) {
+			FillSyntheticReadyWeaponEvent(readyWeaponEvent, /*a_pressed=*/false, newHead);
+			haveReadyWeaponEvent = true;
+			s_awaitingReadyWeaponRelease = false;
+		}
+		if (haveReadyWeaponEvent) {
+			newHead = &readyWeaponEvent;
+		}
+
 		s_origPerformInputProcessing(a_this, newHead);
 	}
 
@@ -220,4 +400,15 @@ namespace InputBlockHooks
 	bool IsADSButtonHeld() { return s_adsButtonHeld; }
 
 	void RequestSyntheticADSPress() { s_pendingSyntheticPress = true; }
+
+	void RequestSyntheticADSHoldPress() { s_holdAimEngaged.store(true); }
+	void RequestSyntheticADSHoldRelease() { s_holdAimEngaged.store(false); }
+
+	void RequestSyntheticSneakToggle() { s_pendingSneakToggle.store(true); }
+
+	void RequestSyntheticJumpPress() { s_pendingJumpPress.store(true); }
+
+	void RequestSyntheticFirePress() { s_pendingFirePress.store(true); }
+
+	void RequestSyntheticReadyWeaponPress() { s_pendingReadyWeaponPress.store(true); }
 }

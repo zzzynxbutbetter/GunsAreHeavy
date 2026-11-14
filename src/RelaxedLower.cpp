@@ -11,6 +11,7 @@
 #include "AnimEventHook.h"
 #include "WaterRaise.h"
 #include "Flinch.h"
+#include "MotionLimits.h"
 
 namespace
 {
@@ -20,7 +21,6 @@ namespace
     static bool  s_active          = false;
     static float s_lowerFactor     = 0.0f;
     static float s_lowerVelocity   = 0.0f;
-    static bool  s_fastRaiseActive = false;
 
     static FidgetSound::FidgetState s_fidgetState{}; // driven by the pose-lock spring's settle — see Tick()
 
@@ -53,42 +53,47 @@ namespace
               moveMult = 1.f, crouchMult = 1.f, powerArmorMult = 1.f, combatPressureMult = 1.f;
     };
 
-    SpringKBreakdown GetStiffnessAndDamping(bool isLowering, bool isFastRaise)
+    // Each Scaling group's simulate toggles, in declaration order. While any toggle in the ACTIVE
+    // stack's pool is on, every other term in that stack reads neutral (ground-truth isolation).
+    struct SimPool {
+        TunableRegistry::GAHTunable<bool>* weapon; TunableRegistry::GAHTunable<bool>* arm;
+        TunableRegistry::GAHTunable<bool>* fatigue; TunableRegistry::GAHTunable<bool>* str;
+        TunableRegistry::GAHTunable<bool>* move; TunableRegistry::GAHTunable<bool>* crouch;
+        TunableRegistry::GAHTunable<bool>* powerArmor; TunableRegistry::GAHTunable<bool>* armCond;
+        TunableRegistry::GAHTunable<bool>* combat;
+    };
+
+    const SimPool& GetSimPool(bool a_isLowering)
     {
-        const float weaponLerp  = WeightScaling::GetWeaponWeightLerp();
-        const float armLerp     = WeightScaling::GetArmArmorWeightLerp();
-        const float strLerp     = SpecialScaling::GetStrengthLerp();
-        const float fKSpring    = FatigueSystem::GetSpringControlFactor();
-        const float armCond     = FatigueSystem::GetArmConditionFactor();
-        const float speedFactor = MovementScaling::GetSpeedFactor();
-        const float weaponCurve = std::pow(weaponLerp, 1.5f);
+        static const SimPool lower{ &kSimLowerWeaponWeight, &kSimLowerArmArmorWeight, &kSimLowerFatigue, &kSimLowerStr,
+            &kSimLowerMove, &kSimLowerCrouch, &kSimLowerPowerArmor, &kSimLowerArmCondition, &kSimLowerCombatPressure };
+        static const SimPool raise{ &kSimRaiseWeaponWeight, &kSimRaiseArmArmorWeight, &kSimRaiseFatigue, &kSimRaiseStr,
+            &kSimRaiseMove, &kSimRaiseCrouch, &kSimRaisePowerArmor, &kSimRaiseArmCondition, &kSimRaiseCombatPressure };
+        return a_isLowering ? lower : raise;
+    }
 
-        float baseK                  = 0.0f;
-        float dampingRatio           = 0.0f;
-        float weightPenaltyFrac      = 0.0f;
-        float armArmorWeightPenaltyFrac = 0.0f;
-        float fatiguePenaltyFrac     = 0.0f;
-        float armConditionPenaltyFrac = 0.0f;
-        float movePenaltyFrac        = 0.0f;
-        float strBonusFrac           = 0.0f;
-        float crouchBonusFrac        = 0.0f;
-        float powerArmorBonusFrac    = 0.0f;
-        float combatPressureFrac     = 0.0f;
+    SpringKBreakdown GetStiffnessAndDamping(bool isLowering)
+    {
+        const SimPool& sim = GetSimPool(isLowering);
+        const bool anySim = sim.weapon->value || sim.arm->value || sim.fatigue->value || sim.str->value ||
+            sim.move->value || sim.crouch->value || sim.powerArmor->value || sim.armCond->value || sim.combat->value;
 
-        if (isFastRaise) {
-            baseK             = kFastRaise_BaseK;
-            dampingRatio      = kFastRaise_DampingRatio;
-            weightPenaltyFrac       = kRaise_WeightPenaltyFrac;
-            armArmorWeightPenaltyFrac = kRaise_ArmArmorWeightPenaltyFrac;
-            fatiguePenaltyFrac      = kRaise_FatiguePenaltyFrac;
-            armConditionPenaltyFrac = kRaise_ArmConditionPenaltyFrac;
-            movePenaltyFrac       = kRaise_MovePenaltyFrac;
-            strBonusFrac          = kRaise_StrBonusFrac;
-            crouchBonusFrac       = kRaise_CrouchBonusFrac;
-            powerArmorBonusFrac   = kRaise_PowerArmorBonusFrac;
-            combatPressureFrac    = kRaise_CombatPressureBonusFrac;
-        }
-        else if (isLowering) {
+        const float weaponLerp     = sim.weapon->value  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
+        const float armLerp        = sim.arm->value     ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+        const float strLerp        = sim.str->value     ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+        const float fatigueFactor  = sim.fatigue->value ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
+        const float armCond        = sim.armCond->value ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
+        const float speedFactor    = sim.move->value    ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
+        const float crouchBlend    = sim.crouch->value  ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+        const float combatPressure = sim.combat->value  ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+        const bool  inPowerArmor   = sim.powerArmor->value || (!anySim && SpecialScaling::IsInPowerArmor());
+        const float weaponCurve = std::pow(weaponLerp, kWeaponWeightCurveExp.value);
+
+        float baseK, dampingRatio, weightPenaltyFrac, armArmorWeightPenaltyFrac, fatiguePenaltyFrac,
+              armConditionPenaltyFrac, movePenaltyFrac, strBonusFrac, crouchBonusFrac, powerArmorBonusFrac,
+              combatPressureFrac;
+
+        if (isLowering) {
             baseK             = kLower_BaseK;
             dampingRatio      = kLower_DampingRatio;
             weightPenaltyFrac       = kLower_WeightPenaltyFrac;
@@ -118,15 +123,15 @@ namespace
         SpringKBreakdown b{};
         b.weightMult = MathUtils::PenaltyMult(weightPenaltyFrac, weaponCurve) * MathUtils::PenaltyMult(armArmorWeightPenaltyFrac, armLerp);
         b.statMult = MathUtils::BonusMult(strBonusFrac, strLerp);
-        b.fatigueMult = MathUtils::PenaltyMult(fatiguePenaltyFrac, 1.0f - fKSpring);
+        b.fatigueMult = MathUtils::PenaltyMult(fatiguePenaltyFrac, 1.0f - fatigueFactor);
         b.armCondMult = MathUtils::PenaltyMult(armConditionPenaltyFrac, 1.0f - armCond);
         b.moveMult = MathUtils::LinearPenaltyKMult(speedFactor, movePenaltyFrac);
-        b.crouchMult = MathUtils::BonusMult(crouchBonusFrac, MovementScaling::GetCrouchBlend());
-        b.powerArmorMult = MathUtils::ConditionalBonusMult(SpecialScaling::IsInPowerArmor(), powerArmorBonusFrac);
-        // Penalty (softer) while lowering, bonus (stiffer) while raising/fast-raising.
+        b.crouchMult = MathUtils::BonusMult(crouchBonusFrac, crouchBlend);
+        b.powerArmorMult = MathUtils::ConditionalBonusMult(inPowerArmor, powerArmorBonusFrac);
+        // Penalty (softer) while lowering, bonus (stiffer) while raising.
         b.combatPressureMult = isLowering
-            ? MathUtils::LinearPenaltyKMult(Flinch::GetCombatPressure(), combatPressureFrac)
-            : MathUtils::BonusMult(combatPressureFrac, Flinch::GetCombatPressure());
+            ? MathUtils::LinearPenaltyKMult(combatPressure, combatPressureFrac)
+            : MathUtils::BonusMult(combatPressureFrac, combatPressure);
 
         b.effectiveK = baseK * b.weightMult * b.statMult * b.fatigueMult * b.armCondMult
                      * b.moveMult * b.crouchMult * b.powerArmorMult * b.combatPressureMult;
@@ -159,8 +164,6 @@ namespace RelaxedLower
         {
             if (s_active || s_lowerFactor > 0.05f) {
                 s_active = false;
-                s_fastRaiseActive = false;
-
                 s_raising = true; // mirrors Toggle()'s raise setup, unlike the ADS branch below, so Update() keeps tracking
                 s_lowering = false;
                 s_transitionTimer = kTransitionDuration;
@@ -206,7 +209,6 @@ namespace RelaxedLower
         {
             if (s_active || s_lowerFactor > 0.05f) {
                 s_active = false;
-                s_fastRaiseActive = false;
 
                 s_raising = false;
                 s_lowering = false;
@@ -231,19 +233,20 @@ namespace RelaxedLower
             }
         }
 
+        // A gate above ended the lowering — the simulated lowering ends with it.
+        if (kSimToggleLowering.value && !s_active) {
+            kSimToggleLowering.value = false;
+        }
+
         float target = s_active ? 1.0f : 0.0f;
         const bool isLowering = target > 0.5f;
 
-        if (s_lowerFactor <= 0.01f)
-        {
-            s_fastRaiseActive = false;
-        }
-
-        const SpringKBreakdown spring = GetStiffnessAndDamping(isLowering, s_fastRaiseActive);
+        const SpringKBreakdown spring = GetStiffnessAndDamping(isLowering);
         const float k = spring.effectiveK;
         const float c = spring.effectiveC;
 
-        static constexpr float maxOffset = kPoseSpring_MaxTransLen;
+        const float maxOffset = kPoseSpring_MaxTransLen;
+        const float maxRot = MathUtils::DegToRad(kPoseSpring_MaxRotLenDeg);
         static constexpr float maxSpeed = 250.0f;
 
         bool isIdle = MathUtils::LenSq(s_transOffset) < 1e-6f && 
@@ -269,7 +272,7 @@ namespace RelaxedLower
                 MathUtils::SpringVelocityStep(s_rotOffset, s_rotVelocity, k, c, stepDt);
                 s_rotVelocity = MathUtils::ClampLen(s_rotVelocity, maxSpeed);
                 MathUtils::SpringPositionStep(s_rotOffset, s_rotVelocity, stepDt);
-                s_rotOffset = MathUtils::ClampLen(s_rotOffset, kPoseSpring_MaxRotLen);
+                s_rotOffset = MathUtils::ClampLen(s_rotOffset, maxRot);
             });
         }
 
@@ -292,7 +295,6 @@ namespace RelaxedLower
         if (!player) return;
 
         s_active = !s_active;
-        s_fastRaiseActive = false;
         s_transitionTimer = kTransitionDuration;
 
         s_lowering = s_active;
@@ -319,12 +321,32 @@ namespace RelaxedLower
         LoweringBlock::SetInternalRequest(false);
     }
 
+    // Mirrors the hotkey path in InertiaUpdate.cpp, including its WaterRaise guard against lowering
+    // the weapon into water. Only toggles when the real state differs from the requested one.
+    void SetSimulatedLowered(bool a_on)
+    {
+        if (a_on == s_active) return;
+        if (a_on && WaterRaise::GetRaiseFactor() > WaterRaise::kInputBlockThreshold) {
+            kSimToggleLowering.value = false;
+            return;
+        }
+        Toggle();
+    }
+
+    // Pose-scaling simulations only show up while lowered, so they start a lowering if none is running.
+    void EngageSimLoweringIfIdle()
+    {
+        if (!s_active) {
+            kSimToggleLowering.value = true;
+            SetSimulatedLowered(true);
+        }
+    }
+
     void Reset()
     {
         s_active           = false;
         s_lowerFactor      = 0.0f;
         s_lowerVelocity    = 0.0f;
-        s_fastRaiseActive  = false;
         s_fidgetState      = {};
         s_transitionTimer  = 0.0f;
 
@@ -345,15 +367,15 @@ namespace RelaxedLower
     }
 
     bool IsActive() noexcept { return kEnabled && s_active; }
-    bool IsFastRaise() noexcept { return kEnabled && s_fastRaiseActive; }
     // Hard-gated to false when disabled — CameraHooks reads this to directly block ADS, so it must
     // never get stuck true regardless of internal transition-timer state.
     bool IsGatingADS() noexcept { return kEnabled && s_transitionTimer > 0.0f; }
     bool IsTransitioning() noexcept { return kEnabled && (s_lowering || s_raising); }
     float GetLowerFactor() noexcept { return kEnabled ? s_lowerFactor : 0.0f; }
 
-    void Update(const RE::NiPoint3& relPosScreen, const RE::NiMatrix3& relRotMatrix, float dt)
+    void Update(const RE::NiPoint3& relPosScreen, const RE::NiMatrix3& relRotMatrix, float dt, const RE::NiPoint3& a_stanceDeltaScreen)
     {
+        const float rotLimit = MotionLimits::RotSpikeRad();
         if (!kEnabled) return;
 
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -391,10 +413,10 @@ namespace RelaxedLower
                 const RE::NiPoint3 rotDelta = MathUtils::GetAngleDelta(relRotEuler, s_lastRelRotEuler);
 
                 // Reject teleport/anim-swap spikes.
-                bool transOk = MathUtils::LenSq(transDelta) < kTeleportDistSqThreshold;
-                bool rotOk = std::abs(rotDelta.x) < 0.5f &&
-                             std::abs(rotDelta.y) < 0.5f &&
-                             std::abs(rotDelta.z) < 0.5f;
+                bool transOk = MathUtils::LenSq(RE::NiPoint3{ transDelta.x + a_stanceDeltaScreen.x, transDelta.y + a_stanceDeltaScreen.y, transDelta.z + a_stanceDeltaScreen.z }) < MotionLimits::kTeleportDistSq;
+                bool rotOk = std::abs(rotDelta.x) < rotLimit &&
+                          std::abs(rotDelta.y) < rotLimit &&
+                          std::abs(rotDelta.z) < rotLimit;
 
                 if (transOk && rotOk) {
                     s_transOffset.x -= transDelta.x;
@@ -405,7 +427,7 @@ namespace RelaxedLower
                     s_rotOffset.x += rotDelta.x;
                     s_rotOffset.y += rotDelta.y;
                     s_rotOffset.z += rotDelta.z;
-                    s_rotOffset = MathUtils::ClampLen(s_rotOffset, kPoseSpring_MaxRotLen);
+                    s_rotOffset = MathUtils::ClampLen(s_rotOffset, MathUtils::DegToRad(kPoseSpring_MaxRotLenDeg));
 
                     s_lastTransDev = transDev;
                     s_lastRelRotEuler = relRotEuler;
@@ -445,13 +467,12 @@ namespace RelaxedLower
 	DebugData GetDebugData()
 	{
 		const bool isLowering = s_active;
-		const SpringKBreakdown b = GetStiffnessAndDamping(isLowering, s_fastRaiseActive);
+		const SpringKBreakdown b = GetStiffnessAndDamping(isLowering);
 
 		return DebugData{
 			.active = s_active,
 			.lowerFactor = s_lowerFactor,
 			.lowerVelocity = s_lowerVelocity,
-			.fastRaiseActive = s_fastRaiseActive,
 			.transitionTimer = s_transitionTimer,
 			.lowering = s_lowering,
 			.raising = s_raising,
@@ -470,7 +491,7 @@ namespace RelaxedLower
 			.powerArmorMult = b.powerArmorMult,
 			.combatPressureMult = b.combatPressureMult,
 			.maxTransLen = kPoseSpring_MaxTransLen,
-			.maxRotLen = kPoseSpring_MaxRotLen,
+			.maxRotLen = MathUtils::DegToRad(kPoseSpring_MaxRotLenDeg),
 			.fidgetSpeed = std::sqrt(MathUtils::LenSq(s_transVelocity) + MathUtils::LenSq(s_rotVelocity)),
 			.fidgetWasMoving = s_fidgetState.settle.wasMoving
 		};

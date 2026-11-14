@@ -1,13 +1,13 @@
 #include "pch.h"
 #include "SpecialScaling.h"
 #include "SharedTuning.h"
+#include "FatigueSystem.h"
 #include <cmath>
 
 namespace
 {
-	// BuffValue = MaxBuffAtLevel10 * pow((Stat - 1) / 9.0, kGlobalStatCurveExp) — 0 at stat 1,
-	// max at stat 10. Per-stat _BonusFrac_Max constants mostly live in SharedTuning.h or their
-	// owning feature; this file keeps only the multi-feature ones (impulse, fatigue curve, lowering).
+	// BuffValue = MaxBuffAtLevel10 * pow((Stat - 1) / 9.0, kGlobalStatCurveExp): 0 at stat 1, max at 10. Per-stat
+	// _BonusFrac_Max constants live in SharedTuning.h or their feature; this file keeps only the multi-feature ones.
 
 	static float s_strength = 5.0f;
 	static float s_endurance = 5.0f;
@@ -50,7 +50,6 @@ namespace
 		                      || GetActorPerkRank(player, s_aquagirlPerk) > 0;
 	}
 
-	static float s_cachedImpulseMult = 1.0f;
 	static float s_cachedCurveModifier = 1.0f;
 	static float s_cachedLoweringMult = 1.0f;
 
@@ -64,7 +63,7 @@ namespace
 	{
 		if (a_stat <= 1.0f) return 0.0f;
 		// (Stat - 1) / (kMaxStatLevel - 1) maps 1->0 and 10->1.
-		return std::pow((a_stat - 1.0f) / (SharedTuning::kMaxStatLevel - 1.0f), SharedTuning::kGlobalStatCurveExp);
+		return std::pow((a_stat - 1.0f) / (SharedTuning::kMaxStatLevel - 1.0f), SharedTuning::kGlobalStatCurveExp.value);
 	}
 
 	// Refreshed every frame, unlike the stat curves below — WeightScaling's PA snapshot needs no lag.
@@ -95,9 +94,8 @@ namespace
 		s_endLerp = GetCurveMult(s_endurance);
 		s_perLerp = GetCurveMult(s_perception);
 
-		s_cachedImpulseMult = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (SharedTuning::kStrImpulseBonusFrac_Max * s_strLerp));
-		s_cachedCurveModifier = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (SharedTuning::kEndCurveBonusFrac_Max * s_endLerp));
-		s_cachedLoweringMult = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (SharedTuning::kAgiLoweringBonusFrac_Max * s_agiLerp));
+		s_cachedCurveModifier = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (FatigueSystem::kEndCurveBonusFrac_Max.value * s_endLerp));
+		s_cachedLoweringMult = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - (SharedTuning::kAgiLoweringBonusFrac_Max.value * s_agiLerp));
 
 		RefreshPerks();
 	}
@@ -142,13 +140,8 @@ namespace SpecialScaling
 	float GetAgilityLerp()   { return s_agiLerp; }
 	float GetEnduranceLerp() { return s_endLerp; }
 
-	// --- Strength Scaling ---
-
-	float GetInertiaImpulseMult()
-	{
-		return s_cachedImpulseMult;
-	}
-	// GetSwayMagnitudeMult moved to FatigueOscillator::GetStrengthSwayMult.
+	// Strength Scaling: GetInertiaImpulseMult moved to ProcRecoil's kStrRecoilBonusFrac (ARCHITECTURE.md#ProcRecoil),
+	// GetSwayMagnitudeMult to FatigueOscillator::GetStrengthSwayMult.
 
 	// --- Endurance Scaling ---
 	// GetFatigueDrainMult moved to FatigueSystem::GetDrainScale.
@@ -174,6 +167,11 @@ namespace SpecialScaling
 	bool IsInPowerArmor()
 	{
 		return s_inPowerArmor;
+	}
+
+	float ComputeStatCurve(float a_statValue)
+	{
+		return GetCurveMult(a_statValue);
 	}
 
 	// --- Perk Reads ---
@@ -205,12 +203,10 @@ namespace SpecialScaling
 		dd.endLerp = s_endLerp;
 		dd.perLerp = s_perLerp;
 
-		dd.impulseMult = s_cachedImpulseMult;
 		dd.curveModifier = s_cachedCurveModifier;
 		dd.loweringMult = s_cachedLoweringMult;
 
-		dd.strImpulseBonusFrac_Max = SharedTuning::kStrImpulseBonusFrac_Max;
-		dd.endCurveBonusFrac_Max = SharedTuning::kEndCurveBonusFrac_Max;
+		dd.endCurveBonusFrac_Max = FatigueSystem::kEndCurveBonusFrac_Max;
 		dd.agiLoweringBonusFrac_Max = SharedTuning::kAgiLoweringBonusFrac_Max;
 
 		return dd;

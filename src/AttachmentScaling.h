@@ -1,24 +1,60 @@
 #pragma once
 
-// ============================================================
-//  AttachmentScaling — reads the equipped weapon instance's post-OMOD BGSAimModel vs. the
-//  base form's, produces scale multipliers consumed by ProcRecoil. See ARCHITECTURE.md#AttachmentScaling.
-//
-//  Outputs:
-//  - Recoil Impulse Scale: AimModelRecoilMax/MinDegPerShot ratio -> ProcRecoil::controlScale
-//  - Recoil Accum Scale: AimModelRecoilShotsForRunaway ratio -> ProcRecoil accumulation rise
-// ============================================================
+#include "TunableRegistry.h"
+
+// AttachmentScaling: compares the equipped instance's post-OMOD BGSAimModel with the base form and outputs recoil impulse
+// and accumulation scales for ProcRecoil. See ARCHITECTURE.md#AttachmentScaling.
 
 namespace AttachmentScaling
 {
-    // Safety clamp on both output scales — keeps an exotic modded weapon from producing
-    // an absurd multiplier. Recoil-specific, distinct from SharedTuning::kMinScale/kMaxScale.
-    inline constexpr float kAttachmentScaleMin = 0.1f;
-    inline constexpr float kAttachmentScaleMax = 2.0f;
+    // Forward-declared for kAttachmentScaleMin/Max's onChanged (each references the other).
+    void KeepScaleMaxAboveMin();
+    void KeepScaleMinBelowMax();
+
+    // Core: master switch, safety clamps and the runaway-accumulation coefficient.
+    // See ARCHITECTURE.md#AttachmentScaling.
+
+    // Master switch. While off, GetRecoilImpulseScale()/GetRecoilAccumScale() return neutral (1.0) and the
+    // rest of the page is grayed out.
+    inline TunableRegistry::GAHTunable<bool> kEnabled{{
+        .section = "Attachment Scaling", .group = "Core", .key = "Enabled", .label = "Enabled",
+        .description = "Master switch. When off, attachments have no effect on recoil impulse or "
+            "accumulation scale (both read back as 1.0), and every other setting on this page is "
+            "grayed out.",
+        .defaultValue = true,
+    }};
+
+    // Recoil-specific safety clamp on both output scales (distinct from SharedTuning's); Min/Max keep each
+    // other in order via onChanged. See ARCHITECTURE.md#AttachmentScaling.
+    inline TunableRegistry::GAHTunable<float> kAttachmentScaleMin{{
+        .section = "Attachment Scaling", .group = "Core", .key = "AttachmentScaleMin",
+        .label = "Minimum Scaling Multiplier",
+        .description = "Minimum/Maximum multiplier that can apply to Procedural Recoil's per-shot "
+            "impulse magnitude and recoil-accumulation rise rate",
+        .defaultValue = 0.10f, .min = 0.01f, .max = 10.0f,
+        .hardMin = 0.0f, // this pair bounds a std::clamp lo/hi — negative would invert/skew it
+        .onChanged = [](TunableRegistry::GAHTunable<float>&) { KeepScaleMaxAboveMin(); },
+    }};
+    inline TunableRegistry::GAHTunable<float> kAttachmentScaleMax{{
+        .section = "Attachment Scaling", .group = "Core", .key = "AttachmentScaleMax",
+        .label = "Maximum Scaling Multiplier",
+        .description = "Minimum/Maximum multiplier that can apply to Procedural Recoil's per-shot "
+            "impulse magnitude and recoil-accumulation rise rate",
+        .defaultValue = 2.00f, .min = 0.01f, .max = 10.0f,
+        .hardMin = 0.0f, // this pair bounds a std::clamp lo/hi — negative would invert/skew it
+        .onChanged = [](TunableRegistry::GAHTunable<float>&) { KeepScaleMinBelowMax(); },
+    }};
 
     // Saturating-function coefficient for the runaway shot-count delta, not a raw ratio — see
     // ARCHITECTURE.md#AttachmentScaling.
-    inline constexpr float kRunawayAccumScaleFrac = 0.10f;
+    inline TunableRegistry::GAHTunable<float> kRunawayAccumScaleFrac{{
+        .section = "Attachment Scaling", .group = "Core", .key = "RunawayAccumScaleFrac",
+        .label = "Runaway Accumulation Scale",
+        .description = "Coefficient scaling how much each shot of AimModelRecoilShotsForRunaway "
+            "difference (vs. base weapon) reduces/increases recoil-accumulation rise rate; higher "
+            "= attachments matter more",
+        .defaultValue = 0.10f, .min = 0.01f, .max = 10.0f,
+    }};
 
     void Install();
     void Tick();

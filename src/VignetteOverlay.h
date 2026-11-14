@@ -2,9 +2,6 @@
 
 namespace VignetteOverlay
 {
-    // >1.0 lets a maxed vignette render slightly past [0,1] before clamping — intentional headroom.
-    inline constexpr float kVignetteOverdriveGain = 1.2f;
-
     // Call once on kGameLoaded. See ARCHITECTURE.md#VignetteOverlay.
     void Install();
 
