@@ -37,6 +37,7 @@ namespace
 	// See ARCHITECTURE.md#InstabilityLayer for the two-source (world-camera vs. direct-read) architecture.
 	RE::NiPoint3  s_prevDirectReadTrans{ 0.f, 0.f, 0.f };
 	RE::NiMatrix3 s_prevDirectReadRotMat;
+	bool s_directReadSeeded{ false }; // false = seed on the next Tick() instead of reading a delta
 
 	// Three genuinely independent oscillators — see InstabilityLayer.h's kOscFreqRoll/Pitch/Yaw
 	// comment and ARCHITECTURE.md#InstabilityLayer.
@@ -178,6 +179,7 @@ namespace InstabilityLayer
 		s_prevLeanRoll = 0.f;
 		s_prevDirectReadTrans = { 0.f, 0.f, 0.f };
 		s_prevDirectReadRotMat.MakeIdentity();
+		s_directReadSeeded = false;
 		s_phaseRoll = 0.f;
 		s_phasePitch = 0.f;
 		s_phaseYaw = 0.f;
@@ -363,7 +365,11 @@ namespace InstabilityLayer
 		}
 
 		// ---- Source 2: direct-read systems, ungated ----
-		{
+		if (!s_directReadSeeded) {
+			s_prevDirectReadTrans = curDirectReadTrans;
+			s_prevDirectReadRotMat = curDirectReadRotMat;
+			s_directReadSeeded = true;
+		} else {
 			const RE::NiPoint3 directDeltaTrans = curDirectReadTrans - s_prevDirectReadTrans;
 			const RE::NiMatrix3 directDeltaRotMat = MathUtils::MatMul(MathUtils::MatTranspose(s_prevDirectReadRotMat), curDirectReadRotMat);
 			float cdRoll{ 0.f }, cdPitch{ 0.f }, cdYaw{ 0.f };
@@ -489,6 +495,7 @@ namespace InstabilityLayer
 		s_prevLeanRoll = 0.f;
 		s_prevDirectReadTrans = { 0.f, 0.f, 0.f };
 		s_prevDirectReadRotMat.MakeIdentity();
+		s_directReadSeeded = false;
 		s_phaseRoll = 0.f;
 		s_phasePitch = 0.f;
 		s_phaseYaw = 0.f;
