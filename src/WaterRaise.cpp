@@ -113,7 +113,10 @@ namespace WaterRaise
 
     void Tick(float dt)
     {
-        if (!kEnabled.value) return;
+        if (!kEnabled.value) {
+            Reset();   // clear so the getters other systems read don't freeze mid-raise
+            return;
+        }
 
         Measurements m = ComputeMeasurements();
         if (kSimWaterRaise.value) {

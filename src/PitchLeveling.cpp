@@ -73,7 +73,10 @@ namespace PitchLeveling
 
     void Tick(float dt)
     {
-        if (!kEnabled) return;
+        if (!kEnabled) {
+            Reset();   // clear so IsActive()/GetLevelBlend()/ShouldExcludeGroundFromProximity() don't freeze
+            return;
+        }
 
         const bool simActive = kSimMaxPitchUp || kSimMaxPitchDown;
         if (simActive) {
