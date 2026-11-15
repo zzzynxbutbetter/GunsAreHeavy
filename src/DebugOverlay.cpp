@@ -4293,7 +4293,7 @@ namespace
                 }
                 if (ws.hasAquaticBreathing) {
                     ImGui::TextColored(ImVec4(0.2f, 1.0f, 0.2f, 1.0f),
-                        "  Aquaboy/Aquagirl owned - output MASKED (envelopes still track underneath)");
+                        "  Aquaboy/Aquagirl owned - output zero, Tick() skipped (envelopes frozen)");
                 }
                 ImGui::Separator();
                 ImGui::Spacing();

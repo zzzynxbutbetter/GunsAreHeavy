@@ -445,7 +445,8 @@ void WetShiver::DryOff()
 
 void WetShiver::Tick(float a_dt)
 {
-	if (!kEnabled.value || a_dt <= 0.f) return;
+	// Aquaboy/Aquagirl owners never shiver, so skip the shelter scan and water sampling entirely.
+	if (!kEnabled.value || a_dt <= 0.f || SpecialScaling::HasAquaticBreathingPerk()) return;
 
 	UpdateShelterCache(a_dt);
 
@@ -472,8 +473,7 @@ float WetShiver::GetShiverAmp01()
 
 	if (!kEnabled.value) return 0.f;
 
-	// Aquaboy/Aquagirl: mask the output only — envelopes keep accumulating/decaying underneath
-	// but never surface while the perk is owned.
+	// Aquaboy/Aquagirl: output is zero; Tick() also skips updating while the perk is owned.
 	if (SpecialScaling::HasAquaticBreathingPerk()) return 0.f;
 
 	// Linear saturation -> magnitude: the envelope IS the amplitude fraction (no easing curve).
