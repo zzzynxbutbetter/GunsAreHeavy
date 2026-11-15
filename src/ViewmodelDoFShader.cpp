@@ -809,7 +809,7 @@ namespace
 	}
 
 	// MinHook inline patch, not a vtable-slot overwrite, since a slot write got silently reverted in the field.
-	// See ARCHITECTURE.md#ViewmodelDoFShader ("RESOLVED SEPARATE BUG").
+	// See ARCHITECTURE.md#ViewmodelDoFShader ("RESOLVED: DrawIndexed hook silently reverted on some machines").
 	void InstallDrawIndexedHook()
 	{
 		if (s_drawIndexedHooked || !s_context) return;

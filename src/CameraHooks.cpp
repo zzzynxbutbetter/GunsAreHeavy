@@ -393,7 +393,8 @@ namespace
 				(*s_ptr_1stPersonCamera)->world.translate.z -= transAdjustWorld.z;
 			}
 
-			// Legacy camera-pivot rotation: Sprint, ADS, Stance, RelaxedLower — everything else orbits.
+			// Legacy camera-pivot rotation: Sprint, ADS, Stance, RelaxedLower, ReloadADSHold, StrafeRoll's ADS share —
+			// everything else orbits (CQB is folded into the orbit's reference frame below).
 			RE::NiMatrix3 origRot = (*s_ptr_1stPersonCamera)->world.rotate;
 
 			RE::NiMatrix3 finalProc = s_procRotate;

@@ -14,12 +14,11 @@ namespace RelaxedLower
 
     // ---- Core ----
 
-    // Master switch. IsGatingADS() stays hard-gated false when disabled — CameraHooks reads it to
-    // directly block ADS, so it must never get stuck true. Also grays out every other entry here.
+    // Master switch. IsGatingADS() stays hard-gated false when disabled — CameraHooks reads it to close the
+    // ADS-follower tracking gate, so it must never get stuck true. Also grays out every other entry here.
     inline TunableRegistry::GAHTunable<bool> kEnabled{{
         .section = "Button-Toggled Lowering", .group = "Core", .key = "Enabled", .label = "Enabled",
-        .description = "Master switch. While off the lowering never engages and never blocks "
-            "aiming, and every other setting on this page (including Simulate toggles) is grayed out.",
+        .description = "Master switch. While off the lowering never engages, and every other setting on this page (including Simulate toggles) is grayed out.",
         .defaultValue = true,
     }};
 
@@ -392,13 +391,13 @@ namespace RelaxedLower
 
     // ---- Pose Tracking ----
 
-    // hardMax: IsGatingADS() blocks aiming for this long after every toggle — a typed huge value
-    // would effectively lock ADS out.
+    // hardMax: IsGatingADS() keeps the ADS-follower tracking gate closed this long after every toggle — a typed
+    // huge value would stop ADS pose tracking for that long.
     inline TunableRegistry::GAHTunable<float> kTransitionDuration{{
         .section = "Button-Toggled Lowering", .group = "Pose Tracking", .key = "TransitionDuration",
         .label = "Transition Duration",
         .description = "Seconds after lowering or raising during which the pose change is tracked "
-            "and aiming is blocked",
+            "and the aim-down-sights pose tracking is paused",
         .defaultValue = 0.4f, .min = 0.01f, .max = 5.0f, .hardMin = 0.0f, .hardMax = 10.0f,
     }};
     inline TunableRegistry::GAHTunable<float> kPoseSpring_MaxTransLen{{

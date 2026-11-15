@@ -96,8 +96,6 @@ namespace LoweringBlock
                 }
             }
         }
-
-        // 2. AnimEventHook catches the outgoing gunDownState instead of a reactive GetGraphVariable correction.
     }
 
     bool IsBlockingVanillaLowering() { return ProximityLower::kEnabled; }

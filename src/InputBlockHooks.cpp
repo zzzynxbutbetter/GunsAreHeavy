@@ -322,8 +322,8 @@ namespace InputBlockHooks
 			newHead = &holdAimEvent;
 		}
 
-		// Hold Crouch: a one-shot toggle tap (see s_pendingSneakToggle). Only one splice slot is used per frame, and a collision
-		// with the others is very unlikely, so no extra priority logic.
+		// Hold Crouch: a one-shot toggle tap (see s_pendingSneakToggle). Chained ahead of any events already spliced this
+		// frame, so it can't displace them.
 		RE::ButtonEvent sneakToggleEvent{};
 		if (s_pendingSneakToggle.exchange(false)) {
 			FillSyntheticSneakReleaseEvent(sneakToggleEvent, newHead);

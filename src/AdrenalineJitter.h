@@ -17,8 +17,8 @@ namespace AdrenalineJitter
 
 	// ---- Core: raw jitter waveform (frequency/amplitude), independent of adrenaline scaling ----
 
-	// Master switch. While off, Tick() does nothing and GetContribution() returns zero/identity; also grays out every other
-	// entry, including the Simulate toggles. See ARCHITECTURE.md#AdrenalineJitter.
+	// Master switch. While off, only the adrenaline amplitude is zeroed (WetShiver's shiver still runs through this
+	// oscillator); also grays out every other entry, including the Simulate toggles. See ARCHITECTURE.md#AdrenalineJitter.
 	inline TunableRegistry::GAHTunable<bool> kEnabled{{
 		.section = "Adrenaline Jitter", .group = "Core", .key = "Enabled", .label = "Enabled",
 		.description = "Master switch. When off, adrenaline jitter produces no effect, and every "

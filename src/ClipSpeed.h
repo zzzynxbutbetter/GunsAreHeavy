@@ -176,8 +176,8 @@ namespace ClipSpeed
 
 	// Drawing/Sheathing
 
-	// Plays the real drawing/sheathing animation by sending the real draw/sheathe trigger (not a synthetic ReadyWeapon
-	// press; see ARCHITECTURE.md#ClipSpeed). Errors if the weapon is already in the target state.
+	// Plays the real animation: draw via a synthetic ReadyWeapon press, sheathe via the engine's Unequip event
+	// (see ARCHITECTURE.md#ClipSpeed). Errors if the weapon is already in the target state.
 	inline TunableRegistry::GAHActionButton kSimPlayDraw{{
 		.section = "Animation Speed Modulation", .group = "Drawing/Sheathing", .key = "SimPlayDraw",
 		.label = "Play Drawing Animation",

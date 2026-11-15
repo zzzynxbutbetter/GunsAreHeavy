@@ -103,7 +103,8 @@ namespace ViewmodelDoFShader
 		.section = "Viewmodel Depth of Field", .group = "Pulses", .key = "FireImpulseStrength",
 		.label = "Fire Impulse Strength",
 		.description = "Strength of the extra blur pulse each shot, added on top of the persistent "
-			"blur. The fade window and reticle also pull toward fully sharp for the pulse",
+			"blur. The fade window also shifts so the whole weapon (and the reticle, with Reticle "
+			"Refocus on) blurs for the pulse",
 		.defaultValue = 0.8f, .min = 0.0f, .max = 2.0f,
 		.hardMin = 0.0f,
 	}};
@@ -144,8 +145,8 @@ namespace ViewmodelDoFShader
 		.section = "Viewmodel Depth of Field", .group = "Combat Pressure", .key = "CombatPressureBlurGrowth",
 		.label = "Combat Pressure Blur Growth",
 		.description = "Percentage the blur radius grows at 100% Combat Pressure, persistent blur "
-			"only. The fade window and reticle also pull toward fully sharp as Combat Pressure "
-			"rises, the same as for a fresh shot",
+			"only. The fade window also shifts toward blurring the whole weapon (and the reticle, "
+			"with Reticle Refocus on) as Combat Pressure rises, the same as for a fresh shot",
 		.defaultValue = 1.6f, .min = 0.0f, .max = 2.0f,
 		.hardMin = 0.0f,
 		.isEnabled = [] { return kPersistentDoFEnabled.value; },
@@ -157,7 +158,7 @@ namespace ViewmodelDoFShader
 		.section = "Viewmodel Depth of Field", .group = "Reticle", .key = "ReticleRefocusEnabled",
 		.label = "Reticle Refocus Enabled",
 		.description = "Whether the reticle's protection from blur briefly lifts on the same pulses "
-			"that pull the fade window toward sharp",
+			"that shift the fade window toward blurring the whole weapon",
 		.defaultValue = true,
 	}};
 	inline TunableRegistry::GAHTunable<float> kReticleMaskPaddingPx{{

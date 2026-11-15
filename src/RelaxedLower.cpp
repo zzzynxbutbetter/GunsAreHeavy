@@ -367,8 +367,8 @@ namespace RelaxedLower
     }
 
     bool IsActive() noexcept { return kEnabled && s_active; }
-    // Hard-gated to false when disabled — CameraHooks reads this to directly block ADS, so it must
-    // never get stuck true regardless of internal transition-timer state.
+    // Hard-gated to false when disabled — CameraHooks reads this to close the ADS-follower tracking gate, so it
+    // must never get stuck true regardless of internal transition-timer state.
     bool IsGatingADS() noexcept { return kEnabled && s_transitionTimer > 0.0f; }
     bool IsTransitioning() noexcept { return kEnabled && (s_lowering || s_raising); }
     float GetLowerFactor() noexcept { return kEnabled ? s_lowerFactor : 0.0f; }

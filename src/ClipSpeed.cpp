@@ -820,8 +820,8 @@ namespace ClipSpeed
 		InputBlockHooks::RequestSyntheticReadyWeaponPress();
 	}
 
-	// Fires a real shot to play the chambering animation, then Tick() gives back 1 round via AddObjectToContainer (not a
-	// SetCurrentAmmoCount restore, which would cost ammo). See ARCHITECTURE.md#ClipSpeed.
+	// Fires a real shot to play the chambering animation, then Tick() gives 1 round back to the inventory and tops the
+	// magazine back to its pre-press count. See ARCHITECTURE.md#ClipSpeed.
 	void SimulateChamberFiring()
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
