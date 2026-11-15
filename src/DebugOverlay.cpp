@@ -2751,7 +2751,7 @@ namespace
                     draw_list->AddRect(canvas_pos, ImVec2(canvas_pos.x + canvas_size.x, canvas_pos.y + canvas_size.y), IM_COL32(80, 80, 80, 255));
 
                     // Draw curve line
-                    const float minSpeed = 0.30f;
+                    const float minSpeed = pd.rampMinSpeed;
                     const float k = pd.rampWindowK;
                     const float k3 = k * k * k;
                     const bool showChamberDips = pd.chamberActive && pd.chamberDipCount > 0;

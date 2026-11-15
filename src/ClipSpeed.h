@@ -762,6 +762,7 @@ namespace ClipSpeed
 
 		// Emerging Window bounds
 		float rampWindowK = 0.1f;
+		float rampMinSpeed = 0.3f; // chamber floor while chambering, else draw/sheathe floor
 
 		// Real-time scaling variables
 		float weaponWeightLerp = 0.f;

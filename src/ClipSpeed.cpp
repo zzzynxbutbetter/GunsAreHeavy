@@ -1308,6 +1308,7 @@ namespace ClipSpeed
 			.reloadProgress = reloadP,
 			.reloadSpeedMult = reloadMult,
 			.rampWindowK = s_rampWindow,
+			.rampMinSpeed = s_chamber.active ? kChamberMinSpeed.value : kDrawMinSpeed.value,
 			.weaponWeightLerp = weaponLerp,
 			.armArmorWeightLerp = armLerp,
 			.strengthBonus = strBonus,
