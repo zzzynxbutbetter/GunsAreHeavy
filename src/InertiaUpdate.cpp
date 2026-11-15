@@ -924,12 +924,13 @@ namespace
 		MathUtils::MatMul(leanRot,
 		MathUtils::MatMul(waterRaiseRot, pitchLevelRot)))))));
 
-	a_rotate = MathUtils::MatMul(flinchExplosionRot,
+	// Motion terms left of lowerRot so pose offsets (e.g. crouch roll) never re-rotate their axes — see ARCHITECTURE.md#InertiaUpdate.
+	a_rotate = MathUtils::MatMul(lookInertiaRot,
+		MathUtils::MatMul(flinchExplosionRot,
 		MathUtils::MatMul(recoilRot,
 		MathUtils::MatMul(swayRot,
 		MathUtils::MatMul(instabilityOscRot,
-		MathUtils::MatMul(driftRot,
-		MathUtils::MatMul(lowerRot, lookInertiaRot))))));
+		MathUtils::MatMul(driftRot, lowerRot))))));
 
 		if (s_pipboyFader < 0.999f) {
 			a_rotate.MakeIdentity();
@@ -941,12 +942,12 @@ void InertiaUpdate::GetOrbitedRotation(RE::NiMatrix3& a_rotate)
 {
 	ComputeOrbitedRotationNoJitter(a_rotate);
 
-	// Rightmost factor — lets GetTotalDeviation get a jitter-free rotation by calling
-	// ComputeOrbitedRotationNoJitter directly instead of cancelling jitter back out.
+	// Separate outermost factor (motion term, like look inertia) — lets GetTotalDeviation get a jitter-free
+	// rotation by calling ComputeOrbitedRotationNoJitter directly instead of cancelling jitter back out.
 	RE::NiPoint3  jitterTrans;
 	RE::NiMatrix3 jitterRot;
 	AdrenalineJitter::GetContribution(jitterTrans, jitterRot);
-	a_rotate = MathUtils::MatMul(a_rotate, jitterRot);
+	a_rotate = MathUtils::MatMul(jitterRot, a_rotate);
 
 	if (s_pipboyFader < 0.999f) {
 		a_rotate.MakeIdentity();
@@ -1347,29 +1348,25 @@ void InertiaUpdate::GetSpringState(SpringType type, RE::NiPoint3& outOffset, RE:
 void InertiaUpdate::GetTotalDeviationMatrix(RE::NiMatrix3& outRotate)
 {
 	RE::NiPoint3 translate;
-	RE::NiMatrix3 rotate;
-	GetProceduralTransform(translate, rotate);
+	RE::NiMatrix3 legacyRot;
+	InertiaUpdate::GetProceduralTransform(translate, legacyRot);
 
-	// Matches CameraHooks' compose order. Jitter-excluded (cosmetic, not barrel-pointing) — see
-	// ARCHITECTURE.md#InertiaUpdate.
+	// Jitter-excluded (cosmetic, not barrel-pointing).
 	RE::NiMatrix3 orbitedRot;
 	ComputeOrbitedRotationNoJitter(orbitedRot);
-	rotate = MathUtils::MatMul(orbitedRot, rotate);
 
 	// Animation-driven barrel pose (sprint/relaxed-lower/etc) — direct pose measurement, no follower decay.
 	float barRoll = 0.f, barPitch = 0.f, barYaw = 0.f;
 	CameraHooks::GetBarrelPoseDeviation(barRoll, barPitch, barYaw);
 	// Transposed: measured delta is neutral->current, bullet needs the opposite handedness.
-	RE::NiMatrix3 barrelPoseRot = MathUtils::MatTranspose(
+	const RE::NiMatrix3 barrelPoseRot = MathUtils::MatTranspose(
 		MathUtils::GetCameraRotationMatrix(barRoll, barPitch, barYaw));
 
 	RE::NiMatrix3 sprintHold; // identity when not sprinting
-	GetSprintRotation(sprintHold);
-	barrelPoseRot = MathUtils::MatMul(sprintHold, barrelPoseRot);
+	InertiaUpdate::GetSprintRotation(sprintHold);
 
-	rotate = MathUtils::MatMul(barrelPoseRot, rotate);
-
+	// sprint × legacy × orbited × barrelPose, mirroring CameraHooks' camera write — see ARCHITECTURE.md#InertiaUpdate.
 	// Do NOT decompose into scalars added onto world xAngle/zAngle (breaks down near vertical
 	// pitch) — callers compose via MathUtils::ComposeWorldAimAngles instead.
-	outRotate = rotate;
+	outRotate = MathUtils::MatMul(sprintHold, MathUtils::MatMul(legacyRot, MathUtils::MatMul(orbitedRot, barrelPoseRot)));
 }
