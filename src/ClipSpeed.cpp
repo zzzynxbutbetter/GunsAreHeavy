@@ -76,7 +76,7 @@ namespace
 	{
 		bool calmWidth = false, stressedWidth = false;
 		bool calmDepth = false, stressedDepth = false;
-		bool edgePlacement = false, minSpacingSim = false;
+		bool edgePlacement = false;
 	};
 
 	// Chambering "Simulate" button state — see ClipSpeed::SimulateChamberFiring.
@@ -116,6 +116,8 @@ namespace
 		float timer{ 0.0f };
 		float duration{ 0.0f };
 		float speedMult{ 0.0f };
+		float dipWidth{ 0.02f };
+		float dipDepth{ 0.0f };
 		bool  hasFired{ false };
 	};
 	ChamberReversalState s_chamberReversal{};
@@ -294,20 +296,23 @@ namespace
 		return std::clamp(t.minSpeed + (1.0f - t.minSpeed) * s, t.minSpeed, 1.0f);
 	}
 
+	// Dips reach this many widths (sigma) to each side before they're ~13% of their depth; anything closer overlaps.
+	constexpr float kDipReach = 2.0f;
+
 	// Generic dip roll/apply shared by chamber and draw/sheathe. Calm/Stressed sims override width and depth separately;
-	// Edge-Placement and Min-Spacing bypass the RNG for a repeatable demo. See ARCHITECTURE.md#ClipSpeed.
+	// Edge-Placement bypasses the RNG for a repeatable demo. See ARCHITECTURE.md#ClipSpeed.
 	template <class State>
 	void RollDips(State& a_state, int a_maxCount, float a_baseChance, float a_maxChance,
 		float a_minWidth, float a_maxWidth, float a_minDepth, float a_maxDepth,
-		float a_edgeMargin, float a_minSpacing, const DipSimFlags& a_sim)
+		float a_edgeMargin, const DipSimFlags& a_sim)
 	{
 		a_state = {};
 		const float livePressure = std::clamp(Flinch::GetCombatPressure(), 0.0f, 1.0f);
-		const bool forceDeterministic = a_sim.edgePlacement || a_sim.minSpacingSim;
+		const bool forceDeterministic = a_sim.edgePlacement;
 
 		float width, depth;
 		if (forceDeterministic) {
-			// Edge-Placement/Min-Spacing demo a positional constraint, so use the midpoint of the width/depth range instead
+			// Edge-Placement demos a positional constraint, so use the midpoint of the width/depth range instead
 			// of live combat pressure (which made the demo invisible). See ARCHITECTURE.md#ClipSpeed.
 			width = (a_minWidth + a_maxWidth) * 0.5f;
 			depth = (a_minDepth + a_maxDepth) * 0.5f;
@@ -325,7 +330,7 @@ namespace
 
 		int count;
 		if (forceDeterministic) {
-			count = 2; // both demos need exactly 2 dips to show something meaningful
+			count = 2; // the demo needs exactly 2 dips to show both edges
 		} else if (previewingWidthOrDepth) {
 			count = 2; // a width/depth preview still wants at least one visible dip
 		} else {
@@ -352,51 +357,47 @@ namespace
 			return;
 		}
 
-		if (a_sim.minSpacingSim) {
-			// Two dips placed symmetrically around the clip's midpoint, exactly a_minSpacing apart.
-			const float mid = 0.5f;
-			a_state.dips[a_state.count++] = { mid - a_minSpacing * 0.5f, width, depth };
-			if (count > 1) {
-				a_state.dips[a_state.count++] = { mid + a_minSpacing * 0.5f, width, depth };
-			}
-			return;
-		}
+		// Dips share one width per cycle, so the no-overlap distance is two dips' reach. See ARCHITECTURE.md#ClipSpeed.
+		const float spacing = kDipReach * 2.0f * width;
 
 		std::uniform_real_distribution<float> posDist(a_edgeMargin, 1.0f - a_edgeMargin);
 		for (int i = 0; i < count; ++i) {
-			float center = posDist(s_dipRng);
-			for (int attempt = 0; attempt < 8; ++attempt) {
+			// A dip with no free spot is dropped rather than placed on top of another.
+			for (int attempt = 0; attempt < 24; ++attempt) {
+				const float center = posDist(s_dipRng);
 				bool tooClose = false;
 				for (int j = 0; j < a_state.count; ++j) {
-					if (std::abs(center - a_state.dips[j].center) < a_minSpacing) {
+					if (std::abs(center - a_state.dips[j].center) < spacing) {
 						tooClose = true;
 						break;
 					}
 				}
 				if (!tooClose) {
+					a_state.dips[a_state.count++] = { center, width, depth };
 					break;
 				}
-				center = posDist(s_dipRng);
 			}
-			a_state.dips[a_state.count++] = { center, width, depth };
 		}
 	}
 
 	// Depth reduces a nominal 1.0 reference, not a_speed, then combines multiplicatively; subtracting from the ramped
 	// speed could freeze playback. See ARCHITECTURE.md#ClipSpeed.
 	template <class State>
-	float ApplyDips(const State& a_state, float a_speed, float a_p)
+	float DipAmount(const State& a_state, float a_p)
 	{
-		if (a_state.count <= 0) {
-			return a_speed;
-		}
 		float dipAmount = 0.0f;
 		for (int i = 0; i < a_state.count; ++i) {
 			const auto& d = a_state.dips[i];
 			const float diff = (a_p - d.center) / d.width;
 			dipAmount += d.depth * std::exp(-0.5f * diff * diff);
 		}
-		return a_speed * std::clamp(1.0f - dipAmount, 0.0f, 1.0f);
+		return dipAmount;
+	}
+
+	template <class State>
+	float ApplyDips(const State& a_state, float a_speed, float a_p)
+	{
+		return a_speed * std::clamp(1.0f - DipAmount(a_state, a_p), kDipSpeedFloor, 1.0f);
 	}
 
 	// Rolls this chamber cycle's dip count/positions — see ARCHITECTURE.md#ClipSpeed.
@@ -409,11 +410,11 @@ namespace
 		const DipSimFlags sim{
 			.calmWidth = kSimChamberDipCalmWidth, .stressedWidth = kSimChamberDipStressedWidth,
 			.calmDepth = kSimChamberDipCalmDepth, .stressedDepth = kSimChamberDipStressedDepth,
-			.edgePlacement = kSimChamberDipEdgePlacement, .minSpacingSim = kSimChamberDipMinSpacing,
+			.edgePlacement = kSimChamberDipEdgePlacement,
 		};
 		RollDips(s_chamberDips, kChamberDipMaxCount, kChamberDipBaseChance, kChamberDipMaxChance,
 			kChamberDipMinWidth, kChamberDipMaxWidth, kChamberDipMinDepth, kChamberDipMaxDepth,
-			kChamberDipEdgeMargin, kChamberDipMinSpacing, sim);
+			kChamberDipEdgeMargin, sim);
 	}
 
 	// Rolls draw/sheathe dip count and positions. Shares kChamberDipEnabled as its master gate (one menu toggle
@@ -427,14 +428,13 @@ namespace
 		const DipSimFlags sim{
 			.calmWidth = kSimDrawDipCalmWidth, .stressedWidth = kSimDrawDipStressedWidth,
 			.calmDepth = kSimDrawDipCalmDepth, .stressedDepth = kSimDrawDipStressedDepth,
-			.edgePlacement = kSimDrawDipEdgePlacement, .minSpacingSim = kSimDrawDipMinSpacing,
+			.edgePlacement = kSimDrawDipEdgePlacement,
 		};
 		RollDips(s_drawDips, kDrawDipMaxCount, kDrawDipBaseChance, kDrawDipMaxChance,
 			kDrawDipMinWidth, kDrawDipMaxWidth, kDrawDipMinDepth, kDrawDipMaxDepth,
-			kDrawDipEdgeMargin, kDrawDipMinSpacing, sim);
+			kDrawDipEdgeMargin, sim);
 	}
 
-	float ApplyChamberDips(float speed, float p) { return ApplyDips(s_chamberDips, speed, p); }
 	float ApplyDrawDips(float speed, float p) { return ApplyDips(s_drawDips, speed, p); }
 
 	// Interior annotation progresses for the active chamber clip — see ARCHITECTURE.md#ClipSpeed.
@@ -485,6 +485,8 @@ namespace
 		return progresses;
 	}
 
+	void SeparateDipsFromReversals();
+
 	// Rolls this cycle's reversal points once the clip/duration are known — see ARCHITECTURE.md#ClipSpeed.
 	void EnsureChamberReversalsRolled(RE::hkbBehaviorGraph* a_graph)
 	{
@@ -518,10 +520,19 @@ namespace
 		s_chamberReversal.duration = std::lerp(kChamberReversalMinDuration, kChamberReversalMaxDuration, pressureForDuration);
 		s_chamberReversal.speedMult = std::lerp(kChamberReversalMinSpeedMult, kChamberReversalMaxSpeedMult, pressureForSpeed);
 
-		// Previewing duration/speed force-arms every point so the demo definitely fires, instead
+		const float pressureForDipWidth = kSimChamberReversalDipStressedWidth ? 1.0f
+			: (kSimChamberReversalDipCalmWidth ? 0.0f : livePressure);
+		const float pressureForDipDepth = kSimChamberReversalDipStressedDepth ? 1.0f
+			: (kSimChamberReversalDipCalmDepth ? 0.0f : livePressure);
+		s_chamberReversal.dipWidth = std::lerp(kChamberReversalDipMinWidth, kChamberReversalDipMaxWidth, pressureForDipWidth);
+		s_chamberReversal.dipDepth = std::lerp(kChamberReversalDipMinDepth, kChamberReversalDipMaxDepth, pressureForDipDepth);
+
+		// Previewing duration/speed/dip force-arms every point so the demo definitely fires, instead
 		// of leaving it to the probability roll.
 		const bool forceArmed = kSimChamberReversalCalmDuration || kSimChamberReversalStressedDuration ||
-			kSimChamberReversalCalmSpeed || kSimChamberReversalStressedSpeed;
+			kSimChamberReversalCalmSpeed || kSimChamberReversalStressedSpeed ||
+			kSimChamberReversalDipCalmWidth || kSimChamberReversalDipStressedWidth ||
+			kSimChamberReversalDipCalmDepth || kSimChamberReversalDipStressedDepth;
 
 		std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
 		s_chamberReversal.points.reserve(progresses.size());
@@ -529,6 +540,86 @@ namespace
 			const bool armed = forceArmed || (chanceDist(s_dipRng) < chance);
 			s_chamberReversal.points.push_back({ p, armed });
 		}
+		SeparateDipsFromReversals();
+	}
+
+	// "Stuck" slowdown centered on each still-armed reversal point; same depth convention as ApplyDips. Since p only
+	// approaches a point from below, this is the half-Gaussian leading into the reversal. Combined with the standard
+	// chamber dips by max(); standard dips are kept clear of armed points at roll time (SeparateDipsFromReversals), so the
+	// two never meaningfully overlap. See ARCHITECTURE.md#ClipSpeed. a_rampSpeed is the undipped ramp speed.
+	float ApplyChamberDipsWithReversalApproach(float a_rampSpeed, float a_p)
+	{
+		float amount = DipAmount(s_chamberDips, a_p);
+		if (!s_chamberReversal.hasFired) {
+			const float width = std::max(s_chamberReversal.dipWidth, 0.0001f);
+			for (const auto& pt : s_chamberReversal.points) {
+				if (!pt.armed) {
+					continue;
+				}
+				const float diff = (a_p - pt.triggerProgress) / width;
+				amount = std::max(amount, s_chamberReversal.dipDepth * std::exp(-0.5f * diff * diff));
+			}
+		}
+		return a_rampSpeed * std::clamp(1.0f - amount, kDipSpeedFloor, 1.0f);
+	}
+
+	// Moves (or drops, if nowhere fits) any standard chamber dip within kDipReach sigma-widths (each side) of an armed
+	// reversal point so the two curves can't overlap. Skipped while the edge-placement demo is on, which needs its
+	// forced positions. See ARCHITECTURE.md#ClipSpeed.
+	void SeparateDipsFromReversals()
+	{
+		if (kSimChamberDipEdgePlacement) {
+			return;
+		}
+		const float revWidth = s_chamberReversal.dipWidth;
+		// Progress covered by the rewind itself: the clip must not land inside a standard dip either.
+		const float rewindSpan = s_chamber.duration > 0.01f
+			? std::abs(s_chamberReversal.speedMult) * s_chamberReversal.duration / s_chamber.duration : 0.0f;
+		auto clearOfReversals = [&](float a_center, float a_width) {
+			const float reach = kDipReach * (a_width + revWidth);
+			for (const auto& pt : s_chamberReversal.points) {
+				if (pt.armed && a_center > pt.triggerProgress - rewindSpan - reach && a_center < pt.triggerProgress + reach) {
+					return false;
+				}
+			}
+			return true;
+		};
+
+		const float margin = kChamberDipEdgeMargin;
+		std::uniform_real_distribution<float> posDist(margin, 1.0f - margin);
+		bool dropped[kChamberDipCapacity]{};
+		// Spacing is checked against every other surviving dip (earlier moved ones and later unmoved ones alike).
+		auto spacedFromOthers = [&](int a_self, float a_center) {
+			for (int j = 0; j < s_chamberDips.count; ++j) {
+				if (j != a_self && !dropped[j] && std::abs(a_center - s_chamberDips.dips[j].center) <
+					kDipReach * 2.0f * s_chamberDips.dips[j].width) {
+					return false;
+				}
+			}
+			return true;
+		};
+		for (int i = 0; i < s_chamberDips.count; ++i) {
+			auto& dip = s_chamberDips.dips[i];
+			if (clearOfReversals(dip.center, dip.width)) {
+				continue;
+			}
+			bool moved = false;
+			for (int attempt = 0; !moved && attempt < 24; ++attempt) {
+				const float c = posDist(s_dipRng);
+				if (clearOfReversals(c, dip.width) && spacedFromOthers(i, c)) {
+					dip.center = c;
+					moved = true;
+				}
+			}
+			dropped[i] = !moved;
+		}
+		int kept = 0;
+		for (int i = 0; i < s_chamberDips.count; ++i) {
+			if (!dropped[i]) {
+				s_chamberDips.dips[kept++] = s_chamberDips.dips[i];
+			}
+		}
+		s_chamberDips.count = kept;
 	}
 
 	// Overrides a_speed with a brief backward-playing multiplier once an armed point's trigger
@@ -557,7 +648,7 @@ namespace
 			}
 			return s_chamberReversal.speedMult;
 		}
-		return a_speed;
+		return ApplyChamberDipsWithReversalApproach(a_speed, a_p);
 	}
 
 	// clip+0xD0 -> +0x38 -> +0x18 -> hkaAnimation+0x14. Every hop guarded; -1 on anything unexpected.
@@ -1192,8 +1283,7 @@ namespace ClipSpeed
 					const TuningParams t = BuildChamberTuning();
 					UpdateChamberRampWindow(t);
 					EnsureChamberReversalsRolled(graph);
-					const float speed = ApplyChamberDips(ComputeSpeed(p, t), p);
-					return ApplyChamberReversal(speed, p, a_dt);
+					return ApplyChamberReversal(ComputeSpeed(p, t), p, a_dt);
 				},
 				[](RE::hkbBehaviorGraph* a_g) { EndChamberActive(a_g); });
 		}
@@ -1245,7 +1335,8 @@ namespace ClipSpeed
 				auto* clip = FindChamberClip(graph);
 				if (clip) {
 					chamberP = std::clamp(clip->GetLocalTimeRaw_0x140() / s_chamber.duration, 0.f, 1.f);
-					chamberMult = ApplyChamberDips(ComputeSpeed(chamberP, BuildChamberTuning()), chamberP);
+					chamberMult = ApplyChamberDipsWithReversalApproach(
+						ComputeSpeed(chamberP, BuildChamberTuning()), chamberP);
 					// Read-only — must not call ApplyChamberReversal (mutates the shared timer).
 					if (s_chamberReversal.active) {
 						chamberMult = s_chamberReversal.speedMult;

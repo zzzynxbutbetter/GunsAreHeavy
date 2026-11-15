@@ -2780,7 +2780,7 @@ namespace
                                 float diff = (p - dipCenter[d]) / dipWidth[d];
                                 dipAmount += dipDepth[d] * std::exp(-0.5f * diff * diff);
                             }
-                            y = y * std::clamp(1.0f - dipAmount, 0.0f, 1.0f);
+                            y = y * std::clamp(1.0f - dipAmount, ClipSpeed::kDipSpeedFloor, 1.0f);
                         }
                         points[i] = ImVec2(canvas_pos.x + p * canvas_size.x, canvas_pos.y + (1.0f - y) * canvas_size.y);
                     }

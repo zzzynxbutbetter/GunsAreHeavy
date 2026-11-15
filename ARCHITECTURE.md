@@ -3491,8 +3491,10 @@ kind of compounding-mistake randomness.
 
 **Dip placement** uses `kChamberDipEdgeMargin` to keep centers away from `p=0`/`p=1` (a dip right
 at the very start or end of the clip reads as a stutter on the cut, not a mid-animation fumble)
-and `kChamberDipMinSpacing` with a bounded retry loop to keep two dips from landing on top of
-each other and reading as one wider dip instead of two distinct ones.
+and a width-derived minimum spacing (`kDipReach * 2 * width`, see "Reproduced" below) with a bounded
+retry loop to keep two dips from landing on top of each other and reading as one wider dip instead of
+two distinct ones. (A separate `MinSpacing` slider existed and was removed as redundant: the width rule
+already prevents overlap.)
 
 **No separate floor constant.** Early design considered a `kChamberDipFloor` to keep dips from
 crushing speed too low, but `kChamberDipMaxDepth` already caps the worst-case subtraction — the
@@ -3608,6 +3610,40 @@ one-shot state machine instead: each point's `armed` flag disarms the instant `p
 window) during which the multiplier is pinned to this cycle's rolled `speedMult` regardless of
 what `p` does. Because a point's `armed` flag can only go true→false once per cycle, no single
 point can retrigger even if a later reversal walks `p` back over it.
+
+**Reversal dip ("stuck" feel).** Each still-armed point also carries a Gaussian slowdown centered on its
+`triggerProgress`, applied by `ApplyReversalApproachDip` (same multiplicative depth convention as
+`ApplyDips`). `p` only approaches a point from below, so this is the half-Gaussian leading into the
+reversal: the clip decelerates, catches, then rewinds. Width/depth roll once per cycle from combat pressure
+(`kChamberReversalDipMin/MaxWidth`/`Depth`, with Calm/Stressed simulate toggles that also force-arm points).
+It stops once `hasFired` is set, so it never applies during or after the reversal. Not yet retested in-game.
+**Standard dips never overlap reversal dips — placement, not blending.** Multiplying the two crushed
+playback to a few percent at the annotation; `max()` and a crossfade both avoided that but still merged
+overlapping dips into one wide trough, which is explicitly unwanted (the intended curve is two separate,
+distinct dips). So `SeparateDipsFromReversals()` runs right after the reversal points are rolled: any standard
+chamber dip within `2 * (dipWidth + reversalDipWidth)` of an armed point (`width` is the Gaussian's sigma, so
+this is 2σ per side, ~13% of depth at the boundary; 3σ was tried and judged excessive, and a literal
+half-`width` would be only 0.5σ, ~88% depth, i.e. heavy overlap) is re-placed (up to 24 tries, honoring
+`kChamberDipEdgeMargin` and the width-based dip spacing) or dropped if nothing fits. Skipped while the
+edge-placement simulate toggle is on, since that demo needs its forced positions. Since the
+two never overlap, `ApplyChamberDipsWithReversalApproach` just combines with `max()`. Not yet retested in-game.
+
+**Reproduced: Simulate Stressed Width + Depth pinned speed at the floor.** Those toggles force 2 standard dips at
+max width/depth, but `RollDips` only spaced dips by a `MinSpacing` slider (0.10) and, after 8 failed retries,
+placed the dip anyway. A stressed width of 0.045 means the dips overlap at 0.10 apart, and since standard dips
+*sum*, the pair stacks past 1.0. `RollDips` now spaces dips by `kDipReach * 2 * width` (same 2σ-per-side reach
+as the reversal separation, shared constant `kDipReach`), retries 24 times, and drops a dip with no free spot
+instead of overlapping. The `MinSpacing` sliders and their Simulate Minimum Spacing toggles were then removed
+as redundant (the width rule fully covers no-overlap). Also applies to draw/sheathe dips (shared `RollDips`).
+
+**Freeze at the annotation (confirmed from the debug overlay).** Observed: speed
+mult exactly 0.000x, progress parked at ~27% (below the 0.30 trigger window, i.e. after a reversal had rewound
+and disarmed), timer well past the clip duration. Standard dips *sum*, so overlapping/stacked dips clamp the
+multiplier to 0, and at zero speed `p` can never leave the spot. Fixes: (1) the exclusion zone also covers the
+rewind itself (`triggerProgress - |speedMult|*duration/clipDuration`), so the clip can't land in a standard dip
+after rewinding; (2) a moved dip is spacing-checked against *all* other dips (earlier version only checked
+earlier ones and could land on a later one); (3) hardcoded `kDipSpeedFloor` (5% of ramp speed) so no dip stack
+can ever fully freeze playback — never exposed, same convention as `MotionLimits.h`.
 
 **Debug overlay** shows each interior point as a tick mark on the sigmoid graph (amber = armed
 this cycle, dim gray = not armed), plus a point-found/armed-count text line and the existing red
@@ -3789,14 +3825,12 @@ blended live system. When any Width/Depth toggle for a pool is active, dip count
 previewing Reversal Duration/Speed force-arms every reversal point the same way, so the demo
 definitely fires instead of relying on the probability roll.
 
-Edge-Placement and Min-Spacing are a genuinely different kind of simulate toggle — not a neutral/
-extreme value substitution at all, but a request for a specific **deterministic** placement to
-demonstrate a constraint (per the user's own template: "instead places a dip at either edge" /
-"instead places two dips as close as allowed"). Both bypass the RNG outright inside `RollDips`:
-Edge-Placement centers dips at exactly `margin`/`1-margin` (alternating for a forced 2-dip
-preview); Min-Spacing places two dips symmetrically around the clip's midpoint, exactly
-`minSpacing` apart. A "demo this constraint" button should be repeatable, not another random
-sample.
+Edge-Placement is a genuinely different kind of simulate toggle — not a neutral/extreme value
+substitution at all, but a request for a specific **deterministic** placement to demonstrate a
+constraint (per the user's own template: "instead places a dip at either edge"). It bypasses the RNG
+outright inside `RollDips`, centering dips at exactly `margin`/`1-margin` (alternating for a forced
+2-dip preview). A "demo this constraint" button should be repeatable, not another random sample.
+(A Min-Spacing toggle used to work the same way and was removed along with its slider.)
 
 **Fixed array capacity vs. live-editable count.** `kChamberDipMaxCount`/`kDrawDipMaxCount` are
 used both as the template's live-editable tunable (range 1-10) and, before conversion, as a

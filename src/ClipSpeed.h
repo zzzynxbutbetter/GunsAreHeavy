@@ -328,6 +328,10 @@ namespace ClipSpeed
 	inline constexpr int kChamberDipCapacity = 10;
 	inline constexpr int kDrawDipCapacity = 10;
 
+	// Hardcoded: a dip stack can slow playback to this fraction of the ramp speed but never freeze it (a zero-speed
+	// spot can't be left). Not exposed. See ARCHITECTURE.md#ClipSpeed.
+	inline constexpr float kDipSpeedFloor = 0.05f;
+
 	inline TunableRegistry::GAHTunable<bool> kChamberDipEnabled{{
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipEnabled",
 		.label = "Enable Dips and Reversals",
@@ -386,7 +390,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMinWidth",
 		.label = "Calm Chambering Dip Width",
 		.description = "Minimum possible dip width, at no combat pressure",
-		.defaultValue = 0.010f, .min = 0.001f, .max = 0.100f,
+		.defaultValue = 0.015f, .min = 0.001f, .max = 0.100f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 	inline TunableRegistry::GAHTunable<bool> kSimChamberDipStressedWidth{{
@@ -400,7 +404,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMaxWidth",
 		.label = "Stressed Chambering Dip Width",
 		.description = "Maximum possible dip width, at maximum combat pressure",
-		.defaultValue = 0.045f, .min = 0.001f, .max = 0.100f,
+		.defaultValue = 0.120f, .min = 0.001f, .max = 0.200f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -415,7 +419,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMinDepth",
 		.label = "Calm Chambering Dip Depth",
 		.description = "Minimum possible dip depth, at no combat pressure",
-		.defaultValue = 0.80f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.75f, .min = 0.01f, .max = 1.00f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 	inline TunableRegistry::GAHTunable<bool> kSimChamberDipStressedDepth{{
@@ -447,23 +451,7 @@ namespace ClipSpeed
 		.description = "Keeps dips from occurring at the first and last x% of the animation's duration",
 		// Max stays below 0.5: RollDips uses it as a uniform_real_distribution(margin, 1.0-margin) bound, which inverts
 		// at >= 0.5. See ARCHITECTURE.md#ClipSpeed.
-		.defaultValue = 0.25f, .min = 0.01f, .max = 0.49f,
-		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
-	}};
-
-	inline TunableRegistry::GAHTunable<bool> kSimChamberDipMinSpacing{{
-		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "SimChamberDipMinSpacing",
-		.label = "Simulate Minimum Spacing",
-		.description = "Instead of the normal random roll, forces exactly two dips spaced as "
-			"close as this setting allows, to demonstrate it.",
-		.defaultValue = false, .transient = true,
-		.isEnabled = [] { return kChamberDipEnabled.value; },
-	}};
-	inline TunableRegistry::GAHTunable<float> kChamberDipMinSpacing{{
-		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberDipMinSpacing",
-		.label = "Minimum Chambering Dip Spacing",
-		.description = "Minimum % of the animation's duration in which two dips may occur",
-		.defaultValue = 0.10f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.10f, .min = 0.01f, .max = 0.49f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -507,7 +495,7 @@ namespace ClipSpeed
 		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalMaxDuration",
 		.label = "Stressed Chambering Reversal Duration",
 		.description = "Maximum duration in seconds a reversal can last when chambering at maximum combat pressure",
-		.defaultValue = 0.60f, .min = 0.01f, .max = 1.0f,
+		.defaultValue = 0.80f, .min = 0.01f, .max = 1.0f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -537,6 +525,65 @@ namespace ClipSpeed
 		.label = "Stressed Chambering Reversal Playback Speed",
 		.description = "Playback speed of the reversal at maximum combat pressure",
 		.defaultValue = -0.6f, .min = -2.0f, .max = -0.1f,
+		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
+	}};
+
+	// Reversal dip: a "stuck" slowdown on the approach to an armed reversal point, just before it reverses.
+	inline TunableRegistry::GAHTunable<bool> kSimChamberReversalDipCalmWidth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "SimChamberReversalDipCalmWidth",
+		.label = "Simulate Calm Width",
+		.description = "Simulates 0% Combat Pressure for this term's preview.",
+		.defaultValue = false, .transient = true,
+		.isEnabled = [] { return kChamberDipEnabled.value; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kChamberReversalDipMinWidth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalDipMinWidth",
+		.label = "Calm Chambering Reversal Dip Width",
+		.description = "Minimum width of the slowdown leading into a reversal, at no combat pressure",
+		.defaultValue = 0.010f, .min = 0.001f, .max = 0.100f,
+		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
+	}};
+	inline TunableRegistry::GAHTunable<bool> kSimChamberReversalDipStressedWidth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "SimChamberReversalDipStressedWidth",
+		.label = "Simulate Stressed Width",
+		.description = "Simulates 100% Combat Pressure for this term's preview.",
+		.defaultValue = false, .transient = true,
+		.isEnabled = [] { return kChamberDipEnabled.value; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kChamberReversalDipMaxWidth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalDipMaxWidth",
+		.label = "Stressed Chambering Reversal Dip Width",
+		.description = "Maximum width of the slowdown leading into a reversal, at maximum combat pressure",
+		.defaultValue = 0.120f, .min = 0.001f, .max = 0.200f,
+		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<bool> kSimChamberReversalDipCalmDepth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "SimChamberReversalDipCalmDepth",
+		.label = "Simulate Calm Depth",
+		.description = "Simulates 0% Combat Pressure for this term's preview.",
+		.defaultValue = false, .transient = true,
+		.isEnabled = [] { return kChamberDipEnabled.value; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kChamberReversalDipMinDepth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalDipMinDepth",
+		.label = "Calm Chambering Reversal Dip Depth",
+		.description = "Minimum depth of the slowdown leading into a reversal, at no combat pressure",
+		.defaultValue = 0.80f, .min = 0.01f, .max = 1.00f,
+		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
+	}};
+	inline TunableRegistry::GAHTunable<bool> kSimChamberReversalDipStressedDepth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "SimChamberReversalDipStressedDepth",
+		.label = "Simulate Stressed Depth",
+		.description = "Simulates 100% Combat Pressure for this term's preview.",
+		.defaultValue = false, .transient = true,
+		.isEnabled = [] { return kChamberDipEnabled.value; },
+	}};
+	inline TunableRegistry::GAHTunable<float> kChamberReversalDipMaxDepth{{
+		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "ChamberReversalDipMaxDepth",
+		.label = "Stressed Chambering Reversal Dip Depth",
+		.description = "Maximum depth of the slowdown leading into a reversal, at maximum combat pressure",
+		.defaultValue = 0.65f, .min = 0.01f, .max = 1.00f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
@@ -656,22 +703,6 @@ namespace ClipSpeed
 		// Max capped below 0.5 — see kChamberDipEdgeMargin's comment above; same
 		// std::uniform_real_distribution(margin, 1.0-margin) call in RollDips.
 		.defaultValue = 0.25f, .min = 0.01f, .max = 0.49f,
-		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
-	}};
-
-	inline TunableRegistry::GAHTunable<bool> kSimDrawDipMinSpacing{{
-		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "SimDrawDipMinSpacing",
-		.label = "Simulate Minimum Spacing",
-		.description = "Instead of the normal random roll, forces exactly two dips spaced as "
-			"close as this setting allows, to demonstrate it.",
-		.defaultValue = false, .transient = true,
-		.isEnabled = [] { return kChamberDipEnabled.value; },
-	}};
-	inline TunableRegistry::GAHTunable<float> kDrawDipMinSpacing{{
-		.section = "Animation Speed Modulation", .group = "Dips and Reversals", .key = "DrawDipMinSpacing",
-		.label = "Minimum Draw/Sheathe Dip Spacing",
-		.description = "Minimum % of the animation's duration in which two dips may occur",
-		.defaultValue = 0.15f, .min = 0.01f, .max = 1.0f,
 		.isEnabled = [] { return kChamberDipEnabled.value; }, .inlineWithPrevious = true,
 	}};
 
