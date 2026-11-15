@@ -589,6 +589,14 @@ namespace
 	// RETIRED — superseded by HookedImageSpaceRenderMenus; see ARCHITECTURE.md#ViewmodelDoFShader.
 	// Lesson kept: SetCurrentRenderTarget with an unvalidated index crashed once — don't reintroduce it.
 
+	// True while RenderFrame() may composite: ADS, or any pulse still decaying (a hip-fire shot included), so the
+	// UI/reticle masks get captured whenever a blur can land on screen.
+	bool MasksWantedThisFrame()
+	{
+		return RaiseSuppression::IsADSActive() || s_adsActive || s_simEntryActive || ViewmodelDoFShader::kSimADSBlur.value ||
+			s_fireElapsed < ViewmodelDoFShader::kImpulseDecayDuration.value;
+	}
+
 	// Resolves this frame's reticle node by plain name search — identity only ("ReticleNode" or
 	// "Reticle:0"), no structural validation needed (see ARCHITECTURE.md#ViewmodelDoFShader).
 	RE::NiAVObject* ResolveReticleNode()
@@ -597,7 +605,7 @@ namespace
 
 		auto* playerCam = RE::PlayerCamera::GetSingleton();
 		const bool inFirstPerson = playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson;
-		if (!inFirstPerson || !RaiseSuppression::IsADSActive()) return nullptr;
+		if (!inFirstPerson || !MasksWantedThisFrame()) return nullptr;
 
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		auto* root = player ? player->firstPerson3D.get() : nullptr;
@@ -902,7 +910,7 @@ namespace
 
 		auto* playerCam = RE::PlayerCamera::GetSingleton();
 		const bool inFirstPerson = playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson;
-		if (!inFirstPerson || !RaiseSuppression::IsADSActive()) {
+		if (!inFirstPerson || !MasksWantedThisFrame()) {
 			return s_origImageSpaceRenderMenus(a_ui, a_name, a_showMenus);
 		}
 
