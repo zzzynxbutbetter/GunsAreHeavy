@@ -174,13 +174,11 @@ namespace InputBlockHooks
 		}
 
 		// A synthetic sustained hold (Hold Aim / ADS Reloading's simulated reload) is a held ADS button
-		// as far as every consumer of IsADSButtonHeld() is concerned, exactly like a real hold.
-		if (s_holdAimEngaged.load()) {
-			s_adsButtonHeldRaw = true;
-		}
+		// as far as every consumer of IsADSButtonHeld() is concerned. Not written into the raw reading, so it can't stick.
+		const bool adsHeldThisFrame = s_adsButtonHeldRaw || s_holdAimEngaged.load();
 
 		// Re-engage is immediate; release requires kAdsReleaseDebounceFrames consecutive zero reads.
-		if (s_adsButtonHeldRaw) {
+		if (adsHeldThisFrame) {
 			s_adsButtonZeroStreak = 0;
 			s_adsButtonHeld = true;
 		} else {
