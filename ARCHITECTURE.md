@@ -2813,13 +2813,64 @@ threshold can't drift out of sync with the mod's actual reference run speed.
 
 ### Unit conventions
 
-- `kFlinchMaxRot`/`kFlinchMaxTrans`/`kExplosionMaxRot`/`kExplosionMaxTrans` are **impulse
-  multipliers** — how large a single event's push into the spring is, scaled by that event's
-  `intensity`. `kExplosionMaxRotOffset`/`kExplosionMaxTransOffset` are a completely different
-  thing: `SpringParams.maxOffset`, the spring's own per-frame accumulated-displacement ceiling
-  (`IntegrateStep`/`ClampLen` in `InertiaUpdate.cpp`), independent of any single impulse's size.
-  `MaxRot`/`MaxTrans` deliberately dwarf the offset caps (e.g. explosion: 2000 vs. 6.0) so one
-  near-max-intensity event can saturate the spring outright rather than needing several hits.
+- `kExplosionMaxRot`/`kExplosionMaxTrans` are **impulse multipliers** — how large a single event's
+  push into the spring is, scaled by that event's `intensity`. `kExplosionMaxRotOffset`/
+  `kExplosionMaxTransOffset` are a completely different thing: `SpringParams.maxOffset`, the
+  spring's own accumulated-displacement ceiling (`IntegrateStep`/`ClampLen` in `InertiaUpdate.cpp`),
+  independent of any single impulse's size. `MaxRot`/`MaxTrans` deliberately dwarf the offset caps
+  (e.g. explosion: 2000 vs. 6.0) so one near-max-intensity event can saturate the spring outright.
+- **Ballistics/grenade mirror this split (2026-11-14).** The old `kFlinchMaxRot`/`kFlinchMaxTrans`
+  were impulses mislabeled "Maximum Rotation/Translation" (raising them just scaled the flinch,
+  while the real ceiling was hardcoded at offset 20/10). They are now `kFlinchRotImpulseRate`/
+  `kFlinchTransImpulseRate`, and the ceilings are real tunables, `kFlinchMaxRotDegrees`/
+  `kFlinchMaxTransOffset` (shipped defaults 20°/4 units; the old hardcoded caps were 20/10 spring units). New INI
+  keys, so stale `FlinchMaxRot`/`FlinchMaxTrans` values are ignored rather than reinterpreted.
+- **Displacement caps are in degrees (rotation) / game units (translation), not spring units.**
+  `RefreshSpringParams` divides `kFlinchMaxRotDegrees`/`kExplosionMaxRotDegrees` by the matching
+  `*RotDegreesPerUnit` to get the spring's `maxOffset`, so the cap on the rendered rotation stays
+  fixed when "Rotation Per Spring Unit" changes (that tunable's `onChanged` refreshes it too).
+  Translation spring offsets are summed straight into the view translation, so they already were
+  game units. Explosion key renamed `ExplosionMaxRotOffset` → `ExplosionMaxRotDegrees` (default
+  30°) so an old saved value isn't reread as degrees.
+
+### Obstruction-blocked beams and missiles (2026-11-15)
+
+"Wall" means any impact short of the player's depth along the projectile's travel (walls, floors,
+NPCs, objects) — the tooltips say so. Hits whose `collidee` is the player are excluded: the
+player's collision surface sits slightly in front of the eye, so direct beam hits used to be
+misclassified as wall-blocked and halved. The beam's old hardcoded `0.5f` is now
+`kBeamWallBlockedMult`. A missile that stops at an obstruction never completes its flyby, so it
+was weaker than one that passes; `ProcessProjectile` now fires one extra `TriggerFlinch` from
+the impact point (once per projectile, `ProjectileState::handledImpact`, reset when `impacts`
+is empty so a recycled FormID re-arms), scaled by `kMissileWallImpactMult` (default 6.0, tuned
+in-game) with the usual `(1 - d/max)²` falloff (`max` = `kFlinchMaxDistance`) and
+`kOneShotEventDt`. Grenades are excluded (they bounce; whoosh handles them). Confirmed in-game
+via temporary logging (since removed): the hook runs on the impact frame with `impacts[0]`
+populated and `location == data.location`, and the projectile is never updated again afterward,
+so `handledImpact` is only a safety net. The impact frame's `measuredSpeed` is truncated (partial
+travel divided by the full `dt`, ~2-6k u/s vs ~40k real), which nearly zeroed the event's
+`speedScale` (accumulation/combat-pressure share), so the impact uses `ProjectileState::lastSpeed`,
+the last full-frame measurement. Direct hits on the player and impacts past the player's
+depth correctly don't fire it.
+
+### Ballistics/grenade impulses are per-second rates (framerate-independence fix, 2026-11-14)
+
+`ApplyFlinchImpulseFromDir` used to add a full impulse to the spring velocity on every call —
+once per projectile per rendered frame — so total kick scaled with framerate (and with how many
+frames a slow grenade spent in range). The impulse is now `rate * intensity * a_dt`, defaults
+rescaled ×90 like the accumulation rates above (30 → 2700 rot, 5 → 450 trans; shipped defaults
+have since been tuned in-game to 6600/750). `a_dt` is the
+**time actually spent in detection range this frame**, not the frame time:
+- Non-beam projectiles: `a_dt * SegmentFractionInSphere(...)` over the frame's travel segment, so
+  a bullet crossing the range in under one frame is credited its real transit time, not a whole frame.
+- Beams are one-shot hitscan with no transit time; they use a fixed `kOneShotEventDt` (1/90 s —
+  an arbitrary event length, not a framerate assumption; shared with the missile wall impact below).
+  (This also fixes their accumulation/combat-pressure rises, which previously scaled with the
+  frame that happened to process the beam.)
+- The direction-grid flyby simulation (`TickDirFlyby`) truncates its last step to the remaining
+  duration. The old code dropped the whole tick when `elapsed` overshot, so at ≤ ~65 fps (flyby
+  = 2*400/52500 ≈ 15 ms) a ballistic simulate applied nothing at all. Explosions are one-shot and
+  were never affected.
 - Both offset caps are in the same abstract **spring units** as the offset itself, not
   radians/degrees — the degrees/radians conversion (`kFlinchRotDegreesPerUnit` /
   `kExplosionRotDegreesPerUnit`, now `GAHTunable<float>`s, converted on demand via

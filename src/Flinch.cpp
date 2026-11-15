@@ -78,13 +78,13 @@ namespace
 	{
 		if (!s_dirFlyby.active) return;
 
-		s_dirFlyby.elapsed += a_dt;
-		if (s_dirFlyby.elapsed > s_dirFlyby.duration) {
-			s_dirFlyby.active = false;
-			return;
-		}
+		// Last step is truncated to the remaining time, so total applied is rate * duration at any framerate.
+		const float step = std::min(a_dt, s_dirFlyby.duration - s_dirFlyby.elapsed);
+		s_dirFlyby.elapsed += std::max(step, 0.0f);
+		if (s_dirFlyby.elapsed >= s_dirFlyby.duration) s_dirFlyby.active = false;
+		if (step <= 0.0f) return;
 
-		ApplyFlinchImpulseFromDir(s_dirFlyby.dir, 1.0f, s_dirFlyby.isGrenade, a_dt, /*accumRateScale=*/1.0f,
+		ApplyFlinchImpulseFromDir(s_dirFlyby.dir, 1.0f, s_dirFlyby.isGrenade, step, /*accumRateScale=*/1.0f,
 			s_dirFlyby.skipAccumulation, s_dirFlyby.skipVignette, s_dirFlyby.skipCombatPressure, s_dirFlyby.skipSprintInterrupt);
 	}
 
@@ -143,11 +143,33 @@ namespace
 		return kOcclusionMinTransmission + (1.0f - kOcclusionMinTransmission) * thicknessAtten;
 	}
 
+	// A one-shot event (hitscan beam, missile wall impact) has no transit time; it lasts a fixed 1/90 s.
+	constexpr float kOneShotEventDt = 1.0f / 90.0f;
+
+	// Fraction [0, 1] of segment a->b lying inside the sphere (center, radius).
+	float SegmentFractionInSphere(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b, const RE::NiPoint3& a_center, float a_radius)
+	{
+		const RE::NiPoint3 d = a_b - a_a;
+		const RE::NiPoint3 f = a_a - a_center;
+		const float A = MathUtils::Dot(d, d);
+		const float C = MathUtils::Dot(f, f) - a_radius * a_radius;
+		if (A < 1e-6f) return C <= 0.0f ? 1.0f : 0.0f;
+		const float B = 2.0f * MathUtils::Dot(f, d);
+		const float disc = B * B - 4.0f * A * C;
+		if (disc <= 0.0f) return 0.0f;
+		const float root = std::sqrt(disc);
+		const float t0 = std::clamp((-B - root) / (2.0f * A), 0.0f, 1.0f);
+		const float t1 = std::clamp((-B + root) / (2.0f * A), 0.0f, 1.0f);
+		return t1 - t0;
+	}
+
 	// Projectile tracking
 	struct ProjectileState {
 		RE::NiPoint3 lastPos;
 		bool hasValidLastPos = false;
 		bool handledBeam = false;
+		bool handledImpact = false; // missile wall-impact flinch already applied
+		float lastSpeed = 0.0f;     // last full-frame measured speed; the impact frame's own is truncated
 	};
 	static std::unordered_map<std::uint32_t, ProjectileState> s_projectileTracker;
 	static std::mutex s_trackerMutex;
@@ -266,14 +288,17 @@ namespace
 
 		// Rotation: head turns toward the near-miss
 		// InertiaUpdate mapping: spring x=Pitch, y=Yaw, z=Roll
-		float pitchImpulse = -dir.z * kFlinchMaxRot * a_intensity;
-		float yawImpulse   = -dir.x * kFlinchMaxRot * a_intensity;
-		float rollImpulse  =  (dir.x * dir.z) * kFlinchMaxRot * 1.5f * a_intensity;
+		// Rates are per second; a_dt (time spent in range this call) makes the kick framerate-independent.
+		const float rotKick   = kFlinchRotImpulseRate * a_intensity * a_dt;
+		const float transKick = kFlinchTransImpulseRate * a_intensity * a_dt;
+		float pitchImpulse = -dir.z * rotKick;
+		float yawImpulse   = -dir.x * rotKick;
+		float rollImpulse  =  (dir.x * dir.z) * rotKick * 1.5f;
 
 		// Translation: body recoils away from the projectile path
 		// dir points toward the projectile, so negate for "away" direction
-		float transX = -dir.x * kFlinchMaxTrans * a_intensity;
-		float transZ = -dir.z * kFlinchMaxTrans * a_intensity;
+		float transX = -dir.x * transKick;
+		float transZ = -dir.z * transKick;
 
 		// Weight (heavier = less flinch), Perception (higher = less flinch), Crouch (less flinch), Bracing (less flinch)
 		const bool anyImpulseSim = AnyImpulseScalingSim();
@@ -417,6 +442,9 @@ namespace
 		bool wallBlocked    = false;
 		float beamFlinchScale = 1.0f;
 		float measuredSpeed  = 0.f;  // measured from position delta, not a_proj->velocity (unreliable at rest)
+		RE::NiPoint3 segStart;       // this frame's travel segment (non-beam only)
+		RE::NiPoint3 segEnd;
+		bool hasSegment = false;
 
 		if (a_proj->IsBeamProjectile()) {
 			auto* beam = static_cast<RE::BeamProjectile*>(a_proj);
@@ -441,8 +469,9 @@ namespace
 
 				RE::NiPoint3 seg = beamEnd - beamOrigin;
 				float segLenSq = MathUtils::LenSq(seg);
-				if (segLenSq > 1e-6f && MathUtils::Dot(eyePos - beamOrigin, seg) > segLenSq) {
-					// Wall stopped beam before the player's depth — trigger at half intensity
+				const bool hitPlayer = a_proj->impacts[0].collidee.get().get() == static_cast<RE::TESObjectREFR*>(player);
+				if (!hitPlayer && segLenSq > 1e-6f && MathUtils::Dot(eyePos - beamOrigin, seg) > segLenSq) {
+					// Obstruction (wall, NPC, floor...) stopped beam before the player's depth
 					wallBlocked = true;
 					livePoint = beamEnd;
 					firePoint = livePoint;
@@ -478,11 +507,34 @@ namespace
 
 			const float moveDistSq = MathUtils::DistSq(state.lastPos, a_proj->data.location);
 			measuredSpeed = (a_dt > 1e-5f) ? std::sqrt(moveDistSq) / a_dt : 0.f;
+			if (a_proj->impacts.empty()) state.lastSpeed = measuredSpeed;
 
+			segStart = state.lastPos;
+			segEnd = a_proj->data.location;
+			hasSegment = true;
 			livePoint = GetClosestPointOnSegment(eyePos, state.lastPos, a_proj->data.location);
 			state.lastPos = a_proj->data.location;
 			firePoint = livePoint;
 			trigger = true;
+
+			// Missile stopped short of the player by an obstruction: one extra flinch from the impact point.
+			if (a_proj->impacts.empty()) {
+				state.handledImpact = false;
+			} else if (!state.handledImpact && !a_proj->IsGrenadeProjectile()) {
+				state.handledImpact = true;
+				const auto& impact = a_proj->impacts[0];
+				const bool hitPlayer = impact.collidee.get().get() == static_cast<RE::TESObjectREFR*>(player);
+				const RE::NiPoint3 seg = impact.location - segStart;
+				const float segLenSq = MathUtils::LenSq(seg);
+				const float impactDistSq = MathUtils::DistSq(eyePos, impact.location);
+				if (!hitPlayer && kMissileWallImpactMult > 0.0f && segLenSq > 1e-6f &&
+				    MathUtils::Dot(eyePos - segStart, seg) > segLenSq && impactDistSq < kFlinchMaxDistance * kFlinchMaxDistance) {
+					const float falloff = 1.0f - std::sqrt(impactDistSq) / kFlinchMaxDistance;
+					// The impact frame's measured speed is truncated (partial travel / full dt); use the last full frame's.
+					const float impactSpeed = std::max(state.lastSpeed, measuredSpeed);
+					const float speedScale = MathUtils::SmoothStep01(std::clamp(impactSpeed / kMissileSpeedRef, 0.0f, 1.0f));
+					TriggerFlinch(impact.location, falloff * falloff * kMissileWallImpactMult, false, kOneShotEventDt, speedScale);				}
+			}
 		}
 
 		{
@@ -529,7 +581,7 @@ namespace
 					float dist      = std::sqrt(distSq);
 					float intensity = std::pow(1.0f - (dist / maxDist), 2.0f);
 					intensity *= beamFlinchScale;
-					if (wallBlocked) intensity *= 0.5f;
+					if (wallBlocked) intensity *= kBeamWallBlockedMult;
 
 					float whooshScale = 1.0f;
 					float accumRateScale = 1.0f;
@@ -541,8 +593,13 @@ namespace
 						accumRateScale = MathUtils::SmoothStep01(std::clamp(measuredSpeed / kMissileSpeedRef, 0.0f, 1.0f));
 					}
 
+					// Time actually spent in detection range this frame, so rates don't depend on framerate.
+					float eventDt = a_dt;
+					if (a_proj->IsBeamProjectile()) eventDt = kOneShotEventDt;
+					else if (hasSegment) eventDt = a_dt * SegmentFractionInSphere(segStart, segEnd, eyePos, maxDist);
+
 					if (!isGrenade || whooshScale > 0.0f) {
-						TriggerFlinch(firePoint, intensity, isGrenade, a_dt, accumRateScale);
+						TriggerFlinch(firePoint, intensity, isGrenade, eventDt, accumRateScale);
 					}
 				}
 			}
@@ -758,21 +815,22 @@ namespace Flinch
 		InertiaUpdate::SpringParams rotParams;
 		rotParams.stiffness   = kFlinchStiffness;
 		rotParams.dampingMult = kFlinchDamping;
-		rotParams.maxOffset   = 20.0f;
+		// Rotation caps are configured in degrees; the spring itself works in spring units.
+		rotParams.maxOffset   = kFlinchMaxRotDegrees / std::max(static_cast<float>(kFlinchRotDegreesPerUnit), 1e-3f);
 		rotParams.maxSpeed    = 1000.0f;
 		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kFlinch_Rot, rotParams);
 
 		InertiaUpdate::SpringParams transParams;
 		transParams.stiffness   = kFlinchStiffness;
 		transParams.dampingMult = kFlinchDamping;
-		transParams.maxOffset   = 10.0f;
+		transParams.maxOffset   = kFlinchMaxTransOffset;
 		transParams.maxSpeed    = 1000.0f;
 		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kFlinch_Trans, transParams);
 
 		InertiaUpdate::SpringParams explosionRotParams;
 		explosionRotParams.stiffness   = kExplosionStiffness;
 		explosionRotParams.dampingMult = kExplosionDamping;
-		explosionRotParams.maxOffset   = kExplosionMaxRotOffset;
+		explosionRotParams.maxOffset   = kExplosionMaxRotDegrees / std::max(static_cast<float>(kExplosionRotDegreesPerUnit), 1e-3f);
 		explosionRotParams.maxSpeed    = 1000.0f;
 		InertiaUpdate::SetSpringParams(InertiaUpdate::SpringType::kExplosion_Rot, explosionRotParams);
 

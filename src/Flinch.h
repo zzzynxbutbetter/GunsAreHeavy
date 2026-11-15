@@ -129,6 +129,8 @@ namespace Flinch
 		.description = "Degrees of rotation to apply per unit of spring offset for flinches "
 			"involving ballistics",
 		.defaultValue = 0.86f, .min = 0.01f, .max = 10.0f,
+		.hardMin = 0.001f, // divisor for the Maximum Rotation (degrees) -> spring-offset cap in RefreshSpringParams
+		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
 	}};
 	inline TunableRegistry::GAHTunable<float> kMissileSpeedRef{{
 		.section = "Combat Flinch", .group = "Ballistics", .key = "MissileSpeedRef",
@@ -149,12 +151,31 @@ namespace Flinch
 		.defaultValue = 2.0f, .min = 0.1f, .max = 10.0f,
 		.hardMin = -1.0f, // beamFlinchScale = 1+this; keep finite/non-negative-ish, avoid Inf via extreme typed value
 	}};
+	inline TunableRegistry::GAHTunable<float> kBeamWallBlockedMult{{
+		.section = "Combat Flinch", .group = "Ballistics", .key = "BeamWallBlockedMult",
+		.label = "Wall-Blocked Hitscan Multiplier",
+		.description = "Multiplier on the flinch from a beam projectile that hits something short of "
+			"the player instead of flying by. Any obstruction counts, not just walls (NPCs, "
+			"floors, objects). Hits on the player itself are not affected",
+		.defaultValue = 0.5f, .min = 0.0f, .max = 2.0f,
+		.hardMin = 0.0f,
+	}};
+	inline TunableRegistry::GAHTunable<float> kMissileWallImpactMult{{
+		.section = "Combat Flinch", .group = "Ballistics", .key = "MissileWallImpactMult",
+		.label = "Wall Impact Multiplier",
+		.description = "Strength of the extra flinch applied from the point where a missile-type "
+			"projectile hits something short of the player, making up for it never flying fully "
+			"by. Any obstruction counts, not just walls (NPCs, floors, objects). 0 disables it. "
+			"Hits on the player itself are not affected",
+		.defaultValue = 6.0f, .min = 0.0f, .max = 10.0f,
+		.hardMin = 0.0f,
+	}};
 	inline TunableRegistry::GAHTunable<float> kFlinchMaxDistance{{
 		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchMaxDistance",
 		.label = "Maximum Detection Distance",
 		.description = "Maximum distance that a ballistic-type projectile can be detected. "
 			"For reference, the character's height is ~128 units",
-		.defaultValue = 400.0f, .min = 100.0f, .max = 10000.0f,
+		.defaultValue = 600.0f, .min = 100.0f, .max = 10000.0f,
 		.step = 100.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kFlinchStiffness{{
@@ -169,23 +190,48 @@ namespace Flinch
 		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchDamping",
 		.label = "Spring Damping Zeta",
 		.description = "Fixed damping ratio for the spring for flinches involving ballistics",
-		.defaultValue = 1.2f, .min = 0.01f, .max = 2.0f,
+		.defaultValue = 1.4f, .min = 0.01f, .max = 2.0f,
 		.hardMin = 0.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
 	}};
-	inline TunableRegistry::GAHTunable<float> kFlinchMaxTrans{{
-		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchMaxTrans",
-		.label = "Maximum Translation",
-		.description = "Maximum translation that can result from flinches involving ballistics",
-		.defaultValue = 5.0f, .min = 1.0f, .max = 100.0f,
-		.hardMin = 0.0f, // also this spring's own clamp lo/hi bound — negative would invert it (UB)
-	}};
-	inline TunableRegistry::GAHTunable<float> kFlinchMaxRot{{
-		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchMaxRot",
-		.label = "Maximum Rotation",
-		.description = "Maximum rotation that can result from flinches involving ballistics",
-		.defaultValue = 30.0f, .min = 1.0f, .max = 100.0f,
+	// Impulse rates: spring-velocity gained per second spent in detection range (framerate-independent).
+	// See ARCHITECTURE.md#Flinch.
+	inline TunableRegistry::GAHTunable<float> kFlinchTransImpulseRate{{
+		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchTransImpulseRate",
+		.label = "Translation Impulse Rate",
+		.description = "How hard a ballistic near-miss kicks the translation spring for every second "
+			"it is within detection range. Sets how sharp the flinch is, not how far it can go "
+			"(see Maximum Translation)",
+		.defaultValue = 750.0f, .min = 10.0f, .max = 10000.0f,
 		.hardMin = 0.0f,
+		.step = 10.0f,
+	}};
+	inline TunableRegistry::GAHTunable<float> kFlinchRotImpulseRate{{
+		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchRotImpulseRate",
+		.label = "Rotation Impulse Rate",
+		.description = "How hard a ballistic near-miss kicks the rotation spring for every second "
+			"it is within detection range. Sets how sharp the flinch is, not how far it can go "
+			"(see Maximum Rotation)",
+		.defaultValue = 6600.0f, .min = 100.0f, .max = 10000.0f,
+		.hardMin = 0.0f,
+		.step = 100.0f,
+	}};
+	// Displacement limits: the spring's own offset ceiling, regardless of how many impulses stack.
+	inline TunableRegistry::GAHTunable<float> kFlinchMaxTransOffset{{
+		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchMaxTransOffset",
+		.label = "Maximum Translation",
+		.description = "Maximum translation in units that flinches involving ballistics can displace the view by",
+		.defaultValue = 4.0f, .min = 1.0f, .max = 100.0f,
+		.hardMin = 0.0f, // also this spring's own clamp lo/hi bound — negative would invert it (UB)
+		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
+	}};
+	inline TunableRegistry::GAHTunable<float> kFlinchMaxRotDegrees{{
+		.section = "Combat Flinch", .group = "Ballistics", .key = "FlinchMaxRotDegrees",
+		.label = "Maximum Rotation",
+		.description = "Maximum rotation in degrees that flinches involving ballistics can turn the view by",
+		.defaultValue = 20.0f, .min = 0.1f, .max = 90.0f,
+		.hardMin = 0.0f,
+		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
 	}};
 
 	inline float GetFlinchRotRadiansPerUnit() { return MathUtils::DegToRad(kFlinchRotDegreesPerUnit); }
@@ -369,6 +415,8 @@ namespace Flinch
 		.description = "Degrees of rotation to apply per unit of spring offset for flinches "
 			"involving explosions",
 		.defaultValue = 5.73f, .min = 0.01f, .max = 10.0f,
+		.hardMin = 0.001f, // divisor for the Maximum Rotation (degrees) -> spring-offset cap in RefreshSpringParams
+		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
 	}};
 	inline TunableRegistry::GAHTunable<float> kExplosionForceReference{{
 		.section = "Combat Flinch", .group = "Explosions", .key = "ExplosionForceReference",
@@ -443,16 +491,16 @@ namespace Flinch
 	inline TunableRegistry::GAHTunable<float> kExplosionMaxTransOffset{{
 		.section = "Combat Flinch", .group = "Explosions", .key = "ExplosionMaxTransOffset",
 		.label = "Maximum Translation",
-		.description = "Maximum allowable translation in spring units from flinches involving explosions",
-		.defaultValue = 24.0f, .min = 1.0f, .max = 100.0f,
+		.description = "Maximum translation in units that flinches involving explosions can displace the view by",
+		.defaultValue = 10.0f, .min = 1.0f, .max = 100.0f,
 		.hardMin = 0.0f, // also this spring's own clamp lo/hi bound — negative would invert it (UB)
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
 	}};
-	inline TunableRegistry::GAHTunable<float> kExplosionMaxRotOffset{{
-		.section = "Combat Flinch", .group = "Explosions", .key = "ExplosionMaxRotOffset",
+	inline TunableRegistry::GAHTunable<float> kExplosionMaxRotDegrees{{
+		.section = "Combat Flinch", .group = "Explosions", .key = "ExplosionMaxRotDegrees",
 		.label = "Maximum Rotation",
-		.description = "Maximum allowable rotation in spring units from flinches involving explosions",
-		.defaultValue = 6.0f, .min = 1.0f, .max = 100.0f,
+		.description = "Maximum rotation in degrees that flinches involving explosions can turn the view by",
+		.defaultValue = 30.0f, .min = 0.1f, .max = 180.0f,
 		.hardMin = 0.0f,
 		.onChanged = [](TunableRegistry::GAHTunable<float>&) { RefreshSpringParams(); },
 	}};
@@ -654,21 +702,21 @@ namespace Flinch
 		.label = "Decay Rate",
 		.description = "Constant decay rate per second for accumulation to go back to 0 when "
 			"not being shot at",
-		.defaultValue = 0.20f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.16f, .min = 0.01f, .max = 1.00f,
 		.hardMin = 0.0f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kFlinchAccumMinScale{{
 		.section = "Combat Flinch", .group = "Flinch Accumulation", .key = "FlinchAccumMinScale",
 		.label = "Flinch Floor",
 		.description = "Percentage of the normal flinch magnitude that can still occur at 0 accumulation",
-		.defaultValue = 0.10f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.35f, .min = 0.01f, .max = 1.00f,
 	}};
 	inline TunableRegistry::GAHTunable<float> kFlinchAccumCurve{{
 		.section = "Combat Flinch", .group = "Flinch Accumulation", .key = "FlinchAccumCurve",
 		.label = "Curve Exponent",
 		.description = "Exponent to use on flinch accumulation so that magnitude is more "
 			"forgiving at moderate accumulation ranges",
-		.defaultValue = 2.0f, .min = 0.01f, .max = 10.0f,
+		.defaultValue = 1.2f, .min = 0.01f, .max = 10.0f,
 		.hardMin = 0.0f, // pow(0, negative) = Inf — see ARCHITECTURE.md#TunableRegistry
 	}};
 	inline TunableRegistry::GAHTunable<float> kFlinchAccum_FatiguePenaltyFrac{{
