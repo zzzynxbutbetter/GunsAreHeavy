@@ -46,6 +46,79 @@ namespace
 	static float s_notADSTimer = 0.f;
 	static constexpr float kCamCompHipfireSettleSec = 0.3f;
 
+	// ---- Scope IMAD suppression (night vision etc.) ----
+	// Scales the active "zd_" zoom-data IMAD's strength with the CQB pose blend; held at 0 and removed on ADS exit.
+	// See ARCHITECTURE.md#CQBAiming.
+	static std::uintptr_t s_scaledInst   = 0;
+	static float          s_origStrength = 1.f;
+	static bool           s_heldZero     = false; // CQB on when first seen, or fully engaged since
+	static bool           s_wroteStrength = false;
+	static bool           s_killed        = false; // exit-time removal already issued for this instance
+	static RE::TESImageSpaceModifier* s_pendingKill = nullptr;
+
+	bool ScaleZoomImodStrength(std::uintptr_t a_inst, float a_blendScale, bool a_desired, bool a_restoring)
+	{
+		__try {
+			const char* e = nullptr;
+			auto* imod = *reinterpret_cast<RE::TESImageSpaceModifier**>(a_inst + 0x28);
+			if (imod) e = imod->GetFormEditorID();
+			if (!e || _strnicmp(e, "zd_", 3) != 0) return false;
+			auto& strength = *reinterpret_cast<float*>(a_inst + 0x10);
+			if (a_inst != s_scaledInst) {
+				s_scaledInst    = a_inst;
+				s_origStrength  = strength;
+				s_heldZero      = a_desired;
+				s_wroteStrength = false;
+				s_killed        = false;
+			}
+			const bool adsUp = RaiseSuppression::IsADSActive();
+			if (a_desired && (a_blendScale <= 0.001f || !adsUp)) s_heldZero = true; // engaged, or ADS exiting with CQB on: stay at 0
+			else if (!a_desired && adsUp) s_heldZero = false;           // released in ADS: fade back in with the pose
+			if (s_heldZero && !adsUp && !s_killed) { // invisible anyway; skip the IMAD's visible end animation
+				s_pendingKill = imod;
+				s_killed      = true;
+			}
+			if (!a_restoring) {
+				strength = s_origStrength * ((s_heldZero && (a_desired || !adsUp)) ? 0.f : a_blendScale);
+				s_wroteStrength = true;
+			} else if (s_wroteStrength) {
+				strength = s_origStrength;
+				s_wroteStrength = false;
+				s_heldZero      = false;
+			}
+			return true;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return false;
+		}
+	}
+
+	// a_blendScale = 1 - pose factor. Restores (and stops writing) once CQB is off and the blend is back to 1.
+	void UpdateScopeImod(float a_blendScale, bool a_desired)
+	{
+		static REL::Relocation<std::uintptr_t*> imodManager{ REL::ID(1194835) };
+		if (!*imodManager) return;
+		const bool restoring = a_blendScale >= 1.f && !a_desired && !(s_heldZero && !RaiseSuppression::IsADSActive());
+
+		// Manager list: head node at manager+0xA0, node = { instance, next }.
+		bool found = false;
+		auto node = *imodManager + 0xA0;
+		for (int n = 0; node && n < 32; ++n, node = *reinterpret_cast<std::uintptr_t*>(node + 8)) {
+			const auto inst = *reinterpret_cast<std::uintptr_t*>(node);
+			if (inst && ScaleZoomImodStrength(inst, a_blendScale, a_desired, restoring)) found = true;
+		}
+		if (s_pendingKill) {
+			static REL::Relocation<void (*)(RE::TESImageSpaceModifier*)> stopByForm{ REL::ID(217873) };
+			stopByForm(s_pendingKill);
+			s_pendingKill = nullptr;
+			return; // list changed; next tick re-registers/cleans up
+		}
+		if (!found) {
+			s_scaledInst    = 0;
+			s_heldZero      = false;
+			s_wroteStrength = false;
+		}
+	}
+
 	bool ComputeAvailable()
 	{
 		return RaiseSuppression::IsADSActive()
@@ -115,6 +188,7 @@ namespace CQBAiming
 	void Tick(float dt)
 	{
 		if (!kEnabled) {
+			UpdateScopeImod(1.f, false);
 			return;
 		}
 
@@ -130,6 +204,7 @@ namespace CQBAiming
 		});
 
 		s_factor = std::clamp(s_factor, 0.0f, 1.0f);
+		UpdateScopeImod(1.0f - s_factor, s_desiredOn);
 	}
 
 	void Reset()

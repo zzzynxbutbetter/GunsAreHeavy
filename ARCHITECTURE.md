@@ -2338,6 +2338,38 @@ own popout/menu-close release safety net (`ReleaseCQBSimPoseIfActive`, mirroring
 page's UI disappears would leave the pose armed to reengage on the player's next real ADS.
 (Since changed: `ReleaseCQBSimPoseIfActive` was later removed, see the "auto-enters ADS" note above.)
 
+### Scope IMAD (night vision) suppression
+
+CQB keeps vanilla ADS open, so a scope's zoom-data IMAD (e.g. `zd_ScopeNightVision`, form 00094636)
+used to stay on. Confirmed in-game. `UpdateScopeImod`/`ScaleZoomImodStrength` in `CQBAiming.cpp` handle it.
+
+**Where the IMAD lives.** The engine's active-instance list (manager REL::ID 1194835, head node at
+manager+0xA0, node = {instance, next}). Instance layout (from the ctor/`StartTransition` decompiles):
++0x10 strength float, +0x24 flags, +0x28 `TESImageSpaceModifier*`, +0x30/+0x38 previous IMAD/strength
+(crossfade). Instances are matched by IMAD editor ID prefix `zd_` — a heuristic from the one scope
+observed; the trigger's origin was never identified. The vanilla `ScopeMenu` path (`ScopeMenu+0xF0`,
+`ScopeMenu::Func4`) does not apply here (`GetMenu("ScopeMenu")` was null and the weapon's
+`BGSZoomData::isMod` null while the IMAD was active) — don't revive it.
+
+**Behavior.**
+- Every tick the instance's strength is set to `original * (1 - pose factor)`, so toggling CQB mid-ADS
+  fades the effect in sync with the pose spring. Original strength is captured the first time an
+  instance is seen (even while CQB is off, so a mid-ADS toggle isn't mistaken for a fresh instance and
+  cut instantly) and restored once CQB is off and the blend is back to 1.
+- A `held` latch pins strength at 0: set when CQB is desired and the blend reaches ~0, when an instance
+  first appears with CQB already desired (ADS re-entry with CQB remembered, so it doesn't fade in with
+  the pose spring), and at the moment ADS exits with CQB desired (the blend may not have settled yet —
+  exiting ~1s after toggling on left blend ~0.02 and a visible exit animation). It is dropped when CQB is
+  released while ADS is up, so toggling off then on fades again instead of cutting.
+- On ADS exit with the latch set, the instance is removed outright via `Stop(TESImageSpaceModifier*)`
+  (REL::ID 217873). The engine resets the instance's strength to 1.0 ~0.7s after ADS exit and plays its
+  end animation regardless of our writes, so scaling alone cannot hide it; removal is invisible since the
+  effect is already at 0. Removal happens after the list walk (it unlinks nodes).
+
+**Tried and reverted.** `ImageSpaceModifierInstance::Stop(inst)` (REL::ID 1471580, sets flag 0x10) cut
+the effect instantly with no fade, still played the end animation on exit, and re-entering ADS with CQB
+remembered re-triggered it at full strength.
+
 ---
 
 ## CrouchLower (`src/CrouchLower.h`, `src/CrouchLower.cpp`)
