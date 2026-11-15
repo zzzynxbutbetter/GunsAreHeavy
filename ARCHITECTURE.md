@@ -18,8 +18,9 @@ proof that testing happened.
 Weapon pose repositioning for Uneducated Shooter's lean feature — reads that mod's own smoothed
 lean roll (`CameraHooks::GetSmoothedLeanRollRad()`) and applies a configurable roll/pitch/yaw +
 translate offset scaled by lean factor, faded out during ADS via a damped spring so it doesn't
-snap when transitioning into/out of sights. Right-lean maxima apply at full right lean (positive
-`s_factor`), Left-lean maxima at full left lean (negative `s_factor`) — Right values are the exact
+snap when transitioning into/out of sights. The "Right"-named maxima apply at positive `s_factor`
+(the visual LEFT lean), the "Left"-named maxima at negative `s_factor` (visual right lean) — see
+round 2 below. Right values are the exact
 negative of their Left counterpart wherever an axis is actually used (Roll, TransX); Pitch/Yaw/
 TransY/TransZ default to 0 on both sides.
 
@@ -143,12 +144,12 @@ plus a live blend between them while ADS:
   exact inverse composed onto it so it stays locked to raw mouse input while the world visibly
   lags. Roll ("bank into the turn") is a separate rate-driven spring, uncoupled from the
   undershoot-lag mechanism.
-- **ADS blend** — `SetBodycamInADS(true)` blends a Conventional base mode toward Bodycam's feel
-  while aiming via `s_bodycamBlendWeight`, a critically-damped 0..1 spring (same idiom as the
-  ADS-fade spring below). Both branches tick in parallel whenever the blend is armed, even at
-  w=0, so Bodycam's delay buffers are already warm when ADS starts. Blend targets are computed
-  from each branch's own state (Conventional positive-sign, Bodycam negated-sign — see "Sign
-  conventions") rather than lerped as raw values.
+- **ADS blend** — `kBodycamInADS` ("Use Bodycam-style in ADS") blends a Conventional base mode
+  toward Bodycam's feel while aiming via `s_bodycamBlendWeight`, a critically-damped 0..1 spring
+  (same idiom as the ADS-fade spring below). Both branches tick in parallel whenever the blend is
+  armed, even at w=0, so Bodycam's delay buffers are already warm when ADS starts. Blend targets are
+  computed from each branch's own state (Conventional positive-sign, Bodycam negated-sign — see
+  "Sign conventions") rather than lerped as raw values.
 
 ### Why the pos/neg hold-envelope split (Bodycam undershoot-lag)
 
@@ -167,9 +168,10 @@ The same raw hold-gap offset feeds two consumers with different noise tolerance:
 `GetStanceLagContribution` composes it onto the stance proxy as a zero-arm self-rotation
 (world camera), where per-frame noise is imperceptible; `GetNodeContribution` pivots the
 viewmodel around the live weapon-node position, a nonzero arm that turns the same angular
-noise into visible position jitter. Filtering the shared raw offset (e.g. raising
-`velocitySmoothingTau`) would also delay the world camera's hold-gap timing and dull roll's
-feel, since that tau is shared. Instead `GetNodeContribution`'s Bodycam-facing yaw/pitch gets
+noise into visible position jitter. The raw offset is built from unfiltered angle deltas
+(`s_unwrappedYaw/Pitch`), not from `velocitySmoothingTau`'s smoothed velocity (which only feeds
+roll and the stiffness-velocity signal), so smoothing it at the source would also delay the world
+camera's hold gap. Instead `GetNodeContribution`'s Bodycam-facing yaw/pitch gets
 its own critically-damped spring (`viewmodelSmoothingK`) — a 2nd-order filter attenuates
 high-frequency noise more steeply per unit of delay than the shared 1-pole EMA, with no effect
 on the world camera.
@@ -180,14 +182,15 @@ Both `s_adsFade` and `s_bodycamBlendWeight` use a critically-damped spring towar
 target, independent of the main lag spring's own (weight/fatigue-scaled, variable) stiffness —
 an instant step would make the ADS transition speed depend on whatever the main spring
 happened to be tuned to. The dedicated spring guarantees the same ~0.35s settle regardless of
-build. (`LeanPositioning` uses the identical pattern, `kAdsFadeSpringK = 180.f`.)
+build. (`LeanPositioning` uses the identical pattern with its own `kAdsFadeSpringK`, default 50.)
 
 ### Why Bodycam uses Agility, Conventional uses Strength
 
 Bodycam moves the real world camera on a simulated handheld-rig delay, reading as a dexterity
 trait, so its SPECIAL scaling substitutes Agility for Strength; Conventional's illusion-only
-lag keeps using Strength. Every other driver is identical between modes except combat
-pressure's shape (below).
+lag keeps using Strength. Bodycam's armor term also reads TOTAL armor weight
+(`GetTotalArmorWeightLerp`) where Conventional reads arm-armor weight. Every other driver is
+identical between modes except combat pressure's shape (below).
 
 ### Why combat pressure flips sign between modes
 
@@ -205,7 +208,7 @@ be the correct stiffness at `velocityStiffnessRefSpeed`, and slower input is wha
 "baseline is a normal turn, sluggish below it" rather than "baseline is a slow turn, snappier
 above it" (the latter would make ordinary play feel undertuned).
 
-`GetStiffnessScale` computes `velocityLerp = InverseLerp(0, velocityStiffnessRefSpeed,
+`GetBodycamStiffnessScale` computes `velocityLerp = InverseLerp(0, velocityStiffnessRefSpeed,
 s_velMagSmoothed)` (a dedicated filtered signal — see below), reshapes it with
 `pow(velocityLerp, stiffVelocityCurveExp)`, and lerps between `velocityStiffnessFloor` and `1.0` —
 not the `LinearPenaltyKMult` shape every other stiffness driver uses, since that shape's hard
@@ -254,7 +257,7 @@ opposite directions and can't share one tau.
 (`kHoldAttackTau`). `velocityStiffnessAttackTau` (`0.03f`, fast) applies while speed is rising;
 `velocityStiffnessReleaseTau` (`0.15f`, slow) while it's falling, so noise/deceleration can't yank
 `K` down abruptly mid-integration. Updated once per `Tick()` in the Bodycam branch before
-`GetStiffnessScale` reads it.
+`GetBodycamStiffnessScale` reads it.
 
 ### Sign conventions
 
@@ -273,7 +276,7 @@ specific to this conversion, beyond the standard pattern:
 
 - **Mode is now a `Kind::kSwitch` widget** (`kUseBodycamMode`, two side-by-side buttons —
   "Conventional"/"Bodycam-style" — rather than a bool checkbox), and `kBodycamInADS` is a
-  regular toggle graying out `kUseBodycamMode` from the reverse constraint (the switch stays
+  regular toggle grayed out BY `kUseBodycamMode` (the switch itself is never grayed, so it stays
   meaningful even with ADS-blend armed). Conventional-group entries use
   `.isEnabled = [] { return !kUseBodycamMode.value; }`; Bodycam-group entries use
   `.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; }`; `kBodycamInADS`
@@ -293,19 +296,21 @@ specific to this conversion, beyond the standard pattern:
   toggle) in all four Scaling groups (Conventional Magnitude/Stiffness, Bodycam
   Magnitude/Stiffness), matching the isolation-pool pattern used elsewhere in this project
   (`ComputeConvMagInputs`/`ComputeConvStiffInputs`/`ComputeBodyMagInputs`/`ComputeBodyStiffInputs`
-  in `LookInertia.cpp`).
+  in `LookInertia.cpp`). Despite the shared name, Bodycam's `ArmArmorWeightPenaltyFrac` is fed
+  total armor weight (`GetTotalArmorWeightLerp`), not arm-armor weight.
 - **`kBodycamRotGainDeg` is dead code, left in deliberately.** Bodycam derives its rotation
   target from the input-delay hold-gap (see "Why the pos/neg hold-envelope split" above), not
   from rotGain×velocity — this tunable (ported from the old `Params::rotGain` field, itself
   unused in the Bodycam `Tick()` branch) is carried through as a declared-but-unread tunable
   rather than silently dropped or silently wired in without confirming intent first.
-- Safety-clamp `hardMin`/`hardMax` applied per the audit methodology in
-  `## TunableRegistry`'s "Slider range vs. safety clamp" entry: `hardMin=0` on all spring K/
-  damping/velocity-curve-exponent fields and on `MaxAngle`/`MaxRollAngle` clamp-bound fields;
-  `hardMin=0.01` on tau/denominator fields; fracs consumed through `LinearPenaltyKMult` left
+- Safety-clamp `hardMin`/`hardMax` applied per the audit methodology in `## TunableRegistry`'s
+  "Slider range vs. safety clamp" entry: `hardMin=0` on all spring K/ damping fields and on
+  `MaxAngle`/`MaxRollAngle` clamp-bound fields; `hardMin=0.01` on the `VelocityStiffnessRefSpeed`
+  denominator. The tau fields and `StiffVelocityCurveExp` carry no `hardMin` — `Tick()` guards them
+  inline (`max(tau, 0.001f)`, `max(exp, 0.01f)`); fracs consumed through `LinearPenaltyKMult` left
   unbounded, fracs consumed through the raw unguarded `(1 - frac*x)`/`(1 + frac*x)` shapes get
-  `hardMax=1`/`hardMin=-1` respectively (checked per tunable against the actual `.cpp` formula,
-  not by name).
+  `hardMax=1`/`hardMin=-1` respectively (checked per tunable against the actual `.cpp` formula, not
+  by name).
 
 ---
 
@@ -400,9 +405,10 @@ from is the source of truth for ranges and defaults.
 
 ## FatigueOscillator (`src/FatigueOscillator.h`, `src/FatigueOscillator.cpp`)
 
-Idle-sway oscillator: a two-frequency Lissajous curve (see `FatigueOscillator.h`'s comment on
-`GetCurrentRollVelocity`) whose speed and amplitude are driven by AP/stability, movement, stance,
-weight/arm condition, combat pressure, power armor, and Sniper perk rank.
+Idle-sway oscillator: three independent roll/pitch/yaw oscillators, each with its own frequency,
+breathing cycle and phase (see "Third independent oscillator" below), whose speed and amplitude are
+driven by AP/stability, movement, stance, weight/arm condition, combat pressure, power armor, and
+Sniper perk rank.
 
 ### `kBlendInSpeed` resolves a draw/switch pop-in, NOT an ADS↔hipfire snap
 
@@ -420,7 +426,7 @@ override starts/stops) — it prevents the idle sway from popping to full amplit
 weapon comes up, not anything to do with entering or leaving ADS. `s_blendFactor` stays pinned at
 `1.0f` through every subsequent ADS↔hipfire transition for the rest of that weapon's draw session;
 whatever amplitude difference IS visible between ADS and hipfire comes from the OTHER multipliers
-in `Tick()`'s amplitude formula (`FatigueSystem::GetStabilityFactor()`, `speedPenalty`,
+in `Tick()`'s amplitude formula (`FatigueSystem::GetAPRatio()`-driven `swayFactor`, `speedPenalty`,
 `stanceMult`, etc. — several of these do respond to ADS-driven state changes elsewhere), not from
 `s_blendFactor`/`kBlendInSpeed` at all. Confirmed 2026-09-19 by tracing every call site of
 `FatigueOscillator::Reset()` — resolves the speculative "Known gaps" entry this file used to carry
@@ -429,14 +435,14 @@ historical note worth preserving as a gap).
 
 ### TunableRegistry conversion (2026-09-19)
 
-Converted onto `TunableRegistry::GAHTunable<T>` per [[project_tunable_registry_conversion]] —
-Core (oscillator shape/speed: `kFreqPrimary`/`kFreqSecond`/`kBreathSpeedCalm`/
+Converted onto `TunableRegistry::GAHTunable<T>` per [[project_tunable_registry_conversion]] — Core
+(oscillator shape/speed: `kFreqRoll`/`kFreqPitch`/`kFreqYaw` (originally
+`kFreqPrimary`/`kFreqSecond`)/`kBreathSpeedCalm`/
 `kBreathSpeedExhausted`/`kMaxSwayRollDeg`/`PitchDeg`/`YawDeg`/`kSwayFloor`/`kBlendInSpeed`) and
 Scaling (8 bonus/penalty fractions plus 3 mutually-exclusive Sniper perk rank fractions, each with
-its own simulate toggle). `kPhaseOffset` (pi/2, the fixed phase gap between the two Lissajous
-axes) was deliberately left as a plain `inline constexpr float`, per explicit user instruction —
-converting it to a tunable would let the figure-8 collapse into a line/circle at non-pi/2 values,
-which is never wanted.
+its own simulate toggle). `kPhaseOffset` (pi/2, the fixed roll/yaw phase gap of the original
+two-frequency Lissajous) was deliberately left a plain `inline constexpr float` at the time, per
+explicit user instruction; it was deleted entirely in the 2026-09-19 three-oscillator fix below.
 
 **Core's simulate toggles are a mutually-EXCLUSIVE pair, not a mirrored-equal pair like
 CrouchLower's Normal/Fast.** `kSimCalmState`/`kSimExhaustedState` force `apRatio` (which drives
@@ -566,16 +572,17 @@ input — pitch was already fully independent via its own random-seeded cycle, s
 nothing observable there).
 
 **Renamed the frequency tunables to per-axis names** (`kFreqPrimary`/`kFreqSecond` →
-`kFreqRoll`/`kFreqPitch`, defaults unchanged at 0.52/0.31; new `kFreqYaw` defaults to 0.40, range
-0.01–2.00 matching the other two) per explicit user choice over keeping `kFreqPrimary`/
-`kFreqSecond`/adding a `kFreqTertiary` — clearer long-term, at the cost of resetting any
-already-tuned INI values for the renamed keys (acceptable this early in the feature's testing).
-`DebugData`'s `breathingCycle1/2`/`effectivePhase1/2`/`freq1/2` fields were renamed to
+`kFreqRoll`/`kFreqPitch`, defaults unchanged at 0.52/0.31 at the time; new `kFreqYaw` defaulted to
+0.40, range 0.01–2.00 matching the other two; shipped defaults are now 0.50/0.35/0.35 after the
+in-game retune) per explicit user choice over keeping `kFreqPrimary`/ `kFreqSecond`/adding a
+`kFreqTertiary` — clearer long-term, at the cost of resetting any already-tuned INI values for the
+renamed keys (acceptable this early in the feature's testing). `DebugData`'s
+`breathingCycle1/2`/`effectivePhase1/2`/`freq1/2` fields were renamed to
 `rollCycle`/`pitchCycle`/`yawCycle`, `rollPhase`/`pitchPhase`/`yawPhase`,
-`freqRoll`/`freqPitch`/`freqYaw` to match, and `DebugOverlay.cpp`'s two-wave "Horiz/Vert Wave"
-plot + "Freq 1/2"/"Cycle 1/2" readouts became three: "Roll/Pitch/Yaw Wave" plus matching readouts
-— the debug overlay now visualizes what was previously invisible (roll's own independent
-waveform was never plotted at all before).
+`freqRoll`/`freqPitch`/`freqYaw` to match, and `DebugOverlay.cpp`'s two-wave "Horiz/Vert Wave" plot
++ "Freq 1/2"/"Cycle 1/2" readouts became three: "Roll/Pitch/Yaw Wave" plus matching readouts — the
+debug overlay now visualizes what was previously invisible (roll's own independent waveform was
+never plotted at all before).
 
 ---
 
@@ -598,12 +605,15 @@ They're the safety net: if a vendored RE primitive (`hkArray`, `hkRefPtr`,
 instead of silently corrupting memory. Treat any failure here as a broken layout assumption,
 not a bug to route around.
 
-### Disputed offset warning
+### `localTime` offset (0x140)
 
 The only write lever this file provides is `hkbClipGenerator::playbackSpeed` (offset 0xB0,
-asserted). `localTime`'s offset is inconsistently reported as 0x128 vs 0x140 across sources, so
-`GetLocalTimeRaw_0x128`/`_0x140` exist only as diagnostics, never for control — `ClipSpeed`
-integrates its own clip clock instead.
+asserted). `localTime`'s offset was inconsistently reported as 0x128 vs 0x140 across sources and
+can't be `static_assert`ed (no field declared). `ClipSpeed` reads 0x140 for control: tracked-clip
+progress (`localTime / duration`) drives the `playbackSpeed` curve and end-of-clip detection, and
+`IsFreshClipActivation` gates on it. 0x140 is confirmed by in-game behavior — draw/sheathe speed
+curves and chamber dips track the animation correctly, which a wrong offset would break. The unused
+0x128 reader was removed.
 
 ### `BSAnimationGraphManager`
 
@@ -625,15 +635,19 @@ block/neutralize/inject input events for other features (`ProximityLower`, `Rais
 
 ### `IsADSButtonHeld` — why it's decoupled from anim-graph events
 
-Reads the raw `SecondaryAttack` input value directly every frame, independent of the animation
+Reads the raw `SecondaryAttack` event value from each frame's input queue (keeping the last
+reading on frames with no such event), independent of the animation
 graph's `sightedState` events — those are unreliable mid-reload (see `ReloadADSHold`) and don't
 fire at all for toggle-aim mods that synthesize a held input rather than a discrete event. A
-raw per-frame read covers both cases uniformly.
+raw per-frame read covers both cases uniformly. While Hold Aim is engaged the debounce input is
+`raw || holdAimEngaged`, but Hold Aim is never written into the raw reading itself: its synthetic
+release frames are spliced after this read, so a raw value forced to held used to stay stuck after
+Hold Aim ended until a real `SecondaryAttack` event arrived.
 
 ### Release debounce (`kAdsReleaseDebounceFrames`)
 
-Re-engaging (raw input goes nonzero) is applied immediately. Releasing requires 4 consecutive
-zero readings before flipping to "not held," filtering a single-frame zeroing glitch seen
+Re-engaging (raw input goes nonzero) is applied immediately. Releasing requires the raw reading to
+stay zero for 4 consecutive frames before flipping to "not held," filtering a single-frame zeroing glitch seen
 during reload animations (possibly vanilla or another system momentarily zeroing the control)
 without adding perceptible latency to a genuine release.
 
@@ -730,11 +744,12 @@ on PRESS (`value=1.0`), Sneak on RELEASE (`value=0.0`). `FillSyntheticJumpEvent`
 `HookedPerformInputProcessing` the same one-atomic-flag-consumed-per-frame way. See
 `ARCHITECTURE.md#FatigueSystem` for the calling button's own design.
 
-### One synthetic event per frame
+### Synthetic event ordering (one release slot per frame)
 
-Only one splice slot is used per frame across the whole input-hook function, so synthetic events
-never chain. Hold Crouch (a one-shot toggle tap) is very unlikely to collide with the others in the
-same frame, so no extra priority logic exists beyond the existing ordering.
+Only the synthetic *release* slot is single per frame (WaterRaise cancel or hold-restore). Every
+other injection prepends onto the current queue head, so several synthetic events can chain in one
+frame: the reload-resume press links to that release, then Hold Aim, Sneak, Jump, Fire and
+ReadyWeapon each stack on top, in that order. No priority logic exists beyond this ordering.
 
 ---
 
@@ -794,7 +809,8 @@ way — don't trust those three names if retuning the mask.
 ### `kLayerWater`/`kLayerTerrain`
 
 Bits 11 and 13, obtained directly from FO4Edit and verified in-game — used by
-`WaterRaise`/`ProximityLower`'s ground/water raycast suppression.
+`ProximityLower`'s ground/water raycast suppression (`WaterRaise` reads water height from
+`WetShiver` instead of raycasting).
 
 ---
 
@@ -871,8 +887,9 @@ correction from an earlier Combo-based version) instead of an int slider.
 
 ### `setNumeric` clamps to `[min, max]` — a real incident, not defensive paranoia
 
-`GAHTunable<T>`'s `setNumeric` closure clamps `v` to the tunable's own `min`/`max` (stored as
-`m_min`/`m_max` members specifically for this) before assigning `value`, for float/int kinds.
+`GAHTunable<T>`'s `setNumeric` closure clamps `v` to the tunable's own `hardMin`/`hardMax` (stored
+as `m_hardMin`/`m_hardMax`; originally the slider `min`/`max` — see "Slider range vs. safety
+clamp" below) before assigning `value`, for float/int kinds.
 **Confirmed real incident**, not a hypothetical: ImGui's `SliderFloat`/`SliderInt` let a
 Ctrl+Click/typed value go outside the declared `[min, max]` by default —
 `ImGuiSliderFlags_AlwaysClamp` exists specifically because that's opt-in, not the default. An
@@ -881,7 +898,8 @@ with it — a user got an out-of-range value into an ADS Transitions Scaling fra
 toggling its simulate toggle fed that value into a *live* spring K-scale computation, producing a
 persistent, restart-only rendering corruption (the corrupted value never on its own; nothing else
 in the pipeline re-validates it once it's in the registry). `ImGuiSliderFlags_AlwaysClamp` was
-also added to `F4SEMenuFrameworkIntegration.cpp`'s slider calls so the widget's own displayed
+also added (since removed — see "Slider range vs. safety clamp" below) to
+`F4SEMenuFrameworkIntegration.cpp`'s slider calls so the widget's own displayed
 value can't visually go out of range either — but the clamp belongs in `GAHTunable::setNumeric`
 as the actual safety net, since it protects every caller (the adapter, `Registry::Load()` parsing
 a hand-edited or corrupted INI value, and any future adapter) with one fix, regardless of whether
@@ -891,10 +909,10 @@ that particular widget implementation clamps on its own.
 
 `GAHTunable<T>` implicitly converts to `T`, reading `.value`. This is the entire reason a future
 per-feature-header migration is low-friction: turning `inline constexpr float kFoo = 1.0f;` into
-`inline TunableRegistry::GAHTunable<float> kFoo{"Feature", "Foo", "Foo", "...", 1.0f, min, max};`
-requires no other change anywhere that already reads `kFoo` as a plain `float` — every call site
-in that feature's `.cpp` keeps compiling unchanged. Do not remove this operator even though
-every feature page relies on it.
+`inline TunableRegistry::GAHTunable<float> kFoo{{.section = "Feature", .key = "Foo", ...,
+.defaultValue = 1.0f}};` requires no other change anywhere that already reads `kFoo` as a plain
+`float` — every call site in that feature's `.cpp` keeps compiling unchanged. Do not remove this
+operator even though every feature page relies on it.
 
 ### Page-level status — `Registry::SetPageStatus`/`GetPageStatus`
 
@@ -916,15 +934,18 @@ own "config beside the plugin" convention — resolved via `GetModuleHandleExA` 
 static's address, the same same-DLL trick F4SE Menu Framework's own header uses to find its
 consumer's module name). INI section = `Entry::section` (the tunable's category), key =
 `Entry::key` (a stable id, deliberately kept separate from the display `label` so relabeling a
-setting in the UI later can't silently orphan a saved value).
+setting in the UI later can't silently orphan a saved value). A `kSwitch` (Look Inertia's Mode) is
+persisted as `"1"`/`"0"`, the same as a `kBool`; before that case was added it was skipped on load
+and saved as an empty value, so it reset every session.
 
-`Registry::Load()` runs once, at the start of `F4SEPlugin_Load` — safe immediately, since every
+`Registry::Load()` runs once, at the end of `F4SEPlugin_Load` — safe there, since every
 `GAHTunable` has already self-registered via static initialization by the time any exported
-plugin function is called. `Registry::Save()` is **not** called every frame or on every widget
+plugin function is called. Load goes through `setNumeric`, so every `onChanged` fires here, before
+any feature's `Install()`. `Registry::Save()` is **not** called every frame or on every widget
 edit; it's wired to F4SE Menu Framework's own menu-close lifecycle event instead — matching
 `fo4test`'s own "save on menu close" convention.
 
-`Entry::transient` (set via `GAHTunable`'s trailing `a_transient` constructor argument) opts a
+`Entry::transient` (set via `TunableSpec<T>::transient`) opts a
 tunable out of `Load()`/`Save()` entirely — for simulate/debug toggles ("simulate max flinch
 angle"), which are testing aids, not real preferences: they always start at their `GAHTunable`
 default every session, on purpose, so one left on can't silently carry into a later play session.
@@ -949,7 +970,7 @@ silently doesn't register, so a missing row means a missing include.
 
 `IniPath()` resolves the module from the address of a local static inside this translation unit, so
 it always yields GunsAreHeavy's own image regardless of load order or the process working directory
-(MO2 launches with a CWD other than the game root). `Registry::Load()` runs at the start of
+(MO2 launches with a CWD other than the game root). `Registry::Load()` runs at the end of
 `F4SEPlugin_Load`; every tunable is an `inline` static, and static initialization finishes before any
 exported function runs, so every entry is registered to receive its saved value.
 
@@ -1128,7 +1149,7 @@ only if this becomes a real problem once real per-feature tunables exist.
 the registry shipped. Set on the "Left" `GAHTunable<float>` (via `TunableSpec<float>::pairedFloatKey`),
 naming its "Right" sibling's `.key` — mirrors the existing `pairedModifierKey` idiom exactly
 (`RenderPage` hides the named sibling from its own row the same way it hides a `kModifier` folded
-into a `kKey`'s combo button). Unlike `pairedModifierKey`, this is meaningful for a plain
+into a `kKey`'s capture button). Unlike `pairedModifierKey`, this is meaningful for a plain
 `kFloat`↔`kFloat` pairing, not a `kKey`↔`kModifier` one, so it's a genuinely separate field rather
 than reuse — see `F4SEMenuFrameworkIntegration.cpp`'s `RenderFloatPairEntry`.
 
@@ -1191,6 +1212,11 @@ there — `F4SEMenuFrameworkIntegration` needs one hand-written one-line wrapper
 added when that page is added. This is a real, permanent limitation of that framework's API, not
 something to try to engineer around.
 
+A `kBool` whose `key` is `"Enabled"` is its page's master switch: while it's off, `RenderPage` grays
+out every other entry on that page (composing with each entry's own `isEnabled`). Every widget's
+ImGui ID is its translated label plus `"##"+key`, since identical labels across groups would
+otherwise collide and the second widget would stop responding.
+
 ### Localization
 
 Every user-facing string in `F4SEMenuFrameworkIntegration.cpp` is routed through a local `Tr()`
@@ -1216,26 +1242,27 @@ across languages.
 Confirmed via MagnaScopes' own `RenderPopout`/`ImGuiImpl.cpp`: `AddWindow`'s callback draws its
 own `ImGui::Begin`/`End` — the framework does not wrap it — and the window is shown/hidden by
 writing to the `WindowInterface*` it returns (`window->IsOpen`), not by any framework-side open
-call. Each page gets its own `WindowInterface*` (`s_demoWindow`, `s_adrenalineJitterWindow`, …,
-one static pointer + one `AddWindow` call per page — same per-page-boilerplate reason as above)
-whose popout content is just `RenderPage(page)` again, reused verbatim; a checkbox
-("Open in popout window") at the top of that page's normal in-menu content toggles it.
+call. All pages share ONE `WindowInterface*` (`s_popoutWindow`, one `AddWindow` call — see the
+freeze investigation below for why per-page windows were dropped). `s_popoutActiveSection` names the
+page it currently shows, and `RenderSharedPopout` just calls `RenderPage(section)` again, reused
+verbatim. A checkbox ("Open in popout window", `RenderOpenPopoutToggle`) at the top of each page's
+normal in-menu content hands the shared window to that page.
 
 **Closing the main panel + taking over mouse input** (confirmed against MagnaScopes'
-`ApplyPopoutInputCapture`/`OnFrameworkEvent`/`RenderMenu`, not guessed): no custom WndProc or
-cursor-clip code is needed — `WindowInterface::BlockUserInput` is the *same* flag the framework
-itself checks to decide whether a window owns game input, so toggling it at runtime is enough.
-The sequence:
+`ApplyPopoutInputCapture`/`OnFrameworkEvent`/`RenderMenu`, not guessed; here
+`ApplyPopoutInputCaptureAll`): no custom WndProc or cursor-clip code is needed —
+`WindowInterface::BlockUserInput` is the *same* flag the framework itself checks to decide whether a
+window owns game input, so toggling it at runtime is enough. The sequence:
 1. Opening a popout calls `F4SEMenuFramework::CloseMenu()` (closes the main panel) but leaves
    `BlockUserInput = false` for the moment — the framework's own "close every blocking window"
    sweep, which runs as part of that close, would otherwise treat a `BlockUserInput = true` popout
    as something it must *also* close.
 2. `OnMenuEvent`'s `kOpenMenu`/`kCloseMenu` branches track `s_frameworkMenuOpen` and call
-   `ApplyPopoutInputCaptureAll()` on every transition, which sets each open popout's
+   `ApplyPopoutInputCaptureAll()` on every transition, which sets the shared popout's
    `BlockUserInput = IsOpen && s_captureMouseOutsidePanel && !s_frameworkMenuOpen` — so capture
    only actually arms once the main panel has genuinely finished closing.
 3. `s_captureMouseOutsidePanel` is a shared, unpersisted opt-in (mirrors MagnaScopes exactly, not
-   saved to `GunsAreHeavy.ini` either) surfaced as a checkbox inside every popout, for a user who
+   saved to `GunsAreHeavy.ini` either) surfaced as a checkbox inside the popout, for a user who
    wants a passive/click-through popout instead of one that takes over the mouse.
 
 ### Intermittent popout freeze — investigation history (2026-09-18 through 2026-09-21)
@@ -1535,7 +1562,7 @@ all five of its sites — the single dial for how often any of these fidgets act
 of how easy/hard each site's own `kFidgetSettleSpeedThreshold` is to cross. A failed roll still
 consumes the edge (the state disarms either way) so it doesn't re-roll every frame until speed rises
 back above the threshold. `UpdateLowerRaiseFidget`'s three sites do not roll this — see that
-function's own doc comment for why (a functional transition cue, not a decorative fidget).
+function's own role: a functional transition cue, not a decorative fidget.
 
 ---
 
@@ -1552,13 +1579,15 @@ values (ProcRecoil's bonus stat is Strength, Flinch's is Perception; fatigue pen
 0.30; power-armor bonus 0.30 vs 0.20) — these two formulas are similar in shape only, not
 identical.
 
-**Sway/RNG mix** (`kSwayInfluence`/`kRecoilVariance`, always sum to 1.0): sway and a random draw each
-contribute a unit DIRECTION only; the two are weighted, blended and renormalised, so the kick
-magnitude is constant for any mix. Sway's own amplitude is never used — an earlier version scaled the
-kick by the raw sway velocity, so higher Sway Influence shrank the recoil and low AP (large sway)
-inflated it, double-counting fatigue. Fatigue now affects recoil only through its own Procedural Recoil
-terms. No sway (zero velocity) or exact cancellation falls back to the random direction. Note the
-per-axis average is lower than the old formula's `max * U[-1,1]` peaks.
+**Sway/RNG mix** (`kSwayInfluence`/`kRecoilVariance`, always sum to 1.0): sway and a random draw
+each contribute a unit DIRECTION only; the two are weighted, blended and renormalised, so the kick
+magnitude is independent of the mix (the blended direction is unit length; yaw/pitch then scale by
+`kMaxKickYaw`/`kMaxKickPitch`, so size still varies with direction). Sway's own amplitude is never
+used — an earlier version scaled the kick by the raw sway velocity, so higher Sway Influence shrank
+the recoil and low AP (large sway) inflated it, double-counting fatigue. Fatigue now affects recoil
+only through its own Procedural Recoil terms. No sway (zero velocity) or exact cancellation falls
+back to the random direction. Note the per-axis average is lower than the old formula's `max *
+U[-1,1]` peaks.
 
 **Semi-auto flat scale** (`kSemiAutoRecoilScale`): a flat multiplier rather than blended
 against a live driver like every other `_PenaltyFrac`/`_BonusFrac` constant, since semi-auto
@@ -1566,8 +1595,8 @@ recoil isn't meant to respond to accumulation state.
 
 ### Weapon/arm-armor weight + Strength relocated from SharedTuning (2026-09-19)
 
-`kWeaponWeightRecoilPenaltyFrac`/`kArmArmorWeightRecoilPenaltyFrac`/`kStrRecoilBonusFrac` used to
-be `SharedTuning::kImpulseWeaponPenaltyFrac_Heavy`/`kImpulseArmorPenaltyFrac_Heavy`/
+`kWeaponWeightRecoilPenaltyFrac`/`kArmArmorWeightRecoilPenaltyFrac`/`kStrRecoilBonusFrac` used to be
+`SharedTuning::kImpulseWeaponPenaltyFrac_Heavy`/`kImpulseArmorPenaltyFrac_Heavy`/
 `kStrImpulseBonusFrac_Max`, consumed indirectly through two "provider" functions —
 `WeightScaling::GetImpulseScale()` (which itself called `SpecialScaling::GetInertiaImpulseMult()`
 for the Strength component). `SharedTuning.h`'s own charter requires a constant there to be
@@ -1577,14 +1606,14 @@ being listed in `SharedTuning.h`'s comment, and `InertiaUpdate::ApplyImpulse()`'
 branch (which would have called it) was unreachable dead code: every real call site
 (`kRecoil_*`/`kFlinch_*`/`kExplosion_*`) was explicitly excluded from that branch, and no other
 `SpringType` is ever passed to `ApplyImpulse`. Relocated the three constants here as ProcRecoil's
-own local constants, computed directly in `Fire()` the same way every sibling term in this section
-already is (a local frac applied to a raw lerp read at the point of use — no shared provider), and
-deleted `WeightScaling::GetImpulseScale()`/`ComputeImpulseScale()` and
+own local constants, computed directly in `Fire()` (now the shared `ApplyShot()`) the same way every
+sibling term in this section already is (a local frac applied to a raw lerp read at the point of use
+— no shared provider), and deleted `WeightScaling::GetImpulseScale()`/`ComputeImpulseScale()` and
 `SpecialScaling::GetInertiaImpulseMult()` entirely (zero remaining callers) along with the now-dead
 `ApplyImpulse` auto-scale branch. `DebugData::strRecoilMult` was added (the Strength-only
 sub-component) so the SPECIAL overlay's curve-grid row — previously mislabeled "Impulse Kick
-Magnitude (Recoil/Explosion/Jitter)" despite Explosion/Jitter never actually being consumers —
-could keep showing an isolated Strength breakdown; it's now correctly labeled "Recoil Impulse Kick
+Magnitude (Recoil/Explosion/Jitter)" despite Explosion/Jitter never actually being consumers — could
+keep showing an isolated Strength breakdown; it's now correctly labeled "Recoil Impulse Kick
 Magnitude" only.
 
 Translation (`kRecoil_Trans`) only fires on fully-automatic weapons — semi-auto gets rotation
@@ -1609,7 +1638,7 @@ Spring Stiffness Scaling / Recoil Accumulation. Notable decisions:
 - **`kWeaponWeightCurveExp` lives in Spring Stiffness Scaling**, not Impulse Scaling: only the
   stiffness term ever used it; the impulse weight term is linear. Applying it to the impulse too
   would change shipped feel.
-- **New `kRecoil_ArmArmorWeightPenaltyFrac`** (default 0.40) replaces the hardcoded
+- **New `kRecoil_ArmArmorWeightPenaltyFrac`** (default 0.40 when added, retuned to 0.10) replaces the hardcoded
   `Lerp(1.0f, 0.6f, armLerp)` in the stiffness product — same behavior at the default.
 - **Accumulation is clamped to [0,1] both ways** before `pow(accum, curveExp)`: a bonus frac above
   1.0 would otherwise drive the rise negative and `pow` of a negative base is NaN. This is why those
@@ -1655,13 +1684,15 @@ Wall). Notable decisions:
   `FatigueOscillator` forces `apRatio = 0` (same as Exhausted); Jitter → `AdrenalineJitter` treats it as
   `kSimMaxJitter`; Flinch → `Flinch::Tick` fires a max ballistic flinch every 2 s, cycling the 8
   directions; Shiver → `WetShiver::GetShiverAmp01` returns 1.0 (bypassing wetness, enable switch and
-  Aquaboy/Aquagirl) — the only Shiver preview until Wet Shiver gets its own page. Only one brace type
+  Aquaboy/Aquagirl) — the only Shiver preview until Wet Shiver gets its own page (since changed: it
+  has one, with `kSimMaxShiver`). Only one brace type
   can be simulated at a time: turning any toggle on (Core or channel) clears every sim of a different
   type, via a table of all toggles (`SimGroups`) and direct `.value` writes.
 - **`kEnabled` off now zeros the buffs.** `Tick()` used to return early and freeze whatever buff was
   last blended in, despite the header claiming every channel read back 0.
-- **The "no hit" sentinel is runtime.** It is the largest probe range (`NoHitDist()`), which can no
-  longer be a `constexpr` once the ranges are sliders.
+- **The slots' reset distance is runtime.** `NoHitDist()` (the largest probe range) seeds each slot's
+  `dist` on `Reset()`/`SetADS()`; it can no longer be a `constexpr` once the ranges are sliders.
+  Hit/miss tests still compare against the constant `RaycastUtils::kNoHit`.
 - **Safety clamps by consumer trace.** The four ray lengths and `kLedgeHeightOffset` (also the down
   ray's length) have `hardMin = 1` — a zero-length raycast is degenerate. `kBuffBlendSpeed` has
   `hardMin = 0` (a negative rate makes the first-order blend diverge). The buffs have no `hardMax`:
@@ -1722,23 +1753,25 @@ One Core group: three duration/window sliders and two Simulate buttons (Fire Sup
 - **`kReversalSuppressDuration` is shared with crouch-start suppression** (the real code already
   reused it); the tooltip says so rather than adding a separate tunable.
 - **Simulate buttons start the same timers the real triggers do** (`TriggerFastRaise`,
-  `SimulateCrouchRaise`), each grayed out unless a simulation that actually READS that timer is on in
-  another tab: Fire Suppression → Proximity-based Lowering's Wall/NPC Proximity (ProximityLower reads
-  only the fire timer) or Pitch Leveling's Max Upward/Downward Leveling; Crouch Raise → Pitch Leveling's
-  leveling sims only. CrouchLower's own simulation is deliberately NOT a requisite: it bypasses every
-  suppression gate, so neither button would visibly do anything with it. Audit of every timer reader
-  (2026-11-07): `SpeedLower` reads `IsSuppressed()` AND `IsFastRaiseTriggered()` (fire, reversal and
-  crouch timers); `RelaxedLower` reads only `IsFireSuppressActive()` (it resets its pose);
-  `InstabilityLayer` reads the fire timer only as a gate on its world-camera weighting
-  (`fireGated`), which matters only while one of its animation gates is open — indirect, deliberately
-  not a requisite. Both unconverted readers were wired up front with a **provisional** simulate toggle
-  each, declared on a not-yet-converted header (the rest of those headers is still `constexpr`; the
-  toggles have no menu page until those features are converted, and their final label/placement is
-  settled by their own templates):
-  `SpeedLower::kSimSpeedLowering` (now converted — see that section) forces the speed factor to 1.0 in `Tick()` (still subject to
-  suppression, so all three timers are visible) and gates both buttons;
-  `RelaxedLower::kSimToggleLowering` (now converted — see that section) calls the real `Toggle()` (same WaterRaise guard as the hotkey
-  path), ends itself in `Tick()` when a gate clears the lowering, and gates Fire Suppression only.
+  `SimulateCrouchRaise`), each grayed out unless a simulation that actually READS that timer is on
+  in another tab: Fire Suppression → Proximity-based Lowering's Wall/NPC Proximity (ProximityLower
+  reads only the fire timer) or Pitch Leveling's Max Upward/Downward Leveling; Crouch Raise → Pitch
+  Leveling's leveling sims or Speed-based Lowering's; Fire Suppression also accepts every Crouch
+  Raise requisite plus Button-Toggled Lowering's (see below). CrouchLower's own simulation is
+  deliberately NOT a requisite: it bypasses every suppression gate, so neither button would visibly
+  do anything with it. Audit of every timer reader (2026-11-07): `SpeedLower` reads `IsSuppressed()`
+  AND `IsFastRaiseTriggered()` (fire, reversal and crouch timers); `RelaxedLower` reads only
+  `IsFireSuppressActive()` (it resets its pose); `InstabilityLayer` reads the fire timer only as a
+  gate on its world-camera weighting (`fireGated`), which matters only while one of its animation
+  gates is open — indirect, deliberately not a requisite. Both unconverted readers were wired up
+  front with a **provisional** simulate toggle each, declared on a not-yet-converted header (the
+  rest of those headers is still `constexpr`; the toggles have no menu page until those features are
+  converted, and their final label/placement is settled by their own templates):
+  `SpeedLower::kSimSpeedLowering` (now converted — see that section) forces the speed factor to 1.0
+  in `Tick()` (still subject to suppression, so all three timers are visible) and gates both
+  buttons; `RelaxedLower::kSimToggleLowering` (now converted — see that section) calls the real
+  `Toggle()` (same WaterRaise guard as the hotkey path), ends itself in `Tick()` when a gate clears
+  the lowering, and gates Fire Suppression only.
 - **No Simulate Movement Reversal button** (removed on request): configuring happens while stationary,
   and counterstrafing with the menu closed is trivial, so `kReversalSuppressDuration` carries an
   info Notice saying so instead.
@@ -1760,15 +1793,16 @@ Two independent oscillator-amplitude contributions sum into one shared 3-axis ji
 oscillator: an adrenaline-rank-driven contribution (`adrenAmp`, requires
 `AdrenalineRedone.esp` and rank > 0) and a `WetShiver`-driven wet/cold contribution
 (`shiverAmp`, always independent of adrenaline). Both read the same driver values once per tick
-(`weaponLerp`, `armLerp`, `percLerp`, `armCond`, `combatPressure`) but apply them through
+(`weaponLerp`, `armLerp`, `armCond`, `combatPressure`; `percLerp` feeds `adrenAmp` only) but apply them through
 entirely separate, independently-tunable constant sets — nothing is shared beyond the raw
 driver reads.
 
 `adrenAmp`'s gate (`kEnabled && s_espFound && s_adrenalineAV`) is checked inside the adrenaline
 branch rather than as an early-return, so the shiver contribution keeps running even when
-adrenaline jitter alone is disabled.
+adrenaline jitter alone is disabled. The gate is bypassed by `kSimMaxJitter`, `kSimRank`, or
+ProximityBrace's jitter simulate, so those apply `adrenAmp` even when disabled or the esp is missing.
 
-**The `0.91473` magic constant** (`OnFire()` and `GetDebugData()`, feeding
+**The `0.91473` magic constant** (`OnFire()`, `Tick()` and `GetDebugData()`, feeding
 `MathUtils::InverseLerp(0.0f, 0.91473f, percLerp)`): the value of
 `SpecialScaling::GetPerceptionLerp()`'s own curved output at PER 9, used as the ceiling for
 fire-suppression benefit instead of the raw 1.0 a PER 10 stat would produce — a deliberate
@@ -1778,26 +1812,28 @@ the true stat cap.
 ### `ComputeAdrenAmp`/`ComputeShiverScale`
 
 Both `adrenAmp` and `shiverAmp` are computed once (`ComputeAdrenAmp` here,
-`WetShiver::ComputeShiverScale` there) and called from both `Tick()` and `GetDebugData()`, so
-the two can't drift apart on a future tuning change. `GetDebugData()` calls `ComputeAdrenAmp`
-unconditionally (showing the hypothetical state even while disabled), while `Tick()` only
-applies it when `kEnabled && s_espFound && s_adrenalineAV` all hold. `WetShiver::ComputeShiverScale`
-stays owned by `WetShiver` even though `AdrenalineJitter::Tick()` is its only non-debug caller.
+`WetShiver::ComputeShiverScale` there) and called from both `Tick()` and `GetDebugData()`, so the
+two can't drift apart on a future tuning change. `GetDebugData()` calls `ComputeAdrenAmp`
+unconditionally (showing the hypothetical state even while disabled), while `Tick()` only applies it
+when `kEnabled && s_espFound && s_adrenalineAV` all hold, or a simulate bypass is on.
+`WetShiver::ComputeShiverScale` stays owned by `WetShiver` even though `AdrenalineJitter::Tick()` is
+its only non-debug caller.
 
 ### Menu tunables and simulate toggles (first feature converted to `TunableRegistry`)
 
 All former `inline constexpr` tuning constants are now `TunableRegistry::GAHTunable<T>`, grouped
 "Core" (raw waveform: frequencies, modulation, max angles, peak rank/dropoff, fire-suppression
 timing) and "Scaling" (adrenaline-amplitude bonuses/penalties) under the "Adrenaline Jitter" menu
-page — the template these categories and per-tunable ranges/defaults came from is the source of
-truth, not re-derivable from the code alone. `kAllFreqs[3]`/`kModFreqs[3]` (C-arrays) became three
-separate named tunables each (`kRollFreq`/`kPitchFreq`/`kYawFreq`,
-`kRollModRate`/`kPitchModRate`/`kYawModRate`) per the template's explicit per-axis naming; `Tick()`
-and `GetDebugData()` rebuild a local `float[3]` from them each call instead of indexing a
-`constexpr` array. `kMaxRoll`/`kMaxPitch`/`kMaxYaw` (radians) can no longer be file-scope
-`static constexpr` derived from the now-runtime-mutable `kMaxRollDeg` etc. — they're computed
-fresh via `MathUtils::DegToRad` at the top of both `Tick()` and `GetDebugData()` instead (cheap,
-no caching needed).
+page (since changed: the waveform, max-angle and fire-suppression tunables/sims now sit in a "Shared
+Oscillator" group mirrored on the Wet Shiver page, so edits affect both) — the template these
+categories and per-tunable ranges/defaults came from is the source of truth, not re-derivable from
+the code alone. `kAllFreqs[3]`/`kModFreqs[3]` (C-arrays) became three separate named tunables each
+(`kRollFreq`/`kPitchFreq`/`kYawFreq`, `kRollModRate`/`kPitchModRate`/`kYawModRate`) per the
+template's explicit per-axis naming; `Tick()` and `GetDebugData()` rebuild a local `float[3]` from
+them each call instead of indexing a `constexpr` array. `kMaxRoll`/`kMaxPitch`/`kMaxYaw` (radians)
+can no longer be file-scope `static constexpr` derived from the now-runtime-mutable `kMaxRollDeg`
+etc. — they're computed fresh via `MathUtils::DegToRad` at the top of both `Tick()` and
+`GetDebugData()` instead (cheap, no caching needed).
 
 Three simulate mechanisms, all `transient` (never persisted, always reset to their default each
 session — see ARCHITECTURE.md#TunableRegistry):
@@ -1810,7 +1846,7 @@ session — see ARCHITECTURE.md#TunableRegistry):
   (F4SE Menu Framework's adapter wraps it by hand in `BeginDisabled`/`EndDisabled`). Has no
   visible effect while `kSimMaxJitter` is also on, since
   that forces bell to 1.0 regardless of rank.
-- **`kSimFireSuppress`** (Core) is a `GAHActionButton`, not a tunable — its `invoke` calls
+- **`kSimFireSuppress`** (Shared Oscillator) is a `GAHActionButton`, not a tunable — its `invoke` calls
   `AdrenalineJitter::OnFire()` directly, starting the real suppression timer without an actual
   shot. **Confirmed real incident**: this button originally shipped with `.invoke` unset (a plain
   oversight) — pressing it called a null `std::function<void()>`, throwing `std::bad_function_call`.
@@ -1822,7 +1858,7 @@ session — see ARCHITECTURE.md#TunableRegistry):
   this exact class of bug recurring for a future `GAHActionButton`, the adapter now null-checks
   before invoking (`F4SEMenuFrameworkIntegration`'s button press) instead of trusting every
   declaration to remember `.invoke`.
-- **`kSimPerceptionRank`+`kSimPerceptionRankValue`** (Core, added 2026-09-20) previews fire
+- **`kSimPerceptionRank`+`kSimPerceptionRankValue`** (Shared Oscillator, added 2026-09-20) previews fire
   suppression duration (`kFireSuppressMin`/`Max`) at any Perception 1-10 instead of the real live
   stat — same shape as `kSimRank`/`kSimRankValue` just above it. Routes through a new
   `GetEffectivePerceptionLerp()` helper (returns `SpecialScaling::ComputeStatCurve(simulated
@@ -1863,9 +1899,11 @@ true isolation, and stacking several toggles together shows exactly their combin
 nothing else contaminating the result. Neutral values differ per term because the multiplier
 formulas aren't uniformly shaped: most inputs (`weaponLerp`/`armLerp`/`percLerp`/`combatPressure`/
 `speedFactor`/`crouchBlend`) are neutral at `0.0`, `inPowerArmor` is neutral at `false`, but
-`armCond` and `stabilityFactor` are neutral at `1.0` — their multipliers are framed as
+`armCond` and `apRatio` (`FatigueSystem::GetAPRatio()`) are neutral at `1.0` — their multipliers are framed as
 `1 + frac * (1 - input)`, so `input = 1` is what makes the `(1 - input)` term vanish. Getting this
 wrong for those two would silently apply full penalty as the "neutral" state instead of none.
+`braceMult` (`ProximityBrace::GetStabilityBuff`) is isolated the same way (neutral at `1.0`); it
+previously read live state, so a braced player saw a shrunken preview.
 
 `kEnabled` (the master feature toggle, pre-existing before the menu conversion) is now also a
 `GAHTunable<bool>` — first tunable declared in Core, persisted, default `true`. This broke
@@ -1899,8 +1937,9 @@ The accum-scale calculation avoids a raw base/instance ratio of
 `AimModelRecoilShotsForRunaway`, a small raw shot-count (often 1-10) rather than a smooth
 continuous stat — a direct ratio blows up for lightly-modded weapons (1→6 shots is a 6x ratio
 despite being a minor buff). Instead the accum scale is a saturating function of the additive
-shot-count delta: `scale = 1 / (1 + kRunawayAccumScaleFrac * (instShots - baseShots))`, so each
-extra runaway-free shot buys a diminishing, bounded reduction.
+shot-count delta: `scale = 1 / max(0.1, 1 + kRunawayAccumScaleFrac * (instShots - baseShots))`,
+then clamped to `[kAttachmentScaleMin, kAttachmentScaleMax]`, so each extra runaway-free shot buys a
+diminishing, bounded reduction (the 0.1 floor keeps a negative delta off a zero/negative denominator).
 
 `GetEquippedWeaponData()` centralizes the equipped-items walk + instance-data-with-base-fallback
 pattern (see CLAUDE.md) that `ProcRecoil::Fire()`/`GetDebugData()` each used to reimplement
@@ -1913,8 +1952,9 @@ onto `GAHTunable<float>` under a single "Core" group — no Scaling group, since
 bonus/penalty fractions to isolate and no simulate toggles. Unlike every other converted feature,
 this one had no pre-existing enable/disable concept at all — `Install()`/`Tick()` always ran
 unconditionally. Added `kEnabled` (defaults true) as this feature's own master switch: when off,
-`RefreshCache()` skips its equipped-weapon walk entirely and `GetRecoilImpulseScale()`/
-`GetRecoilAccumScale()` read back the neutral value (1.0) that was already cached from init,
+`RefreshCache()` skips its equipped-weapon walk entirely and writes the neutral value (1.0) to
+both cached scales on every refresh, so `GetRecoilImpulseScale()`/`GetRecoilAccumScale()` return
+1.0 within `kWeightCacheFrames` of toggling off,
 composing with `ProcRecoil` exactly as if no attachment were scaling anything. `kAttachmentScaleMin`/
 `Max` bound BOTH `recoilImpulseScale` and `recoilAccumScale` (not just impulse) — this was clarified
 with the user before converting since the original inline comment only mentioned "both output
@@ -2031,9 +2071,11 @@ follower relaxes to 0 as the transition finishes, so at full settle the position
 stance-height change as anchor-swap — since camComp's baseline is only ever captured pre-ADS in
 one stance, committing the partial sample is the only safe option after a mid-hold stance change.
 
-The blend window's *initial* freeze is separately gated on the same flag, to avoid baking a
-still-in-flight stance negation into the first sample when CQB is engaged mid-transition. This
-gate only delays the initial freeze; it doesn't re-arm tracking after a freeze.
+The same check applies when tracking starts: if a stance transition is already active on the
+first ADS frame, camComp freezes at once without sampling. The re-arm doesn't clear
+`s_camCompScreen`, so that freeze holds whatever value the previous ADS hold left behind. Known
+limitation, not a bug: crouching while entering ADS shows no problem in-game, and toggling CQB
+aim before the ~0.25s ADS transition completes giving the wrong pose is accepted.
 
 ### Negation sign convention
 
@@ -2047,19 +2089,19 @@ center instead of cancelling the drift.
 ### Hipfire baseline settle timer
 
 The hipfire position baseline (`s_hipfireCamPos`) is only (re-)captured once genuinely not-ADS
-continuously for `kCamCompHipfireSettleSec` (mirrors `FovSmoothing`'s `s_hipfireFovTarget`
-pattern), not on the first not-ADS frame — the camera-bone position is still visibly
-transitioning throughout the ADS-exit blend, and a short gate kept re-syncing the baseline to
-the still-moving pose, causing a jolt on ADS exit.
+continuously for `kCamCompHipfireSettleSec` (same idea as `FovSmoothing`'s `s_hipfireFovTarget`
+gate, but time-based at 0.3 s where FovSmoothing uses 2 frames), not on the first not-ADS frame —
+the camera-bone position is still visibly transitioning throughout the ADS-exit blend, and a short
+gate kept re-syncing the baseline to the still-moving pose, causing a jolt on ADS exit.
 
 ### Spring stiffness scaling
 
 `ComputeEffectiveSpringK` scales the pose-factor spring's base stiffness by the same
-contextual signals `RelaxedLower::GetStiffnessAndDamping` / `ClipSpeed::UpdateRampWindow`
+contextual signals `RelaxedLower::GetStiffnessAndDamping` / `ClipSpeed::ComputeRampWindowFromInputs`
 already use for their own springs/ramps (weapon/arm weight, movement speed, fatigue, arm
 condition, Strength, crouch, combat pressure, power armor) — one shared implementation used by
 both `Tick()` and `GetDebugData()`, since CQB only has one spring state, unlike
-`RelaxedLower`'s lower/raise/fast-raise branches.
+`RelaxedLower`'s lower/raise branches.
 
 ### TunableRegistry conversion (2026-09-18)
 
@@ -2207,7 +2249,8 @@ out while `kHotkeyCode` is unbound (-1), since a modifier means nothing without 
 from `98a51fc`, not a partial port.** `98a51fc`'s own `hasCombo`/`hasThermalCombo` booleans are
 maintained by watching the modifier key's own press/release `ButtonEvent`s arrive through its raw
 receiver hook — necessary there because that hook processes the whole raw event queue procedurally.
-GunsAreHeavy's `CQBAiming::IsModifierHeld()` instead calls `GetAsyncKeyState` directly on the
+GunsAreHeavy's `CQBAiming::IsModifierHeld()` (now forwarding to `HotkeyBinding::IsModifierHeld`)
+instead calls `GetAsyncKeyState` directly on the
 configured modifier (and its paired side) at the exact moment the main hotkey's `JustPressed` event
 fires, in `InertiaUpdate.cpp`'s `HandleEvent`. This needs no separate held-state tracking, doesn't
 care whether the modifier was pressed before or after the main key, and doesn't require widening
@@ -2224,7 +2267,10 @@ constexpr std::uint32_t`, not yet converted onto `TunableRegistry` — `InertiaU
 unchanged. When `RelaxedLower` is converted, it can reuse `Kind::kKey`/`Kind::kModifier` and this
 same `IsMouseHotkey`/`GetMouseHotkeyIndex`/`IsModifierHeld` shape directly — the point of putting
 `kMouseButtonCodeBase`/`kModifierNone`/`kModifierShiftVk`/etc. in `TunableRegistry.h` rather than
-inside `CQBAiming.h` was exactly so a second feature doesn't have to redeclare them.
+inside `CQBAiming.h` was exactly so a second feature doesn't have to redeclare them. (Since
+changed: `RelaxedLower` was converted; its `kHotkeyCode`/`kHotkeyModifierCode` are now
+`Kind::kKey`/`Kind::kModifier` tunables matched through the shared `HotkeyBinding.h` helpers,
+mouse included.)
 
 ### Menu redesign: one-widget combo capture, unbound default, fixed width (2026-09-19)
 
@@ -2261,7 +2307,8 @@ synthetic keyboard-device `ButtonEvent`s (no real key backs them). Before this f
 the CQB pose every time RelaxedLower's Sneak-release or ClipSpeed's "Play Drawing Animation" button
 fired. Fixed with an explicit `CQBAiming::kHotkeyCode != -1` guard (and the same defensive check
 added to `RelaxedLower::kHotkeyCode`, though it can't currently be -1) before either idCode
-comparison in `InertiaUpdate.cpp`. **General lesson**: any future `Kind::kKey` tunable defaulting
+comparison in `InertiaUpdate.cpp` (since moved into `HotkeyBinding::MatchesEvent`, which never
+matches -1 and is shared by both hotkeys). **General lesson**: any future `Kind::kKey` tunable defaulting
 to -1/unbound must add this same `!= -1` guard at its own dispatch site before comparing `idCode`
 — a synthetic-input-heavy codebase like this one can't safely treat -1 as "just another value that
 won't happen to match."
@@ -2281,14 +2328,15 @@ key.** The real hotkey (`InertiaUpdate.cpp`) calls `Toggle()`, which flips `s_de
 menu checkbox mirroring that flip semantics would desync from its own displayed checked state
 (checking it might turn the pose off, if it happened to already be on) — confusing for a
 widget whose checked/unchecked state the user expects to directly reflect intent. Added
-`SetSimulatedActive(bool)` instead, which sets `s_desiredOn` directly (still gated on
-`kEnabled`/`ComputeAvailable()`, so it's a no-op unless genuinely ADSing, exactly like a real
-key press). Each Scaling simulate toggle's `onChanged` also calls this (mirroring
+`SetSimulatedActive(bool)` instead, which sets `s_desiredOn` directly (gated on `kEnabled`;
+since changed: turning it on issues a one-shot synthetic ADS press when not already ADSing, see
+the "auto-enters ADS" note above). Each Scaling simulate toggle's `onChanged` also calls this (mirroring
 `TransitionTuning::ADS`'s `kSimHoldAim.value = true; EngageHoldAim(true);` shape) so its effect
 is visible immediately without a separate manual pose-toggle step. `kSimTogglePose` needed its
 own popout/menu-close release safety net (`ReleaseCQBSimPoseIfActive`, mirroring
 `ReleaseHoldAimIfActive`/`ReleaseHoldCrouchIfActive`) — otherwise leaving it checked when the
 page's UI disappears would leave the pose armed to reengage on the player's next real ADS.
+(Since changed: `ReleaseCQBSimPoseIfActive` was later removed, see the "auto-enters ADS" note above.)
 
 ---
 
@@ -2296,8 +2344,9 @@ page's UI disappears would leave the pose armed to reengage on the player's next
 
 A crouch-gated pose offset (translate + roll/pitch/yaw), blended in via a critically-damped
 spring (`s_crouchFactor`), with a "fast" stiffness used for a suppression-recovery snap. Shares
-its lowering-spring shape with `SpeedLower`/`RelaxedLower` — see `ARCHITECTURE.md` entries around
-line 815/1427 for the cross-feature spring-K composition convention.
+its lowering-spring shape with `SpeedLower`/`RelaxedLower` — see `ARCHITECTURE.md#MathUtils`
+(`PenaltyMult`/`BonusMult`/`ConditionalBonusMult`) for the cross-feature spring-K composition
+convention.
 
 ### TunableRegistry conversion (2026-09-19)
 
@@ -2523,9 +2572,10 @@ to convert world vectors to local/screen space) — maps world → local via
 
 ### `PenaltyMult`/`BonusMult`/`ConditionalBonusMult`
 
-`SpeedLower`, `CrouchLower`, and `RelaxedLower` each compose their own contextual spring-K
-breakdown from a different subset of terms, with their own `baseK` and frac constants — only
-the three multiplicative shapes those terms are built from are shared here (pairs with
+`SpeedLower` and `RelaxedLower` each compose their own contextual spring-K breakdown from a
+different subset of terms, with their own `baseK` and frac constants — only the three
+multiplicative shapes those terms are built from are shared here (`CrouchLower`/`CQBAiming` use
+the same shapes but write them inline) (pairs with
 `LinearPenaltyKMult` above for the floored/linear variant a few terms use instead).
 
 ### `ReprojectRelativePose`
@@ -2575,8 +2625,11 @@ way it would with the mod disabled.
 
 CQB Aiming's "1x zoom" override needs a reliable "what does unzoomed look like" value.
 `RE::PlayerCamera::firstPersonFOV` produced garbage values in-game (wrong offset/layout, or a
-field not meaningfully populated for this purpose). `s_trueTarget` is already proven correct,
-so capturing it while genuinely hipfire is the reliable source instead.
+field not meaningfully populated for this purpose). The capture instead reads `cam->fovAdjustTarget`
+while genuinely hipfire. Since that field is parked at our smoothed value every frame, this is
+usually last frame's `s_currentFov`, not `s_trueTarget`, so right after ADS exit the baseline
+follows the still-settling smoothed FOV until the spring lands. No visible effect in-game, so left
+as is.
 
 ### Why the hipfire capture requires 2 consecutive non-ADS frames
 
@@ -2657,13 +2710,13 @@ a brief vignette dropout around rapid alpha cycling (e.g. ADS exit). Only `root 
 
 ### `kVignetteOverdriveGain` lives in `Flinch.h`, not here (2026-09-24)
 
-`UpdateAlpha(a_level)` no longer normalizes its input — `a_level` arrives already scaled to
-`[0,1]` by `Flinch::Tick` (see `Flinch::kFlinchVignetteMaxLevel` removal, ARCHITECTURE.md#Flinch),
-so `raw = a_level` directly; only `kVignetteOverdriveGain` (the >1.0 post-normalization headroom
-multiplier) still applies. That constant was moved out of this file into `Flinch.h` specifically
-so it's grouped under Flinch's own tunables for the upcoming F4SE Menu Framework page, even
-though it's consumed here. Don't re-add a local copy — `VignetteOverlay.cpp` references
-`Flinch::kVignetteOverdriveGain`.
+`UpdateAlpha(a_level)` no longer normalizes its input — `a_level` arrives already scaled to `[0,1]`
+by `Flinch::Tick` (see `Flinch::kFlinchVignetteMaxLevel` removal, ARCHITECTURE.md#Flinch), so `raw =
+a_level` directly; only `Flinch::kVignetteOverdriveAlpha` (formerly `kVignetteOverdriveGain`; the
+>1.0 post-normalization headroom multiplier) still applies. That constant was moved out of this file
+into `Flinch.h` specifically so it's grouped under Flinch's own tunables for the upcoming F4SE Menu
+Framework page, even though it's consumed here. Don't re-add a local copy — `VignetteOverlay.cpp`
+references `Flinch::kVignetteOverdriveAlpha`.
 
 ---
 
@@ -2678,12 +2731,12 @@ made just ahead of that conversion (documented below, 2026-09-24).
 ### Two accumulators, two different jobs — don't conflate them
 
 - **`s_flinchAccumulation`** — drives the bullet/beam "sustained suppression" escalation curve
-  (`accumMult` in `TriggerFlinch`'s non-grenade branch: starts soft on the first near-miss, ramps
-  toward full strength via `kFlinchAccumCurve`/`kFlinchAccumMinScale` as fire continues). It is
-  now also the sole driver of flinch-vignette strength (see below). **Grenade whoosh does not
-  participate** — the `a_isGrenade` branch in `TriggerFlinch` uses flat multipliers
-  (`kGrenadeWhooshBonusFrac`, ADS attenuation) instead, always firing near full strength per
-  event rather than ramping.
+  (`accumMult` in `ApplyFlinchImpulseFromDir`'s non-grenade branch, reached via `TriggerFlinch`:
+  starts soft on the first near-miss, ramps toward full strength via
+  `kFlinchAccumCurve`/`kFlinchAccumMinScale` as fire continues). It is now also the sole driver of
+  flinch-vignette strength (see below). **Grenade whoosh does not participate** — the `a_isGrenade`
+  branch in `TriggerFlinch` uses flat multipliers (`kGrenadeWhooshBonusFrac`, ADS attenuation)
+  instead, always firing near full strength per event rather than ramping.
 - **`s_combatPressure`** — a separate, unrelated 0-1 "how hot is combat right now" signal.
   Flinch only ever *writes* to it (all three sources: bullet/beam, grenade whoosh, explosion,
   each with their own rise constant) and exposes it via `GetCombatPressure()` — nothing inside
@@ -2716,10 +2769,12 @@ maxed-out vignette render" control was always `VignetteOverlay::kVignetteOverdri
 *after* normalization with no matching divisor) — that constant has been moved from
 `VignetteOverlay.h` into `Flinch.h` (see ARCHITECTURE.md#VignetteOverlay) so it's grouped with
 Flinch's other tunables ahead of the F4SE Menu Framework conversion, and is now the sole
-peak-strength knob.
+peak-strength knob for the `VignetteOverlay` screen alpha. The native IMOD flash is scaled
+separately by `kFlinchVignetteStrength * GetFlinchVignetteMult()` (Perception/power armor), and
+is skipped entirely once `s_flinchAccumulation` reaches 1.0.
 
 Grenade whoosh still never touches vignette (IMOD or overlay) — unchanged, original behavior,
-gated by `!a_isGrenade` in `TriggerFlinch`.
+gated by `!a_isGrenade` in `ApplyFlinchImpulseFromDir`.
 
 **Design history, in order (all explored the same turn):** (1) explosions feeding
 `s_flinchAccumulation` via a dedicated rise constant — tried, reverted (rejected: unwanted
@@ -2797,23 +2852,26 @@ for future maintenance:
   isolation — activating any one of the 6 forces every other term neutral across all three
   functions at once, matching how they're actually composed together into one `flinchScale` at
   the real call sites.
-- **The 8-direction "simulate maximum impulse" grids** (Ballistics/Explosions/Grenade Whoosh/
-  Flinch Accumulation) share one implementation path with real gameplay rather than duplicating
-  impulse formulas: `TriggerFlinch`/`ProcessExplosion` (real projectile/explosion hooks) now call
-  through to `ApplyFlinchImpulseFromDir`/`ApplyExplosionImpulseFromDir`, which take a local-space
-  direction directly (instead of deriving one from world-space geometry) plus four independent
-  bypass flags (`skipAccumulation`, `skipVignette`, `skipCombatPressure`, `skipSprintInterrupt`).
-  Real events pass all four `false`; the isolated preview grids (Ballistics/Explosions/Grenade
-  Whoosh) pass all four `true` (still respecting the character's real current
-  weight/Perception/crouch/power-armor scaling, per user decision — only the escalation/vignette/
-  pressure/sprint side effects are suppressed); the Flinch Accumulation grid is the deliberate
-  exception, passing `skipVignette=true` only, since its entire point is previewing the real
-  escalation curve build-up. The 8 compass directions are a shared `kDirectionVectors[8]` table
+- **The 8-direction "simulate maximum impulse" grids** (Ballistics/Explosions/Grenade Whoosh/ Flinch
+  Accumulation) share one implementation path with real gameplay rather than duplicating impulse
+  formulas: `TriggerFlinch`/`ProcessExplosion` (real projectile/explosion hooks) now call through to
+  `ApplyFlinchImpulseFromDir`/`ApplyExplosionImpulseFromDir`, which take a local-space direction
+  directly (instead of deriving one from world-space geometry) plus four independent bypass flags
+  (`skipAccumulation`, `skipVignette`, `skipCombatPressure`, `skipSprintInterrupt`). Real events
+  pass all four `false`; the isolated preview grids (Ballistics/Explosions/Grenade Whoosh) pass all
+  four `true` (still respecting the character's real current weight/Perception/crouch/power-armor
+  scaling, per user decision — only the escalation/vignette/ pressure/sprint side effects are
+  suppressed); the Flinch Accumulation grid is the deliberate exception, passing `skipVignette=true`
+  only, since its entire point is previewing the real escalation curve build-up (it rises
+  accumulation/combat pressure every tick of its flyby). Ballistics/Grenade Whoosh/Flinch
+  Accumulation start a flyby (`StartDirFlyby`) that re-applies a max-intensity impulse every tick
+  for `2 * maxDist / speed` s, like a real projectile crossing detection range; Explosions stays one
+  instant impulse. The 8 compass directions are a shared `kDirectionVectors[8]` table
   (N/NE/E/SE/S/SW/W/NW, only x/z populated) reused by all four grids. The "forward" component must
   sit in the third (z) slot of `RE::NiPoint3` (order x, y, z), not the second: with it in y, pitch
-  (driven by `dir.z`) was always zero and the N/S/NW/SE directions gave no vertical reaction. Each grid renders as 3
-  visual rows (NW,N,NE / W,E / SW,S,SE) purely via `.inlineWithPrevious` chaining — no changes to
-  the generic menu-framework renderer were needed for this layout.
+  (driven by `dir.z`) was always zero and the N/S/NW/SE directions gave no vertical reaction. Each
+  grid renders as 3 visual rows (NW,N,NE / W,E / SW,S,SE) purely via `.inlineWithPrevious` chaining
+  — no changes to the generic menu-framework renderer were needed for this layout.
 - **`kVignetteOverdriveGain` → `kVignetteOverdriveAlpha`** (renamed per the user's template,
   functionally unchanged — see `VignetteOverlay`'s own note above). **`kFlinchVignetteDuration`
   was already removed** the session before this conversion (Install()-time-only, never a real
@@ -2858,7 +2916,7 @@ closed-loop deficit is measured against it instead.
 ### One spring, two channels
 
 `s_raiseZ` (Z translate, unbounded) and `s_levelFactor` ([0,1] rotation blend, capped at 1.0)
-are stepped by the same `StepSpringChannel()` update rule under the same K/damping ratio, so
+are stepped by the same `MathUtils::StepSpring()` update rule under the same K/damping ratio, so
 rise and leveling move with identical timing — they still need separate position/velocity
 state since they track different-unit targets with different caps (same pattern the
 ADS/Recoil `SpringState`'s per-axis offset uses). Splitting the two channels' *targets*
@@ -2869,10 +2927,15 @@ the first version had when rotation derived directly from a near-instant step fu
 
 ### Remaining 5 DOF
 
-Roll/yaw/translate-X/Y are scaled by a `[0,1]` factor *derived* from `raiseZ` itself
+Roll/pitch/yaw/translate-X/Y are scaled by a `[0,1]` factor *derived* from `raiseZ` itself
 (`clamp(raiseZ / kRaiseZFullPoseRange, 0, 1)`), making them impossible to desync. External
-systems (`RelaxedLower`, `InputBlockHooks`, `ProximityLower`, `CrouchLower`) read this same
-factor via `GetRaiseFactor()` to decide when WaterRaise dominates them.
+systems (`RelaxedLower`, `InputBlockHooks`, `CQBAiming`, `ProximityLower`'s pose) read this same
+factor via `GetRaiseFactor()` to decide when WaterRaise dominates them; `CrouchLower` and
+`ProximityLower`'s raycast ground/water exclusion use `IsActive()` instead.
+
+**Reset while disabled:** `Tick()` calls `Reset()` on `!kEnabled` before returning, so these getters
+read zero. Previously it returned without resetting, and disabling mid-raise left input blocking
+and PitchLeveling's water suppression engaged at their last values.
 
 ### World-space basis gotcha
 
@@ -2935,16 +2998,15 @@ other procedural systems, blended out while ADS.
 
 ### Why the ADS fade is a continuous spring, not a fixed-duration timer
 
-`s_adsFade` is a critically-damped spring toward 0 (ADS) / 1 (hip-fire), fading this channel's
-amplitude in place — the same way every other orbited channel fades — instead of an earlier
-instant-cut + hand-off design that repositioned this rotation from its sandwiched spot inside
-the orbited-rotation composition chain to the outermost factor of a different composition.
-Since rotation composition doesn't commute, the same numeric value produced a different net
-camera rotation in the two positions, causing a single-frame spike. A fixed-duration progress
-timer also forces the fade to jump to whatever value the curve takes at t=1 under a new
-direction on every ADS toggle, discarding wherever the fade actually was — a spring has no
-such reset, so reversing its target just continues integrating smoothly, and rapid ADS
-toggling never snaps.
+`s_adsFade` is a damped spring (`kAdsFadeDampingRatio`, critical at its default 1.0) toward 0 (ADS)
+/ 1 (hip-fire), fading this channel's amplitude in place — the same way every other orbited channel
+fades — instead of an earlier instant-cut + hand-off design that repositioned this rotation from its
+sandwiched spot inside the orbited-rotation composition chain to the outermost factor of a different
+composition. Since rotation composition doesn't commute, the same numeric value produced a different
+net camera rotation in the two positions, causing a single-frame spike. A fixed-duration progress
+timer also forces the fade to jump to whatever value the curve takes at t=1 under a new direction on
+every ADS toggle, discarding wherever the fade actually was — a spring has no such reset, so
+reversing its target just continues integrating smoothly, and rapid ADS toggling never snaps.
 
 ### TunableRegistry conversion (menu page "Weapon Drift")
 
@@ -3137,7 +3199,9 @@ speed/waveform) in the SAME function scope — reusing that name for the new raw
 been a genuine redeclaration AND a semantic bug (the sway-onset term was never part of that
 simulate-toggle pool; only breathing speed/waveform were). Named the second one `rawApRatio`
 instead, with a comment explaining why it deliberately bypasses simulation, preserving the exact
-pre-existing behavior. Also removed the now-fully-redundant `s_stability`/
+pre-existing behavior (since changed: `rawApRatio` is gone and sway onset now reads the same
+simulate-aware `apRatio` as breathing; `ProcRecoil`/`WetShiver` now use named,
+simulate-isolated `apRatio` locals). Also removed the now-fully-redundant `s_stability`/
 `DebugData::inputStability` field and its overlay row from `FatigueOscillator`'s own debug panel
 (the value is already shown one line above via `inputApRatio`) and `FatigueSystem`'s own "Stability
 Factor" overlay row for the same reason (`apRatio` already shown in that panel). General lesson:
@@ -3149,7 +3213,9 @@ values happen to match now" as incidental.
 ---
 
 **AP drain/regen state machine while ADS.** Four states cross standing/crouching ×
-stationary/moving:
+stationary/moving (assuming `kStationaryADSDrain` = 0, its default — any non-zero value adds a
+constant drain while ADS, so `DrainAP()` never takes the freeze/regen branch, which only runs
+when total drain is <= 0):
 
 - **Standing, stationary:** AP is frozen — the system counteracts all vanilla regen each frame
   by latching the AP value on entry and draining back any upward delta.
@@ -3183,8 +3249,9 @@ changes the GMST at runtime.
 
 Counter-rotates the viewmodel's pitch back toward level once the player's camera pitch moves
 outside a configurable deadzone (`kPitchWindowDeg`), scaling up progressively as pitch
-approaches the game's look-clamp (`kMaxPitchAngleDeg`) — the same "current + deficit → spring"
-shape as `WaterRaise`'s `s_levelFactor` channel, but driven by camera pitch and symmetric
+approaches the game's look-clamp (`kMaxPitchAngleDeg`) — unlike `WaterRaise`'s closed-loop
+`s_levelFactor` channel, it's open-loop (the spring chases the pitch ramp directly, no
+current + deficit feedback), driven by camera pitch and symmetric
 (looking up levels exactly like looking down).
 
 ### kMinFollowFrac
@@ -3210,7 +3277,7 @@ alone, both corrections would compound at their shared composition site instead 
 achieving its intended leveling amount. `PitchLeveling` resolves this by comparing its own
 would-be correction magnitude against `WaterRaise::GetLevelCorrectionRad()` each frame in
 `ComputeTarget()`, and fully suppressing itself (same idiom as the ADS/movement/fire gates above,
-not a partial scale-down) whenever WaterRaise's is the larger of the two. WaterRaise's own output
+not a partial scale-down) whenever WaterRaise's is at least as large (`>=`). WaterRaise's own output
 is left untouched either way, since its correction is functional (keeping the muzzle clear of the
 water) rather than purely cosmetic — the residual double-application in the rarer case where
 PitchLeveling's own correction is larger is minor, since WaterRaise's magnitude is small in that
@@ -3239,8 +3306,9 @@ read from `RaycastUtils::GetLastHitNormalZ()` (`hknpCollisionResult::normal`). O
 the *pitch* trigger, not WaterRaise's. **Unverified in-game:** whether the engine populates the
 normal on this pick path wasn't confirmed; if it reads 0 the rule is simply inert and changes
 nothing. The debug overlay's Proximity entry shows "Hit normal Z" and "(flat surface dropped)" to
-check this. Separately, `s_currentPitchRad` is only refreshed while Pitch Leveling is enabled, so
-turning Pitch Leveling off also stops this exclusion.
+check this. `ShouldExcludeGroundFromProximity()` doesn't check `kEnabled` itself; it relies on
+`PitchLeveling::Tick()` calling `Reset()` while disabled, which zeroes `s_currentPitchRad`.
+Without that reset, turning Pitch Leveling off while looking steeply left the exclusion stuck on.
 
 ### Simulate Max Upward/Downward Leveling toggles
 
@@ -3288,13 +3356,15 @@ manipulation. Player active graph = `manager->GetGraph(activeGraph)` (index 1);
 `animationName` contains "Equip"/"Unequip", `mode == 0`; write lever = `clip->playbackSpeed`
 (+0xB0). `ReadClipDuration` reads the clip's content duration via the runtime
 animation-control chain `clip+0xD0 → +0x38 → +0x18 → hkaAnimation+0x14`, every hop guarded,
-returning -1 on anything unexpected.
+returning -1 on anything unexpected. Note `FindEquipClip`'s case-insensitive "Equip" substring
+match also matches "Unequip" clips. Intended: the sheathe clip should count too.
 
 ### Self-start detection — bug history
 
-`OnBeginDraw()`/`OnBeginChamber()` are normally called from `AnimEventHook`'s handlers, but
+`OnBeginDraw()` is normally called from `AnimEventHook`'s `BeginWeaponDraw` handler, but
 `Tick()` also runs its own self-start probe every frame while all four trackers are idle,
-directly detecting a live Equip or chamber clip instead of waiting for an event:
+directly detecting a live Equip or chamber clip instead of waiting for an event. Chamber has no
+event trigger at all; this probe is the only caller of `OnBeginChamber()`:
 
 - **Draw self-start.** Some equip paths (the pipboy-exit "quick draw") never fire
   `BeginWeaponDraw` at all — only the completion event fires, sometimes with the Equip clip
@@ -3314,7 +3384,8 @@ Both probes only run while fully idle, so neither can re-trigger mid-draw/mid-ch
 
 Draw/sheathe/chamber scale via a Hill-equation sigmoid ramp with an emergent window K
 accumulated from weight/movement/fatigue/condition/combat-pressure penalties minus
-Strength/crouch/power-armor bonuses (`UpdateRampWindow`). Magazine reload instead uses a flat
+Strength/crouch/power-armor bonuses (`ComputeRampWindowFromInputs`, called per clip by
+`UpdateChamberRampWindow`/`UpdateDrawRampWindow`). Magazine reload instead uses a flat
 constant penalty (`kADSReloadSpeedPenalty`): native speed hip-fire, reduced while genuinely
 reloading under aim, further stacked with a zoom-scaled extra penalty
 (`kADSReloadZoomSpeedPenalty`, summed not multiplied) ramping from none at 1x zoom to full at
@@ -3324,12 +3395,13 @@ termination/overlay display.
 
 ### `TickTrackedClip` — shared driver, per-instance quirks
 
-Draw/sheathe/chamber/reload all drive the same find → duration-probe → ramp/apply → terminate
-shape through one generic `TickTrackedClip`, parameterized per call site: chamber/reload
-self-start off `FindXClip` rather than a guaranteed event use a looser 0.5s find-grace vs.
-draw/sheathe's tight `kFindGrace`; `a_applySpeed` uses the sigmoid ramp for draw/sheathe/chamber
-and the flat ADS-conditional multiplier for reload; `a_onEnd` calls each tracker's own
-end-state cleanup, with chamber/reload additionally clearing `AnimEventHook::SetReloading(false)`.
+Draw/sheathe/chamber/reload all drive the same find → duration-probe → ramp/apply → terminate shape
+through one generic `TickTrackedClip`, parameterized per call site: chamber/reload use a looser 0.5s
+find-grace (chamber self-starts off `FindChamberClip` with no event; reload starts on
+`reloadStateEnter`) vs. draw/sheathe's tight grace (passed per call site as `a_findGraceSec`);
+`a_applySpeed` uses the sigmoid ramp for draw/sheathe/chamber and the flat ADS-conditional
+multiplier for reload; `a_onEnd` calls each tracker's own end-state cleanup, with chamber/reload
+additionally clearing `AnimEventHook::SetReloading(false)`.
 
 ### Chamber dips — simulating an animation pool we don't have
 
@@ -3343,8 +3415,8 @@ draw/sheathe/reload keep the plain sigmoid/flat curves, since the "which take fi
 makes sense for a repeated per-shot action.
 
 Dips are rolled once per chamber cycle, in `RollChamberDips()` (called from `OnBeginChamber()` —
-the same single choke point both the event-driven and self-start chamber paths pass through, so
-a fresh roll happens exactly once per cycle regardless of trigger source) and cleared in
+the single choke point every chamber cycle passes through, reached only via `Tick()`'s self-start
+probe, so a fresh roll happens exactly once per cycle) and cleared in
 `EndChamberActive()` so a stale roll never bleeds into the next cycle. `ApplyChamberDips()` then
 subtracts each active dip's Gaussian falloff from the sigmoid speed at the clip's current
 progress `p`.
@@ -3380,7 +3452,9 @@ The debug overlay's ClipSpeed sigmoid graph bakes the current cycle's rolled dip
 the drawn curve (not just the moving current-position dot) so the actual valley shapes are
 visible in-game once determined; because a dip can pull a chamber point below the ramp's own
 `minSpeed` floor, that graph's canvas normalizes to `[0,1]` instead of `[minSpeed,1]`, with a
-thin reference line marking where `minSpeed` sits.
+thin reference line marking where `minSpeed` sits. That floor (for both the line and the drawn
+curve) is `DebugData::rampMinSpeed`: the live `kChamberMinSpeed` while chambering, else
+`kDrawMinSpeed`.
 
 ### Investigated and reverted: confining dips to before the last audio cue via `hkbClipTriggerArray`
 
@@ -3505,14 +3579,14 @@ in-game testing, not just RE analysis.
 
 **The guard is a simple per-cycle latch, not a reversal-window check.** `CasingEjectGuard` hooks
 `EjectShellCasing` and calls `ClipSpeed::ShouldSuppressCasingEject()` before letting the player's
-call through. That function checks `s_chamberHasEjected`, reset only in `EndChamberActive` (never
-in `OnBeginChamber` — the real eject call can arrive before self-start polling has even set
-`s_chamber.active`, so resetting there would wipe out a legitimate eject that already happened
-moments earlier; see the live-probe note below). It does not gate on whether a reversal is
-currently active — the *legitimate* first eject can itself land inside a reversal window, so
-gating on "is a reversal active right now" would have suppressed real ejects as often as duplicate
-ones. "Has this cycle already ejected" is the correct condition regardless of how the duplicate
-call happens to occur. **Confirmed fixed in-game.**
+call through. That function checks `s_chamberHasEjected`, reset in `EndChamberActive` and while
+`kEnabled` is off (see below), but never in `OnBeginChamber` — the real eject call can arrive before
+self-start polling has even set `s_chamber.active`, so resetting there would wipe out a legitimate
+eject that already happened moments earlier; see the live-probe note below). It does not gate on
+whether a reversal is currently active — the *legitimate* first eject can itself land inside a
+reversal window, so gating on "is a reversal active right now" would have suppressed real ejects as
+often as duplicate ones. "Has this cycle already ejected" is the correct condition regardless of how
+the duplicate call happens to occur. **Confirmed fixed in-game.**
 
 **Live probe, not `s_chamber.active`.** The real animation-driven eject call is dispatched by the
 engine and can arrive before `ClipSpeed`'s own once-per-frame self-start polling notices the clip
@@ -3555,12 +3629,13 @@ disabled.
 
 ### Draw/sheathe dips
 
-The same Gaussian dip mechanic now also applies to draw and sheathe, gated by `kDrawDipEnabled`
-(separate from `kChamberDipEnabled` — draw/sheathe are a materially different physical action, so
-they get their own chance/width/depth tuning, mirroring how `kDrawTuning`/`kChamberTuning` are
-already separate). Draw and sheathe share one dip pool (`s_drawDips`) since they're mutually
-exclusive, rerolled fresh in both `OnBeginDraw`/`OnBeginSheathe`. No reversals here — that stays
-chamber-only, since it depends on the chamber clip's own interior annotations.
+The same Gaussian dip mechanic now also applies to draw and sheathe, sharing `kChamberDipEnabled` as
+its master gate (one menu toggle governs both pools). Draw/sheathe are a materially different
+physical action, so they get their own `kDrawDip*` chance/width/depth tuning, mirroring how
+`BuildDrawTuning()`/`BuildChamberTuning()` are already separate. Draw and sheathe share one dip pool
+(`s_drawDips`) since they're mutually exclusive, rerolled fresh in both
+`OnBeginDraw`/`OnBeginSheathe`. No reversals here — that stays chamber-only, since it depends on the
+chamber clip's own interior annotations.
 
 `RollChamberDips`/`RollDrawDips` and `ApplyChamberDips`/`ApplyDrawDips` are thin wrappers around
 generic `RollDips`/`ApplyDips` templates, added when the second near-identical copy of the roll/
@@ -3612,7 +3687,8 @@ resolved to `REL::ID(184463)`/`REL::ID(940905)` via the Address Library reverse-
 see top-level `CLAUDE.md`'s "Address Resolution" section — both thin wrappers forwarding to
 `AIProcess`, the same `currentProcess`-forwarding shape CommonLibF4 already uses for the vendored
 `Actor::GetCurrentAmmo`) are not vendored in CommonLibF4, so added locally in `ClipSpeed.cpp`'s
-anonymous namespace the same ad-hoc way this file already resolves raw Havok offsets
+anonymous namespace (since moved to `AmmoUtils.h`, shared with ReloadADSHold's simulated reload)
+the same ad-hoc way this file already resolves raw Havok offsets
 (`ReadClipDuration`'s precedent). `SimulateChamberFiring()` captures the equipped weapon's current
 ammo count (force-setting it to `1` first if it's `0`, so "no ammo" is never a blocker — the true
 original count, including `0`, is what gets restored), requests the synthetic fire, then leaves a
@@ -3742,6 +3818,9 @@ error surfaces next to whichever copy of the button the user actually has in vie
 
 ### Post-ship bug pass, round 2 — found by the user's second real testing session
 
+> DearModdingUI support was later dropped (see the MenuFrameworkIntegration section); its mentions in rounds
+> 2–4 are history. F4SE Menu Framework is the only menu backend now.
+
 **`SimulateDraw`'s real fix: a synthetic `"ReadyWeapon"` press, not `EquipObject` at all.**
 Round 1 (above) exhausted both `EquipObject` variants without success. The user's own framing —
 "drawing the weapon is typically triggered by [a real input]... not sure if that's how it should
@@ -3770,7 +3849,7 @@ snapshotted before requesting the synthetic press, compared after. If the count 
 proceeds as before (a 1-unit inventory give-back). If it didn't (shot never fired), the pre-fire
 top-up is instead reversed exactly via `SetCurrentAmmoCount(..., 0)` (safe here specifically
 because we know nothing else touched that count since our own top-up moments earlier), and the
-button's error message distinguishes "did not fire" (a real, known DearModdingUI limitation) from
+button's error message distinguishes "did not fire" (then a known DearModdingUI limitation) from
 "no chambering animation" (a real shot fired, but no bolt-cycle clip was ever detected).
 
 **`GAHActionButton`'s `Notice` doesn't render at all in DearModdingUI.** Confirmed by reading
@@ -3832,10 +3911,10 @@ since `IsChamberActive()` is genuinely meaningless when ClipSpeed's own tracking
 
 **`SimulateDraw`'s `ReadyWeapon` press hits the exact same DearModdingUI synthetic-input
 limitation as `PrimaryAttack`.** Confirmed by the user, symmetric to Chambering's own fix: added
-`s_playDrawPending`/`s_playDrawTimeout`, snapshotting `weaponState` before requesting the press
-and confirming the transition away from `kSheathed` actually happened within a 1s timeout — same
+`s_playDrawPending`/`s_playDrawTimeout`: the press is only requested while `weaponState ==
+kSheathed`, then `Tick()` confirms `weaponState` left `kSheathed` within a 1s timeout — same
 shape as `s_chamberFireRefundPending`, just without an ammo side to reconcile. On timeout without
-a confirmed draw, posts "The weapon did not draw — known DearModdingUI limitation" instead of
+a confirmed draw, posts "The weapon did not draw." instead of
 silently doing nothing.
 
 **DearModdingUI's page-level status banner (`page.notes`) was a one-time snapshot, not live —
@@ -3991,8 +4070,8 @@ protection, `ViewmodelDoFShader::OnADSEnter()` was also made idempotent.
   window can't be caught by the usual draw/sheathe/camera-override events. `s_isDrinking` is
   gated into `IsIncapacitated()` and cleared at `kEventDraw`, and defensively at
   `kEventBeginSheathe`/`CameraOverrideStart` in case the drink is interrupted.
-- **CQBAiming's Remember-mode contract.** `CQBAiming::OnADSEnter()` fires unconditionally on
-  every `sightedStateEnter`, including reload-ADS-hold continuations — required by its
+- **CQBAiming's Remember-mode contract.** `CQBAiming::OnADSEnter()` fires on every non-melee
+  `sightedStateEnter`, including reload-ADS-hold continuations — required by its
   Remember-mode contract, the opposite of `ViewmodelDoFShader::OnADSEnter()`, which must be
   skipped during a hold continuation.
 - **Power-armor climb-in leak.** The PA climb-in sequence fires `CameraOverrideStart` but
@@ -4006,7 +4085,7 @@ protection, `ViewmodelDoFShader::OnADSEnter()` was also made idempotent.
 ## InstabilityLayer (`src/InstabilityLayer.h`, `src/InstabilityLayer.cpp`)
 
 A reactive three-oscillator wobble (faster than `FatigueOscillator`'s breathing sway — roll/
-pitch/yaw default to 1.18/0.87/1.02 Hz vs. 0.52/0.31/0.40 Hz, no breathing-plateau warp, no
+pitch/yaw default to 1.4/1.15/1.02 Hz vs. 0.50/0.35/0.35 Hz, no breathing-plateau warp, no
 random drift) that only engages when the weapon is genuinely being moved around by other
 systems. It never free-runs.
 
@@ -4035,7 +4114,7 @@ Two independent, additively-combined sources feed the reactive gate:
    LeanPositioning, LookInertia, PitchLeveling, ProximityLower, JumpImpulse, StrafeRoll,
    WaterRaise — all confirmed purely-viewmodel effects that never reach source 1. **Ungated**,
    safe since it never touches either camera. Each system's contribution is scaled by its own
-   `Params::weightXxx` (default 1.0) before combining, since naturally large motions (CQB's
+   `kWeightXxx` tunable before combining, since naturally large motions (CQB's
    fixed pose) otherwise dominate the shared amplitude threshold over naturally subtle ones
    (Flinch's near-miss impulse). Explosion is a separate spring channel from Flinch, sharing
    only the composited matrix, and reads via its own accessor with its own weight.
@@ -4046,9 +4125,11 @@ source 1 during a gated window (further suppressed by the fire gate). The ADS fo
 steady-state offset is also excluded from source 2 (only its transition gates source 1),
 analogous to Sprint/`RelaxedLower`/`ReloadADSHold`'s own held offsets.
 
-Both sources track baseline/delta the same way (seed-on-first-frame, matrix
-transpose-multiply for rotation deltas — see below) and their deltas sum before computing
-external speed.
+Both sources use matrix transpose-multiply for rotation deltas (see below), and their deltas sum
+before computing external speed. Both seed on their first frame after `Install()`/`Reset()`
+(source 2 via `s_directReadSeeded`); source 1 also re-seeds every frame its gate is closed.
+Source 2 used to start from a zero/identity baseline instead, so the first `Tick()` after a reset
+read any already-held direct-read pose (CQB, crouch, lean, …) as a one-frame external-speed spike.
 
 ### Stance/lean and fire suppression layered on top
 
@@ -4079,22 +4160,22 @@ frame-to-frame roll change stays a plain scalar subtraction, since it's always g
 
 Each direct-read system's translation/rotation is scaled by its own weight before combining:
 1.0 = unchanged, >1 exaggerates, <1 damps, 0 disables it for this layer only — the system's own
-real effect elsewhere is untouched either way. Player-state scaling (`ScalingTuning`,
-`ComputeContributorMult`) mirrors `ClipSpeed::TuningParams`' contributor set using the
-"provider multiplier" pattern from `SharedTuning.h`: `result = base * (1 + frac * lerp)`,
-applied unclamped to both oscillator magnitude and amp-smoothing tau — a bonus (STR/crouch/
+real effect elsewhere is untouched either way. Player-state scaling (`ComputeMagnitudeMult`/
+`ComputeTauMult`) mirrors `ClipSpeed::TuningParams`' contributor set as a sum of terms,
+`1 + Σ penalty·x − Σ bonus·x` (not a per-term product), applied unclamped to both oscillator
+magnitude and amp-smoothing tau — a bonus (STR/crouch/
 power armor) can push felt magnitude/tau below base, a penalty (weight/speed/fatigue/limb
 condition/combat pressure) above it, with no ceiling.
 
 ### Why kWeightCrouchLower needs a runtime-only compensation multiplier
 
-`crouchBonus` (in `ScalingTuning`) scales the *whole* oscillator's magnitude, not
+`kMagCrouchBonus` (the Magnitude group's crouch term) scales the *whole* oscillator's magnitude, not
 per-contributor, so it can't be structurally excluded from `CrouchLower`'s own held
 crouched-state contribution — both are gated on the same crouching span. Without
 compensation, `CrouchLower`'s contribution would be suppressed twice (once by its own weight,
 once by the global crouch bonus). `Tick()` applies a runtime-only compensation multiplier
-(`1 / max(1 - crouchBonus, 0.01)`) on top of the configured `kWeightCrouchLower`, derived live
-so it tracks `crouchBonus` even if retuned — `kWeightCrouchLower` itself must stay at its plain
+(`1 / max(1 - kMagCrouchBonus, 0.01)`) on top of the configured `kWeightCrouchLower`, derived live
+so it tracks `kMagCrouchBonus` even if retuned — `kWeightCrouchLower` itself must stay at its plain
 configured value and never have a compile-time bump baked in, or the compensation
 double-counts.
 
@@ -4228,17 +4309,20 @@ Two ways a system's rotation can reach the camera:
   of around its own eye, so the weapon appears to rotate about itself with genuine pivot
   displacement. Used by: recoil, Flinch, Explosion, sway, WeaponDrift, SpeedLower,
   CrouchLower, StrafeRoll (partial), ProximityLower, JumpImpulse, LeanPositioning, LookInertia's
-  Conventional rotation, PitchLeveling, AdrenalineJitter, InstabilityLayer's oscillation.
+  Conventional rotation, PitchLeveling, WaterRaise, AdrenalineJitter, InstabilityLayer's
+  oscillation.
   Translation for all of these still flows through `GetProceduralTransform` unaffected.
 - **Legacy camera-local path** (composed directly in `GetProceduralTransform`'s `a_rotate`):
-  rotates the camera around its own eye. Four systems stay here: **Sprint** (pre-conjugated
+  rotates the camera around its own eye. Five systems stay here: **Sprint** (pre-conjugated
   into the camera world frame separately for heading-independence, unrelated to the orbit
   mechanism); **Stance** (drives the stance-proxy skeleton node, not the camera, so orbiting
   doesn't apply); **RelaxedLower** (its rotation+translation "hold, then release" illusion is
   tightly coupled as one unit — splitting rotation onto the orbit path broke that coupling,
   since translation smoothing stopped working); **the ADS rotation smoother** (used to live on
   the orbit path, where its correction applied with inverted handedness — imperceptible on a
-  small ready→ADS sweep but visibly overshooting on the large GunDown→ADS sweep). The ADS
+  small ready→ADS sweep but visibly overshooting on the large GunDown→ADS sweep);
+  **ReloadADSHold** (its hold rotation is composed camera-local onto `finalProc` in `CameraHooks`,
+  plus its own camComp pivot-orbit for position). The ADS
   offset uses a `-=` accumulation convention (`offset = -cumulative`) while RelaxedLower's
   legacy convention is `+cumulative`, so `GetProceduralTransform` negates the ADS offset to
   match.
@@ -4257,21 +4341,47 @@ Two ways a system's rotation can reach the camera:
   roll changed; the real fix lives in what `CameraHooks` projects the translation *through*
   (augmenting `s_origCamR` with `cqbRot`, the same pattern used for Sprint).
 
+### Orbit stack order: motion terms outside pose terms
+
+Each orbited system computes its rotation against the unmodified camera reference — no system's
+rotation feeds another's input (e.g. Look Inertia isn't affected by CrouchLower, nor vice versa).
+In the matrix product, though, rotations don't commute: a factor to the *right* of another has its
+axes re-rotated by it on screen. This was observed directly: with Look Inertia as the rightmost
+factor and an extreme CrouchLower roll (near upside-down), the look-inertia lag went the wrong way
+on screen, because the roll rotated its axes.
+
+So `ComputeOrbitedRotationNoJitter` puts the motion terms (Look Inertia, flinch/explosion, recoil,
+sway, instability, drift) to the *left* of `lowerRot`, which holds the pose offsets (speed, crouch,
+strafe, proximity, jump, lean, water raise, pitch leveling). `GetOrbitedRotation` likewise
+left-composes AdrenalineJitter. Under this order, a pose offset never re-rotates a motion term. A
+motion term only tilts a pose offset by its own small angle, which reads on screen as that motion
+applied on top. A product can't make two large rotations on different axes fully independent: two
+large pose offsets (e.g. crouch roll + speed pitch) still interact by their order within `lowerRot`.
+
 ### Why GetTotalDeviationMatrix composes in this specific order
 
-Matches `CameraHooks`' own compose order (legacy rotate first, then the orbited rotation
-left-composed on top) so the bullet aims where the visually-composited barrel actually ends up
-pointing. Uses the jitter-*excluded* rotation directly rather than calling `GetOrbitedRotation`
-and algebraically cancelling jitter back out, since that cancellation only works if jitter is
-the rightmost factor of the whole product — not guaranteed.
+Composes `sprintHold × legacy × orbited × barrelPose`. The goal is for the bullet to aim where the
+visually-composited barrel actually ends up pointing. The mod rotates the viewmodel *camera*, not the
+weapon, so the on-screen barrel is the animation pose seen through the inverse of that camera
+rotation. Inverting reverses the camera's `sprint × legacy × orbited` order. The bullet's column read
+(`MatVecMul(D, forward)`) is a second transpose, which restores that order and puts the
+(already-transposed) barrel pose on the right. The previous `barrelPose(incl. sprint) × orbited ×
+legacy` order was confirmed wrong in-game with the overlay's comparison ring. The dots converged once
+RelaxedLower's legacy transition settled, but the alternate `legacy × orbited` order tracked the
+barrel better mid-transition. With RelaxedLower's settled pitch pose plus an extreme CrouchLower roll,
+both dots missed the barrel, since the barrel pose was on the wrong side in both. The new order was
+then confirmed in-game to track the barrel in both cases. ReloadADSHold's camera rotation is not included (firing mid-reload isn't a case).
+
+Uses the jitter-*excluded* rotation directly rather than calling `GetOrbitedRotation` and
+algebraically cancelling jitter back out.
 
 The barrel-pose fold-in measures the live weapon-node orientation relative to a captured
 neutral "ready" pose (`CameraHooks::GetBarrelPoseDeviation`) — a direct pose measurement that
 captures animation-driven barrel pointing `GetProceduralTransform`'s rotate doesn't know about
 (sprint pose, relaxed-lower pose, etc.), transposed because the measured delta is neutral→current
-and the bullet deviation needs the opposite handedness. For sprint specifically, the smoothed
-weapon hold (`GetSprintRotation`) is left-composed onto the barrel pose so the bullet follows
-the smoothed weapon rather than the raw animation pose; identity when not sprinting.
+and the bullet deviation needs the opposite handedness. The smoothed sprint weapon hold
+(`GetSprintRotation`) sits leftmost, matching where `CameraHooks` composes it onto the legacy
+rotation; identity when not sprinting.
 
 The final composed matrix is returned directly as a camera-relative rotation — never
 decomposed into two scalar angles added onto world xAngle/zAngle, since that additive shortcut
@@ -4293,23 +4403,25 @@ zero, from a baseline captured fresh off the raw pose.
 Second feature converted onto `TunableRegistry` (after `AdrenalineJitter` — see that section and
 `#TunableRegistry`/`#MenuFrameworkIntegration` for the shared infrastructure this reuses
 unchanged). Converts `TransitionTuning::ADS` from `inline constexpr` to `GAHTunable<T>`;
-`TransitionTuning::Stance` is untouched, still plain constants.
+`TransitionTuning::Stance` was untouched at the time (since changed: converted too — see
+`#StanceTransitions`).
 
 ### The weight-scaling "folding" question — checked, and a real related gap fixed
 
 Before converting, checked whether `GetEffectiveKScale`'s `kADS`/`kADS_Rot` case folded weapon
 weight and arm-armor weight into one combined lerp. It doesn't — `weaponLerp` and `armLerp` were
-already two independent accessor calls, combined by multiplying two separately-derived
-multipliers. There was a real, related gap though: the arm-armor side's penalty magnitude was a
-bare literal `0.6f` inside `Lerp(1.0f, 0.6f, armLerp)` — no named constant, no curve exponent
-(unlike the weapon side, which has both `kWeightPenaltyFrac` and `kWeaponWeightCurveExp`). Fixed
-by adding `kArmWeightPenaltyFrac` (default `0.20`, i.e. a 20% reduction at max arm-armor weight)
-replacing that literal — `Lerp(1.0f, 1.0f - kArmWeightPenaltyFrac, armLerp)`. No curve exponent
-was added for arm weight — not requested, and the weapon side's exponent exists specifically
-because weapon weight varies far more widely than armor weight across the game's item roster.
+already two independent accessor calls, combined by multiplying two separately-derived multipliers.
+There was a real, related gap though: the arm-armor side's penalty magnitude was a bare literal
+`0.6f` inside `Lerp(1.0f, 0.6f, armLerp)` — no named constant, no curve exponent (unlike the weapon
+side, which has both `kWeightPenaltyFrac` and `kWeaponWeightCurveExp`). Fixed by adding
+`kArmWeightPenaltyFrac` (default `0.30`, i.e. a 30% reduction at max arm-armor weight; was `0.20`
+when added) replacing that literal — `Lerp(1.0f, 1.0f - kArmWeightPenaltyFrac, armLerp)`. No curve
+exponent was added for arm weight — not requested, and the weapon side's exponent exists
+specifically because weapon weight varies far more widely than armor weight across the game's item
+roster.
 
-Also intentional: `kWeightPenaltyFrac`'s default changed `0.70` → `0.60` as part of this
-conversion — a deliberate new tuning value, not a bug, alongside the four genuinely new Scaling
+`kWeightPenaltyFrac`'s default was changed `0.70` → `0.60` during this conversion, since
+returned to `0.70` (current default). Added alongside it: the four genuinely new Scaling
 terms (`kMoveSpeedPenaltyFrac`, `kCrouchBonusFrac`, `kPowerArmorBonusFrac`,
 `kCombatPressurePenaltyFrac`) added to `GetEffectiveKScale`'s ADS case and its debug-overlay
 duplicate `GetADSScaleData()`, reusing the exact accessors/shape already established by the
@@ -4414,8 +4526,15 @@ three paths — the popout's own Close button, unchecking "Open in popout window
 F4SE panel closing (`kCloseMenu`, covering Hold Aim toggled directly in the main in-menu page with
 the popout never opened). Implemented via a small `ReleaseHoldAimIfActive()` helper in
 `F4SEMenuFrameworkIntegration.cpp`, and a new optional trailing `std::function<void()> a_onClose`
-parameter on the previously fully-generic `RenderOpenPopoutToggle`/`RenderPopout` (defaults to
-`nullptr` for every other page, so every other page is unaffected).
+parameter on `RenderOpenPopoutToggle` (defaults to `nullptr` for every other page, so every other
+page is unaffected); the shared popout (`RenderSharedPopout`) fires it on close.
+
+`kCloseMenu` skips a page's release while the open popout is showing that page. Opening the popout
+closes the main panel (`RequestCloseMainPanel()` → `kCloseMenu`), so without that check Hold Aim
+turned on in-panel was released just by moving the page to the popout. Another page taking the
+shared popout still releases it (a fourth path), since its controls are no longer visible.
+`ReleaseHoldAimIfActive()` leaves the synthetic ADS input engaged while FOV Smoothing's own Hold
+Aim is on, mirroring `ReleaseFovSmoothingHoldAimIfActive()`.
 
 ---
 
@@ -4425,7 +4544,7 @@ Third feature converted onto `TunableRegistry` (after `AdrenalineJitter` and `AD
 see those sections for the shared infrastructure reused unchanged here). Converts
 `TransitionTuning::Stance` from `inline constexpr` to `GAHTunable<T>`. Unlike ADS's spring, the
 Stance spring (`InertiaUpdate::SpringType::kStance`/`kStance_Rot`) is not a spike-and-settle seed
-model — it's driven continuously every frame by `CameraHooks.cpp:817`'s
+model — it's driven continuously every frame by `CameraHooks.cpp:816`'s
 `InertiaUpdate::UpdateStanceFollower()` call, fed live crouch/lean deltas computed from the
 crouch-window state machine and body-lean offset in the same block.
 
@@ -4538,11 +4657,15 @@ nobody asked for), the range was widened to `1-200` specifically for this one tu
 an explicitly-confirmed oversight. Gated inside `InertiaUpdate::UpdateStanceFollower()` itself
 (not via a `TickSpring` call, since Stance doesn't go through that path) — when off and Hold Crouch
 isn't bypassing it, both spring states are `Reset()` and the function returns zeroed output instead
-of skipping the tick and leaving a mid-motion offset frozen. `ReleaseHoldCrouchIfActive()` in
+of skipping the tick and leaving a mid-motion offset frozen. Unlike ADS's Scaling simulate toggles,
+Stance's only set `kSimHoldCrouch.value = true` (bypassing `kEnabled`) without calling
+`EngageHoldCrouch(true)`. `ReleaseHoldCrouchIfActive()` in
 `F4SEMenuFrameworkIntegration.cpp` mirrors `ReleaseHoldAimIfActive()` exactly — same three release
 paths (popout Close button, unchecking "Open in popout window," whole-panel `kCloseMenu`) — even
 though Hold Crouch's mechanism differs from Hold Aim's, the "left engaged when the UI disappears"
-risk is identical, so the same safety net applies.
+risk is identical, so the same safety net applies, including the skip while the popout shows
+this page (see `#ADSTransitions`' "Hold Aim safety net"). Water Raise's simulate toggle and FOV
+Smoothing's Hold Aim get the same skip for their own pages.
 
 ---
 
@@ -4601,7 +4724,8 @@ camR_orig^T * (geom.world.translate - camT_orig)`, reapplied each frame as `camT
 camR_new * offset`). This tracks both camera translation and rotation and is
 facing-independent. To support third-party overlay mods (e.g. GMOTW), the correction
 recursively traverses the 1st-person skeleton and applies to any geometry named or ancestored
-"overlay" or "vignette".
+"overlay", "vignette" or "HandRefraction" (plus "Blood"/"Dirt"/"Dust"/"Snow" only when under
+"Camera"); the zoom term below applies only to the mod's own vignette.
 
 The distance-compensated zoom term (`scaleZoom = activeZoom * localOffset.x/s_lockBaseForwardDist`)
 keeps screen-space coverage identical as the node moves forward/back during ADS (the scope
@@ -4690,13 +4814,14 @@ horizontal part needs no such treatment, since pitch rotates about the lateral a
 
 ### Camera-pivot vs. orbit rotation composition (`HookedMove1stPersonToOrigin`)
 
-Rotation sources split into two families: **legacy, camera-pivot** (Sprint, ADS, Stance,
-RelaxedLower — composed camera-local, applied last on top of the orbit result, preserving
-their correct in-place handedness) and **orbited** (everything else — recoil, Flinch,
-Explosion, sway, WeaponDrift, SpeedLower, CrouchLower, StrafeRoll, ProximityLower, JumpImpulse,
-LeanPositioning, LookInertia, AdrenalineJitter — composed via `OrbitAroundPivot` around the
-real Weapon node, so the weapon spins about itself instead of arcing; degenerates to plain
-in-place rotation when sheathed).
+Rotation sources split into two families: **legacy, camera-pivot** (Sprint, ReloadADSHold, ADS,
+RelaxedLower, and StrafeRoll's ADS share — composed camera-local, applied last on top of the orbit
+result, preserving their correct in-place handedness) and **orbited** (everything else — recoil,
+Flinch, Explosion, sway, instability oscillator, WeaponDrift, SpeedLower, CrouchLower, StrafeRoll's
+hip share, ProximityLower, JumpImpulse, LeanPositioning, WaterRaise, PitchLeveling, LookInertia,
+AdrenalineJitter — composed via `OrbitAroundPivot` around the real Weapon node, so the weapon spins
+about itself instead of arcing; degenerates to plain in-place rotation only if the "Weapon" bone
+isn't found). Stance isn't part of this composition — it lives on `stanceProxy`.
 
 The orbit is computed against `origRot`, the untouched pre-legacy rotation, not a camera with
 legacy rotation already baked in — baking in ADS's fast-changing legacy rotation first
@@ -4744,8 +4869,10 @@ Only an extra camera-position correction is folded in; the rotation composition 
 
 The projectile origin / muzzle marker is computed look-independently in the camera frame: raw
 barrel offset from camera in the screen frame via `GetRenderRotationFromNode`, plus procedural
-translation smoothing, rotated by `finalProc` (orbited rotation × sprint hold × procedural
-rotation) in the node frame, then converted back to world. Measured relative to `cameraNode`
+translation smoothing, rotated by the orbited rotation (pivot-corrected, below) then
+`sprint hold × s_procRotate` in the node frame, then converted back to world. Unlike the viewmodel
+camera's `finalProc`, this omits the ReloadADSHold rotation (and its camComp pivot correction) and
+`cqbRot`, and applies the sprint rotation unconditionally. Measured relative to `cameraNode`
 (the raw first-person skeleton bone), not `*s_ptr_1stPersonCamera` — `FireDeviationHook` adds
 this offset to the engine's own projectile origin, which tracks the true player eye/animation
 position, not this mod's viewmodel-camera illusion; using the viewmodel camera here previously
@@ -4762,15 +4889,18 @@ leaking into a spurious horizontal drift).
 
 ### ADS-follower gate chain
 
-`IsADSTracking()` requires: weapon drawn, not melee, and within
-`TransitionTuning::ADS::kEnterTrackWindowSec`/`kExitTrackWindowSec` (0.25s) of starting or
-stopping aim — not the whole ADS hold, otherwise firing/chambering motion mid-aim gets
-measured as ADS delta and accumulates indefinitely. Both timers are edge-triggered (armed
-once, on the frame ADS actually starts/stops), not re-primed every active frame — re-priming
-the exit timer every active frame silently defeated the enter-window gate once added.
+`IsADSTracking()` requires: Pipboy not active, `RelaxedLower::IsGatingADS()` false, weapon drawn,
+not melee, and within `TransitionTuning::ADS::kEnterTrackWindowSec` of starting aim (while still
+aiming) or `kExitTrackWindowSec` of stopping it (0.25s each) — not the whole ADS hold, otherwise
+firing/chambering motion mid-aim gets measured as ADS delta and accumulates indefinitely. Both
+timers are edge-triggered (armed once, on the frame ADS actually starts/stops), not re-primed every
+active frame — re-priming the exit timer every active frame silently defeated the enter-window gate
+once added.
 
 At the call site, Sprint owns the frame when actively tracking; `ReloadADSHold` excludes the
-follower for `IsActive()` and `IsLingering()` but not the rest of `IsExiting()` — excluding
+follower for `IsActive()`, `IsLingering()` and `IsBypassingADSFollower()` (the simulated reload's
+ADS entry) but not the rest of `IsExiting()` (at most one frame, since the exit now ends at the
+linger boundary) — excluding
 the whole exit let the follower's corrective motion show through during the linger (whose
 whole purpose is to mask all motion), while excluding nothing starved a player-initiated
 release mid-reload.
@@ -4846,7 +4976,9 @@ sight/scope anchor and the hipfire anchor on ADS toggle, that bone motion contam
 to cancel it — the "viewmodel slide" bug, worst on scopes/reflex sights. Subtracting the
 bone's movement since capture (projected into the screen frame) removes it, leaving `transDev`
 reading pure weapon motion. The camera position passed in is stance-free — `CameraHooks`
-subtracts the Camera bone's raw stance displacement (crouch + lean) before handing it here, so
+subtracts `s_camStanceDispWorld` — the stance proxy's own displacement of the Camera bone (the
+stance follower's smoothing applied over vanilla crouch/lean, not the raw crouch/lean itself) —
+before handing it here, so
 body motion the weapon shares cancels out and the weapon follows crouch/lean instead of
 drifting. An earlier attempt subtracted a raw center-of-mass bone instead, which also moves
 during the reload animation and corrupted the hold.
@@ -4863,7 +4995,8 @@ pitched-crouch jitter). Reverted back to the known-good implementation; do not r
 live-basis variant without new information.
 
 **Render-camera rotation freeze:** `s_refCamRenderRot`/`s_exitCamRenderRot` freeze the
-render-camera rotation at the same instant as the position references. Projecting the anchor
+render-camera rotation when the hold engages/exits (the live rotation on the `Begin()`/`End()`
+frame; the position references come from the previous frame's captured pose). Projecting the anchor
 displacement through the live view rotation instead of the engage-time rotation made a large
 scope offset sweep across the screen as the player looked around during the hold
 ("pivoting"). The anchor offset is fixed relative to the rig (it rotates with the view), so
@@ -4874,8 +5007,9 @@ steady, while pure translation (crouch, walk) still updates it normally.
 
 The anchor swap is a discrete, one-time event that fully ramps in during the ADS→hip blend
 (~0.26s); once settled, every other camera-bone motion during the hold (crouch, walk, look) is
-shared by the weapon and already cancels in the smooth raw `relPosScreen`. So after the blend,
-camComp freezes to its settled screen-space value instead of recomputing — recomputing let
+shared by the weapon and already cancels in the smooth raw `relPosScreen`. So after the blend
+(implemented as `s_easeTimer >= kReloadHold_BeginTransitionSec`, not detected settling), camComp
+freezes to its settled screen-space value instead of recomputing — recomputing let
 imperfections in the stance-displacement reconstruction leak in, most visibly a pitched
 crouch's transient forward excursion showing as look-up/down jitter. The world-space twin
 (`s_frozenCamCompWorldVec`) mirrors camComp's live-then-frozen lifecycle rather than only
@@ -4932,29 +5066,30 @@ offset (pre-jump) — a baseline mismatch between the two halves of the same han
 ### IsInBeginTransition / IsLingering — masking-window queries
 
 `IsInBeginTransition()` is true while `IsActive()` and still within the initial
-`kReloadHold_BeginTransitionSec` plateau, distinguishing it from the rest of the active hold
-where genuine reload motion is let through — `InstabilityLayer` uses this alongside
-`IsLingering()` to exclude both of this system's masking-only windows from its oscillation
-gate. `IsLingering()` is true while `IsExiting()` and still within the exit's initial
-full-negation linger, distinguishing "still masking everything" from "decaying toward letting
-real motion through" — `CameraHooks` uses this (not the broader `IsExiting()`) to gate the ADS
-follower, since excluding the whole exit let the follower back in mid-linger where its own
-corrective motion undermined the linger's intent.
+`kReloadHold_BeginTransitionSec` plateau, distinguishing it from the rest of the active hold where
+genuine reload motion is let through — `InstabilityLayer` gates on `IsActive() &&
+!IsInBeginTransition()`, so the plateau and the whole exit stay out of its oscillation gate.
+`IsLingering()` is true while `IsExiting()` and still within the exit's full-negation linger; since
+the exit hands off to the ADS follower as soon as the linger elapses (no decay phase), it differs
+from `IsExiting()` by at most one frame — `CameraHooks` uses this (not the broader `IsExiting()`) to
+gate the ADS follower, since excluding the whole exit let the follower back in mid-linger where its
+own corrective motion undermined the linger's intent.
 
 ### Suppression-flag lifecycle bug fix
 
-`ClearSuppressionForNewReload()` unconditionally clears `IsSuppressedThisReload()` on every
-`ReloadEnd`/`reloadStateExit`, regardless of whether the hold was active, so a mid-reload
+`ClearSuppressionForNewReload()` clears `IsSuppressedThisReload()` on every
+`ReloadEnd`/`reloadStateExit` (in the handler deferred one task-frame, skipped if a new reload has
+already started), regardless of whether the hold was active, so a mid-reload
 player release only suppresses re-engagement for the rest of *that* reload cycle. Previously
 the flag was only cleared by `Reset()`, so it stuck permanently once set until the next
 weapon-sheathe/pipboy/camera-override reset.
 
 ### TunableRegistry conversion (menu page "ADS Reloading")
 
-One Core group: Enabled, a "Simulate Reload While Aiming" button, and five sliders (the four hold
-timings and the teleport threshold; translation is always negated in full, so it isn't tunable). No
-Scaling group — the hold has no weight/fatigue/SPECIAL scaling. `kTeleportDistSqThreshold` is its own
-tunable (SprintTransition and Button-Toggled Lowering each have a separate one).
+One Core group: Enabled, a "Simulate Reload While Aiming" button, and four sliders (the hold
+timings; translation is always negated in full, so it isn't tunable). No Scaling group — the hold has
+no weight/fatigue/SPECIAL scaling. The teleport threshold is hardcoded in `MotionLimits.h` (see the
+MotionRejectionLimits section); an exposed slider was added here and later reverted.
 
 **Simulate Reload While Aiming** is a game-thread state machine (`TickSimulation`, called every frame
 from `InertiaUpdate`); the button only raises an atomic request flag because it runs on the menu thread.
@@ -4968,10 +5103,11 @@ from `InertiaUpdate`); the button only raises an atomic request flag because it 
   Every stage has a timeout and `Reset()` aborts it, so the synthetic aim and any ammo change can never be
   left behind. The hold release is skipped while ADS Transitions' or FOV Smoothing's own Hold Aim toggle
   still wants the shared flag.
-- **Wait for the ADS transition, not just `gunState`.** `gunState` reads "aiming" as the transition starts, so
-  reloading on that cut the ~quarter-second transition short. The reload press now waits until
-  `RaiseSuppression::IsADSActive()` (sightedStateEnter fired) and `!CameraHooks::IsADSTracking()` (the ADS
-  follower's enter window elapsed) have held together for 0.1 s.
+- **Wait for the ADS transition, not just `gunState`.** `gunState` reads "aiming" as the transition
+  starts, so reloading on that cut the ~quarter-second transition short. The reload press now waits
+  until `gunState` reads aiming, `RaiseSuppression::IsADSActive()` (sightedStateEnter fired) and
+  `!CameraHooks::IsADSTracking()` (the ADS follower's enter window elapsed) have held together for
+  0.1 s.
 - **The ADS follower spring is bypassed for the simulated ADS entry.** The entry tracking window feeds the
   vanilla transition's pose motion into the kADS follower spring; waiting out the vanilla transition isn't
   enough, because the follower's offset is still settling when the reload hold takes over and its handoff
@@ -4991,7 +5127,8 @@ from `InertiaUpdate`); the button only raises an atomic request flag because it 
   reload moved from reserve to magazine: a deficit is given to the reserve (`AddObjectToContainer`, since
   `SetCurrentAmmoCount` going up pulls from the inventory), a surplus is dropped from the magazine (or,
   if it still sits in reserve, pulled into the magazine and dropped). With no completed reload the
-  magazine is also topped back to its original count. Counts are re-read after every step, so the
+  magazine is also topped back to its original count. Totals come from live counts read at restore time
+  (the magazine is re-read before the top-back), so the
   full-magazine/empty-reserve case needs no special handling whichever way lowering the count behaves.
 - **`AmmoUtils.h`** (new, header-only) holds `GetCurrentAmmoCount`/`SetCurrentAmmoCount`/
   `FindEquippedWeapon` (moved out of ClipSpeed.cpp, which now uses them) plus `GetMagazineCapacity`,
@@ -5014,30 +5151,29 @@ sibling files like `SprintTransition`/`ReloadADSHold`.
 ### `GetStiffnessAndDamping`/`SpringKBreakdown`
 
 Mirrors `SpeedLower`/`CrouchLower`'s own convention — one implementation, called with
-whichever spring (Lower/Raise/FastRaise) is active, shared by `Tick()` and `GetDebugData()` so
+whichever spring (Lower/Raise) is active, shared by `Tick()` and `GetDebugData()` so
 the two can't drift apart.
 
 ### Hotkey VK-code convention
 
-`kHotkeyCode` is compared directly against `ButtonEvent::idCode` for
-`RE::INPUT_DEVICE::kKeyboard`. FO4's keyboard `idCode` matches the Win32 virtual-key table:
-letters/digits are plain char literals, everything else uses the named `VK_*` constants from
-`<Windows.h>`.
+`kHotkeyCode` is matched via `HotkeyBinding::MatchesEvent`: for `RE::INPUT_DEVICE::kKeyboard` it is
+compared directly against `ButtonEvent::idCode` (mouse buttons use `kMouseButtonCodeBase + n`).
+FO4's keyboard `idCode` matches the Win32 virtual-key table: letters/digits are plain char literals,
+everything else uses the named `VK_*` constants from `<Windows.h>`.
 
 ### Per-stack tuning rationale
 
-Three independent spring stacks — Lower (GunDown), Raise (GunUp), and Fast Raise:
+Two independent spring stacks — Lower (GunDown) and Raise (GunUp) (Fast Raise was removed; see below):
 
-- **Lower** is stiffer at baseline (`kLower_BaseK = 140` vs Raise's 80) with a combat-pressure
+- **Lower** is stiffer at baseline (`kLower_BaseK = 90` vs Raise's `kRaise_BaseK = 60`) with a combat-pressure
   PENALTY (reluctant to relax the weapon down under fire).
 - **Raise** has a combat-pressure BONUS instead (a reflexive snap-up when danger is near — the
   opposite framing from Lower).
-- **Fast Raise** (`kFastRaise_BaseK = 400`, damping 1.1) is a separate, much stiffer/snappier
-  spring entirely, not a scaled-up Raise.
 - Fidget/sound-settle thresholds are independent per-feature knobs — `CrouchLower`/`SpeedLower`
   have their own equivalents that happen to share default values but must stay separately
   tunable.
-- `kTeleportDistSqThreshold` rejects teleport/anim-swap position spikes per-tracker.
+- `MotionLimits::kTeleportDistSq` rejects teleport/anim-swap position spikes per-tracker (hardcoded; see the
+  MotionRejectionLimits section).
 - The pose-spring clamps (`kPoseSpring_MaxTransLen`/`MaxRotLen`) exist to prevent the
   lowered/raised pose from clipping through the camera.
 
@@ -5067,14 +5203,15 @@ Notable decisions:
 - **Pose Tracking:** `kPoseSpring_MaxRotLenDeg` is authored in degrees and converted with `DegToRad`
   at each `ClampLen` use (same as `JumpImpulse::kMaxRotDeg`); the overlay's `maxRotLen` stays in
   radians. Defaults for the translation/rotation clamps follow the user's template (20 units, 180°),
-  which differ from the old constants (8 units, 90°). `kTeleportDistSqThreshold` steps by 100 —
-  `SnapToStep` now never snaps an in-range value below the slider minimum (min 1, step 100 would
-  otherwise snap to 0, which rejects every pose delta).
+  which differ from the old constants (8 units, 90°). `SnapToStep` never snaps an in-range value below
+  the slider minimum (found via a since-reverted teleport-threshold slider: min 1, step 100 snapped to
+  0, which rejected every pose delta).
 - **Safety clamps by consumer trace:** spring K/damping `hardMin = 0` (`effectiveC` takes `sqrt(K)`);
   `PenaltyMult`/`BonusMult`-shaped fracs get the one-sided `hardMax = 1`/`hardMin = -1`, while the two
   `LinearPenaltyKMult`-guarded ones (movement, lowering combat pressure) stay open; both clamp
-  lengths `hardMin = 0` (`ClampLen`); `kTransitionDuration` `hardMax = 10` — `IsGatingADS()` blocks
-  aiming for that long after every toggle, so a huge typed value would lock ADS out.
+  lengths `hardMin = 0` (`ClampLen`); `kTransitionDuration` `hardMax = 10` — `IsGatingADS()` closes
+  the ADS follower's tracking gate for that long after every toggle (it doesn't block aiming itself), so
+  a huge typed value would leave ADS transitions untracked.
 - **`kSimToggleLowering`** (formerly provisional) is now the real Core simulate toggle; Raise
   Suppression's buttons still key off it.
 
@@ -5122,7 +5259,8 @@ Built clean (`release` then `debug`); not yet tested in-game.
 
 Speed-modulated sprint onset: a ramp from the player's running speed up to the vanilla sprint speed, with a
 scaling-driven ramp time (weight, armor, fatigue, agility, crouch, power armor, leg condition, combat
-pressure) and a decay after the sprint ends. It works by adding/removing a `kTemporary` modifier on the
+pressure). When the sprint ends the modifier is removed at once and only the ramp progress decays
+(so a quick re-sprint starts partway up the ramp). It works by adding/removing a `kTemporary` modifier on the
 `speedMult` actor value.
 
 ### TunableRegistry conversion (menu page "Sprint Speed Modulation")
@@ -5164,8 +5302,9 @@ entry offset settles back the same way.
 Groups: Entry, Entry Scaling, Exit, Exit Scaling (Enabled sits in Entry). Notable decisions:
 
 - **Curve exponent exposed.** The old fixed exponent 5 is now `kSprintEntry_Steepness` /
-  `kSprintExit_Steepness` (default 5.0, `hardMin` 0.01). `HillBlend` uses the ratio form
-  `1 / (1 + (K/t)^n)`, identical to `t^n / (K^n + t^n)` but overflow-safe at high exponents.
+  `kSprintExit_Steepness` (defaults 4.25 entry / 2.0 exit, `hardMin` 0.01; both were 5.0 when
+  exposed). `HillBlend` uses the ratio form `1 / (1 + (K/t)^n)`, identical to `t^n / (K^n + t^n)`
+  but overflow-safe at high exponents.
 - **Window floor exposed.** The old `max(0.1, K)` is `kSprintEntry_MinWindow` / `kSprintExit_MinWindow`
   (default 0.10, `hardMin` 0.01) — it keeps `K` positive so `pow(K/t, n)` can't go NaN.
 - **Two isolation pools** (Entry Scaling, Exit Scaling): while any simulate toggle in a pool is on, every
@@ -5290,7 +5429,9 @@ as the cause of any specific reported symptom (every pass fully re-specifies its
 frame, so DoF's own dirty state gets overwritten on its own next run, which cuts against it
 explaining a *sticky, restart-only* artifact) — but it's a real, generically-risky gap for
 interaction with any other D3D11 hook sharing the same device/context (F4SE Menu Framework brings
-its own), worth fixing on its own merits independent of any specific bug report.
+its own), worth fixing on its own merits independent of any specific bug report. One piece of inherited
+state is explicitly neutralized: every pass binds its own rasterizer state with
+`ScissorEnable = FALSE`, so a scissor rect left by upstream D3D11 hooking can't clip its draws.
 
 ### Depth-fade range: GPU min/max reduction, not a node/sample heuristic
 
@@ -5354,7 +5495,8 @@ a few pixels out. The fix attenuates each tap by its distance from the pixel bei
 (`contribution = max(tapCoc - distance, 0)`), giving a linear ramp from full CoC at distance 0
 to zero at distance = CoC radius. The search window is sized to the frame's true worst-case
 CoC rather than a fixed pixel count, since a fixed window couldn't reach far enough once the
-user-tunable blur radius exceeded it.
+user-tunable blur radius exceeded it. It is still hard-capped at 48 steps (`MAX_DILATE_STEPS`);
+blur sliders pushed far past default can exceed the cap and bring back a fainter, farther-out edge.
 
 ### Composite timing: Present-time writes only
 
@@ -5364,9 +5506,12 @@ Present hook composited after UI was already baked in, blurring UI too. A pre-UI
 dominated by post-processing instead of UI. Seven separate attempts to write the composite into
 the game's own mid-pipeline render targets all produced zero visible result, even for a trivial
 solid-color clear — the failure was in the write mechanism itself, never isolated further. The
-current version keeps Present-time writing but sources its blur from a read-only capture taken
-earlier in the frame — see "UI
-mask" below for how that capture evolved.
+current version keeps Present-time writing: the blur's color source is a copy of the Present-time
+backbuffer, and only the UI/reticle masks come from captures taken earlier in the frame — see "UI
+mask" below for how that capture evolved. Both mask captures run (in first person) whenever a
+composite can land on screen (`MasksWantedThisFrame()`): during ADS, the ADS ramp/focus pulse, the
+ADS simulate toggle, or a fire pulse still decaying. They used to run only during ADS, so a
+hip-fire pulse composited with no UI mask and blurred UI over viewmodel pixels.
 
 ### Reticle exclusion: GPU draw-call identification, not geometric projection
 
@@ -5381,11 +5526,14 @@ The replacement identifies the actual draw call rendering the reticle and exclud
 the pixels it touches. Hooking `BSBatchRenderer::Draw` by a raw geometry-pointer offset
 crashed twice (an unvalidated pointer walk; a linker-folded address collision) and even
 hardened, its diff mask came back black. The current mechanism hooks
-`ID3D11DeviceContext::DrawIndexed` directly (a plain COM vtable write) and identifies the
+`ID3D11DeviceContext::DrawIndexed` (a MinHook body patch; see RESOLVED below) and identifies the
 reticle by matching bound vertex/index-buffer GPU identity against the reticle node's own
 mesh — the same technique DCCStudios/MagnaScopes uses for its own reticle vertex-rescaling
 feature. The GPU buffer-identity field offsets are cross-confirmed against MagnaScopes' own
-vendored CommonLibF4 fork.
+vendored CommonLibF4 fork. The reticle node itself is resolved once per frame at
+`DrawWorld::Render_PreUI` entry by plain name search under `firstPerson3D` (`ReticleNode`, then
+`Reticle:0`) — identity only, no structural validation — and every TriShape under it contributes
+one buffer identity.
 
 Once identified, the draw is replayed TWICE more — into a pair of isolated off-screen render
 targets, `s_reticleIsolatedBlackTex` (cleared to solid black) and `s_reticleIsolatedWhiteTex`
@@ -5417,11 +5565,12 @@ invisible to any D3D11 hook and racing with our diff.
 mechanism described above (ported from DCCStudios/MagnaScopes). Since the isolated capture
 textures are never touched by Streamline, there's nothing for its temporal pass to race against.
 
-This does NOT retire the DRS sub-rect UV remap in `ReticleTouched`/`RawReticleTouchedAny`
-(`uv * g_viewParams.zw`, the same `RenderTargetManagerShim`-sourced ratio used for `SceneDepth`):
-the isolated textures are still sized to the reticle draw's bound target at capture time (the
-DRS-scaled internal resolution), while the composite shader samples them at full output
-resolution. The capture *mechanism* changed; the sub-rect risk on its *size* did not.
+This does NOT retire the DRS sub-rect UV remap in `ReticleTouched`/`RawReticleTouchedAny` (`uv *
+g_viewParams.zw`, the same `RenderTargetManagerShim`-sourced ratio used for `SceneDepth`): the
+isolated textures are still sized to the reticle draw's bound target at capture time (its full
+allocation, with DRS content only in the top-left sub-rect, same as `SceneDepth`), while the
+composite shader samples them at full output resolution. The capture *mechanism* changed; the
+sub-rect risk on its *size* did not.
 
 ### RESOLVED: `DrawIndexed` hook silently reverted on some machines
 
@@ -5737,18 +5886,18 @@ than introducing a new shared module for a two-caller helper).
 
 ### `kUsePistolPose` toggle
 
-Each system also exposes a runtime `kUsePistolPose` bool (debug-overlay checkbox, same pattern as
-`kEnabled`) so the end user can disable the pistol-specific posing and fall back to the single
-rifle-shaped pose everywhere, without disabling the whole lowering mechanic.
+Each system also exposes a `kUsePistolPose` menu tunable (mirrored as a debug-overlay checkbox) so
+the end user can disable the pistol-specific posing and fall back to the single rifle-shaped pose
+everywhere, without disabling the whole lowering mechanic. The transient `kSimPistolPose` overrides
+both: it forces the pistol pose regardless of the equipped weapon or this toggle.
 
 ---
 
 ## Known gaps (owner-confirmed, not derivable from code)
 
 - **`LoweringBlock.cpp`** — an earlier reactive correction via `GetGraphVariable` was disabled
-  due to unspecified stability issues and isn't expected to return. The source comment
-  referencing it should be removed rather than preserved — there's no recoverable detail
-  behind it.
+  due to unspecified stability issues and isn't expected to return; there's no recoverable
+  detail behind it.
 - **`RaiseSuppression.cpp`** — the movement-reversal detector's thresholds (0.5 "pure axis"
   magnitude, 0.2 cross-axis tolerance, -0.1 sign-flip product) are arbitrary values arrived at
   through playtesting, not derived from a formula. Treat as empirically-tuned magic constants

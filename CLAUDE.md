@@ -51,6 +51,7 @@ regressed.
 ```
 src/
   AdrenalineJitter.cpp/.h      — adrenaline jitter oscillator contribution
+  AmmoUtils.h                  — magazine/reserve ammo helpers for chambering/reload simulations
   AnimEventHook.cpp/.h         — vtable hook: BSAnimationGraphEvent::ProcessEvent; central event
                                   dispatch (draw/sheathe/ADS/reload/drink/camera-override state
                                   flags) + reactive vanilla-lowering recovery
@@ -63,15 +64,20 @@ src/
   ClipSpeed.cpp/.h             — frame-by-frame weapon draw speed control via Havok
   CrouchLower.cpp/.h           — crouch-based lowering
   DebugOverlay.cpp/.h          — D3D11 present hook + ImGui debug overlay (GUNSAREHEAVY_OVERLAY builds only)
-  FatigueOscillator.cpp/.h     — two-frequency Lissajous sway; normalized velocity getters
+  F4SEMenuFramework.h          — vendored F4SE Menu Framework client API header
+  F4SEMenuFrameworkIntegration.cpp/.h — renders TunableRegistry pages in the F4SE Menu Framework
+                                  panel; one shared popout window
+  FatigueOscillator.cpp/.h     — three independent per-axis sway oscillators; normalized velocity getters
   FatigueSystem.cpp/.h         — AP drain while ADS; stationary/crouch regen
   FidgetSound.cpp/.h           — lower/raise settle sound; sends fidgetStart anim event
   FireDeviationHook.cpp/.h     — MinHook on projectile launch; applies pose-based deviation to bullet
   Flinch.cpp/.h                — flinch / explosion rotational kick
   FovSmoothing.cpp/.h          — FOV spring smoothing
+  HLSL/                        — ViewmodelDoFShader's compute/pixel shaders
+  HotkeyBinding.h              — key/modifier matching for Kind::kKey hotkey tunables
   InertiaUpdate.cpp/.h         — per-frame spring-damper core; PlayerInputHandler
   InputBlockHooks.cpp/.h       — input-blocking hooks
-  InstabilityLayer.cpp/.h      — reactive Lissajous wobble gated on other systems' motion; see ARCHITECTURE.md#InstabilityLayer
+  InstabilityLayer.cpp/.h      — reactive three-oscillator wobble gated on other systems' motion; see ARCHITECTURE.md#InstabilityLayer
   JumpImpulse.cpp/.h           — jump takeoff impulse
   LeanPositioning.cpp/.h       — lean pose positioning for Uneducated Shooter
   LimbPainOverride.cpp/.h      — masks arm/leg condition scaling while on painkillers (MAIM Redux compat)
@@ -79,6 +85,8 @@ src/
   LoweringBlock.cpp/.h         — blocks vanilla GunDown/WeapLower/GunUp so the mod's own lowering
                                   systems own that state instead
   MathUtils.h                  — math helpers; tuning-constant naming convention
+  Misc.h                       — "Miscellaneous" menu page (e.g. Disable All Simulation Toggles)
+  MotionLimits.h               — hardcoded pose-jump (teleport/spike) rejection limits; never exposed
   MovementScaling.cpp/.h       — centralized per-frame speed calculation/storage
   PitchLeveling.cpp/.h         — pitch-leveling engagement spring
   Plugin.h                     — version/name constants
@@ -94,10 +102,12 @@ src/
   SkyShim.h                    — minimal RE::Sky accessor; not wrapped by vendored CommonLibF4
   SpecialScaling.cpp/.h        — SPECIAL-derived scale multipliers
   SpeedLower.cpp/.h            — speed-based contextual lowering; Agility-scaled; fire-raise
-  SprintSpeedModulation.cpp/.h — vtable hook: DoGetMovementSpeed; Hill equation sprint speed shaper
+  SprintSpeedModulation.cpp/.h — ramps sprint speed in via a temporary speedMult actor-value modifier
   SprintTransition.cpp/.h      — sprint-entry/exit follower curve
   StrafeRoll.cpp/.h            — strafe-based roll tilt
-  TransitionTuning.h           — shared transition-curve tuning constants
+  TransitionTuning.cpp/.h      — ADS Transitions / Stance Transitions tunables and spring scaling
+  TunableRegistry.cpp/.h       — self-registering GAHTunable settings, INI persistence, menu model
+  ViewmodelDoFShader.cpp/.h    — near-field viewmodel depth-of-field (HLSL, composited at Present)
   VignetteOverlay.cpp/.h       — screen vignette rendering
   WaterRaise.cpp/.h            — weapon raise while in water
   WeaponDrift.cpp/.h           — idle weapon drift
@@ -185,7 +195,7 @@ float      scale;      // +0x3C
 ### Hook mechanism: vtable-write vs. MinHook
 
 The choice is dictated by the target, not style — this project applies the rule consistently:
-- Target is a **virtual method** with a vtable slot (e.g. `BSAnimationGraphEvent::ProcessEvent`, `DoGetMovementSpeed`) → vtable-write (`REL::safe_write`, see top-level CLAUDE.md). No trampoline needed; the original function is untouched.
+- Target is a **virtual method** with a vtable slot (e.g. `BSAnimationGraphEvent::ProcessEvent`) → vtable-write (`REL::safe_write`, see top-level CLAUDE.md). No trampoline needed; the original function is untouched.
 - Target is a **free/static function** with no vtable slot → MinHook (see `FireDeviationHook.cpp` below). Required specifically because of the pre-NG RIP-relative-prologue gotcha (top-level CLAUDE.md).
 
 ### Function hook via MinHook (non-virtual target)
@@ -245,7 +255,7 @@ for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
 
 ### Debug overlay entry per feature (`#ifdef GUNSAREHEAVY_OVERLAY`)
 
-`src/DebugOverlay.cpp` (D3D11 present hook + Dear ImGui, `src/imgui/`) is a single ImGui window built around an `ImGui::Combo("Active System Debug", ...)` picker (`systems[]`, ~line 649) rather than literal ImGui tabs — selecting an entry renders that one feature's debug branch below it. Whole thing only exists in the `debug` preset (`GUNSAREHEAVY_OVERLAY`); see "Build Order for Testing" above for why `debug` must be built *last* if both presets get built, or the overlay silently disappears from the deployed DLL.
+`src/DebugOverlay.cpp` (D3D11 present hook + Dear ImGui, `src/imgui/`) is a single ImGui window built around an `ImGui::Combo("Active System Debug", ...)` picker (`systems[]`, ~line 611) rather than literal ImGui tabs — selecting an entry renders that one feature's debug branch below it. Whole thing only exists in the `debug` preset (`GUNSAREHEAVY_OVERLAY`); see "Build Order for Testing" above for why `debug` must be built *last* if both presets get built, or the overlay silently disappears from the deployed DLL.
 
 Nearly every feature system (`FireDeviationHook`, `SprintSpeedModulation`, `ProcRecoil`, `AttachmentScaling`, etc.) follows the same three-part convention to plug into it:
 
@@ -273,6 +283,30 @@ if (s_selectedSystemIndex == N) {
 ```
 
 This is the project's normal way of making new or changed behavior inspectable in-game instead of relying on spdlog alone (see "Diagnostics & Stability" in the top-level CLAUDE.md). When adding a feature, or materially changing an existing one's internal state, add or update its `GetDebugData()` + combo entry the same way rather than leaving it overlay-blind.
+
+### Tunables and menu pages (`src/TunableRegistry.h`, `src/F4SEMenuFrameworkIntegration.cpp`)
+
+Feature tuning values are self-registering `TunableRegistry::GAHTunable<T>` objects declared in the
+feature's header, not plain `constexpr`s. Each is persisted to `GunsAreHeavy.ini` under its `key` and
+shown on the menu page named by its `section`, under the header named by its `group`:
+
+```cpp
+inline TunableRegistry::GAHTunable<float> kOscFreqRoll{{
+    .section = "Instability Layer", .group = "Core", .key = "OscFreqRoll",
+    .label = "Roll Frequency",
+    .description = "Frequency for the roll oscillator",
+    .defaultValue = 1.4f, .min = 0.01f, .max = 10.0f,       // slider range only
+    .hardMin = -1000.0f, .hardMax = 1000.0f,                 // real clamp; only where a value breaks math
+}};
+float f = kOscFreqRoll;          // operator T() — reads like the old constexpr
+float g = kOscFreqRoll.value;    // explicit form
+```
+
+- **Other fields:** `.isEnabled` (grays the widget out), `.onChanged`, `.transient = true` (simulate toggles: never saved), `.inlineWithPrevious`.
+- **Buttons:** `GAHActionButton` (with `.invoke`) adds a menu button.
+- **Simulate toggles:** these must drive real logic, usually a "ground-truth isolation" pool where every other term in the group reads neutral while any toggle is on. See `ARCHITECTURE.md#TunableRegistry`.
+- **New pages:** a page with a new `section` also needs a `Render<X>Page()` wrapper plus an `AddSectionItem` call in `F4SEMenuFrameworkIntegration.cpp`'s `Install()`, or its tunables never appear in the menu.
+- **Shipped defaults:** a tuned value goes in `.defaultValue`, which only affects fresh installs and reset-to-default.
 
 ### Raycasting layer masks (`src/RaycastUtils.h`/`.cpp`)
 
