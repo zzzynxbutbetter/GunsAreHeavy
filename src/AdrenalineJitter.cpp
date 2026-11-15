@@ -124,7 +124,7 @@ namespace
 		b.movementFactor = 1.0f + speedFactor * kMovementSpeedPenaltyFrac;
 		b.percFactor = 1.0f - std::pow(percLerp, kPercCurveExp) * kPerceptionBonusFrac_Max;
 		b.crouchFactor = 1.0f - kCrouchBonusFrac * crouchBlend;
-		b.braceMult = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kJitter);
+		b.braceMult = anyScalingSim ? 1.0f : 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kJitter);
 		b.powerArmorMult = inPowerArmor ? (1.0f - kPowerArmorBonusFrac) : 1.0f;
 		b.armCondMult = 1.0f + kArmConditionPenaltyFrac_Max * (1.0f - armCond);
 		b.combatPressureMult = 1.0f - kCombatPressureSuppressionFrac_Max * combatPressure;
