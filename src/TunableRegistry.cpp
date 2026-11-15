@@ -76,6 +76,7 @@ namespace TunableRegistry
 			}
 			switch (entry.kind) {
 			case Kind::kBool:
+			case Kind::kSwitch:
 				entry.setNumeric(std::strcmp(raw, "1") == 0 ? 1.0f : 0.0f);
 				break;
 			case Kind::kFloat:
@@ -103,6 +104,7 @@ namespace TunableRegistry
 			std::string value;
 			switch (entry.kind) {
 			case Kind::kBool:
+			case Kind::kSwitch:
 				value = entry.getNumeric() != 0.0f ? "1" : "0";
 				break;
 			case Kind::kFloat:
