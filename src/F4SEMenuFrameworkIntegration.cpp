@@ -661,7 +661,9 @@ namespace F4SEMenuFrameworkIntegration
 		{
 			if (TransitionTuning::ADS::kSimHoldAim.value) {
 				TransitionTuning::ADS::kSimHoldAim.value = false;
-				TransitionTuning::ADS::EngageHoldAim(false);
+				if (!FovSmoothing::kSimHoldAim.value) {   // FOV Smoothing's Hold Aim shares the synthetic ADS input
+					TransitionTuning::ADS::EngageHoldAim(false);
+				}
 			}
 		}
 
@@ -1027,10 +1029,14 @@ namespace F4SEMenuFrameworkIntegration
 			} else if (a_type == F4SEMenuFramework::Events::kCloseMenu) {
 				s_frameworkMenuOpen.store(false, std::memory_order_release);
 				ApplyPopoutInputCaptureAll();   // arm capture on whichever popouts are still open
-				ReleaseHoldAimIfActive();       // covers Hold Aim toggled in-panel, popout never opened
-				ReleaseHoldCrouchIfActive();    // covers Hold Crouch toggled in-panel, popout never opened
-				ReleaseFovSmoothingHoldAimIfActive(); // covers FOV Smoothing's own Hold Aim, same reason
-				ReleaseWaterRaiseSimIfActive();       // covers Simulate Water Raise toggled in-panel
+				// Release holds toggled in-panel, except on the page now shown in the popout (its controls are still visible).
+				const auto shownInPopout = [](std::string_view a_page) {
+					return s_popoutWindow && s_popoutWindow->IsOpen && s_popoutActiveSection == a_page;
+				};
+				if (!shownInPopout("ADS Transitions")) ReleaseHoldAimIfActive();
+				if (!shownInPopout("Stance Transitions")) ReleaseHoldCrouchIfActive();
+				if (!shownInPopout("FOV Smoothing")) ReleaseFovSmoothingHoldAimIfActive();
+				if (!shownInPopout("Water Raise")) ReleaseWaterRaiseSimIfActive();
 				TunableRegistry::Registry::Get().Save();
 			}
 		}
