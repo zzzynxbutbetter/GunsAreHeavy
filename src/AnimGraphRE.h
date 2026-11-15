@@ -201,16 +201,11 @@ namespace RE
 			return *reinterpret_cast<hkaAnimation**>(bind + 0x18);
 		}
 
-		// Live playback cursor. Offset disputed (0x128 vs 0x140) — diagnostic only, do not use for control.
+		// Live playback cursor. Sources disagreed (0x128 vs 0x140); 0x140 confirmed by ClipSpeed's in-game behavior.
 		float GetLocalTimeRaw_0x140() const
 		{
 			return *reinterpret_cast<const float*>(
 				reinterpret_cast<const std::uint8_t*>(this) + 0x140);
-		}
-		float GetLocalTimeRaw_0x128() const
-		{
-			return *reinterpret_cast<const float*>(
-				reinterpret_cast<const std::uint8_t*>(this) + 0x128);
 		}
 	};
 	static_assert(offsetof(hkbClipGenerator, playbackSpeed) == 0xB0,
