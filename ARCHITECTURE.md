@@ -5010,6 +5010,15 @@ finished — the arm keeps moving well after it fires in power armor. The barrel
 neutral-capture defers instead to `ClipSpeed`'s own tracked equip-clip local time/duration:
 while it reports the draw clip still active, capture is held off.
 
+### Neutral reference re-captured on every draw (2026-11-15)
+
+Previously `s_neutralWeaponRelRotValid` was cleared only when `firstPerson3D` changed (e.g. save
+load), so a reference captured for one weapon/pose persisted across holster, redraw and weapon
+swaps. Suspected (unconfirmed) cause of fire-deviation angles staying distorted until a save
+reload. Now the reference is invalidated whenever `!weaponReady || ClipSpeed::IsDrawActive()`, so
+it re-captures on the first frame after each draw completes. Sprint, ADS and relaxed lowering
+can't occur mid-draw, so the capture pose is clean. Treat as a hypothesis until retested in-game.
+
 ### Known gaps / not-yet-implemented
 
 `OpenADSDiagWindow(float seconds)` is declared but its body is empty — a no-op placeholder.

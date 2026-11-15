@@ -905,6 +905,11 @@ namespace
 
 					// weaponReady doesn't mean the draw finished (the arm keeps moving in power armor), so defer to ClipSpeed's
 					// equip-clip timer.
+					// Invalidated through every draw/holster so each draw completion re-captures. See ARCHITECTURE.md#CameraHooks.
+					if (!weaponReady || ClipSpeed::IsDrawActive()) {
+						s_neutralWeaponRelRotValid = false;
+					}
+
 					if (weaponReady && !ads && !s_neutralWeaponRelRotValid && !ClipSpeed::IsDrawActive()) {
 						s_neutralWeaponRelRot = relRotMatrix;
 						s_neutralWeaponRelRotValid = true;
