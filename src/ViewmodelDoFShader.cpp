@@ -1098,6 +1098,68 @@ namespace ViewmodelDoFShader
 		s_adsElapsed = 0.f;
 	}
 
+	// Captures the device-context state our passes overwrite and restores it on scope exit,
+	// so downstream Present hooks see what the engine left bound. See ARCHITECTURE.md#ViewmodelDoFShader.
+	struct PipelineStateGuard
+	{
+		static constexpr UINT kSrvSlots = 9;
+		static constexpr UINT kSamplerSlots = 2;
+
+		ID3D11DeviceContext* ctx;
+		ID3D11InputLayout* inputLayout{ nullptr };
+		D3D11_PRIMITIVE_TOPOLOGY topology{ D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED };
+		ID3D11VertexShader* vs{ nullptr };
+		ID3D11PixelShader* ps{ nullptr };
+		ID3D11BlendState* blend{ nullptr };
+		FLOAT blendFactor[4]{};
+		UINT sampleMask{ 0 };
+		ID3D11RasterizerState* rasterizer{ nullptr };
+		UINT numViewports{ D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE };
+		D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+		ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+		ID3D11DepthStencilView* dsv{ nullptr };
+		ID3D11ShaderResourceView* srvs[kSrvSlots]{};
+		ID3D11SamplerState* samplers[kSamplerSlots]{};
+		ID3D11Buffer* cb0{ nullptr };
+
+		explicit PipelineStateGuard(ID3D11DeviceContext* a_ctx) : ctx(a_ctx)
+		{
+			ctx->IAGetInputLayout(&inputLayout);
+			ctx->IAGetPrimitiveTopology(&topology);
+			ctx->VSGetShader(&vs, nullptr, nullptr);
+			ctx->PSGetShader(&ps, nullptr, nullptr);
+			ctx->OMGetBlendState(&blend, blendFactor, &sampleMask);
+			ctx->RSGetState(&rasterizer);
+			ctx->RSGetViewports(&numViewports, viewports);
+			ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
+			ctx->PSGetShaderResources(0, kSrvSlots, srvs);
+			ctx->PSGetSamplers(0, kSamplerSlots, samplers);
+			ctx->PSGetConstantBuffers(0, 1, &cb0);
+		}
+
+		~PipelineStateGuard()
+		{
+			ctx->IASetInputLayout(inputLayout);
+			ctx->IASetPrimitiveTopology(topology);
+			ctx->VSSetShader(vs, nullptr, 0);
+			ctx->PSSetShader(ps, nullptr, 0);
+			ctx->OMSetBlendState(blend, blendFactor, sampleMask);
+			ctx->RSSetState(rasterizer);
+			ctx->RSSetViewports(numViewports, viewports);
+			ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
+			ctx->PSSetShaderResources(0, kSrvSlots, srvs);
+			ctx->PSSetSamplers(0, kSamplerSlots, samplers);
+			ctx->PSSetConstantBuffers(0, 1, &cb0);
+
+			// The Get* calls above AddRef'd every non-null entry.
+			auto release = [](auto* p) { if (p) p->Release(); };
+			release(inputLayout); release(vs); release(ps); release(blend); release(rasterizer); release(dsv); release(cb0);
+			for (auto* r : rtvs) release(r);
+			for (auto* s : srvs) release(s);
+			for (auto* s : samplers) release(s);
+		}
+	};
+
 	void RenderFrame()
 	{
 		// Present delimits frames — promote this frame's DSV candidate to the sticky "main" depth
@@ -1269,6 +1331,7 @@ namespace ViewmodelDoFShader
 		// Min/max depth reduction — runs off SceneDepth's own resolution, independent of the
 		// backbuffer (indexes by SV_Position/source dims, never UV). See ARCHITECTURE.md#ViewmodelDoFShader.
 		if (!EnsureMinMaxChain(depthWidth, depthHeight)) return;
+		PipelineStateGuard stateGuard(s_context.Get());
 		{
 			s_context->IASetInputLayout(nullptr);
 			s_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

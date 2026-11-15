@@ -5497,26 +5497,25 @@ Groups: Blur, Pulses, Combat Pressure, Reticle. Notable decisions:
 
 Built clean (`release` then `debug`); not yet tested in-game.
 
-### Known gap: no D3D11 pipeline-state save/restore around its own passes
+### D3D11 pipeline-state save/restore around the passes
 
-Confirmed by direct investigation (not yet fixed): every render pass (min/max reduction, hex-bokeh
-Prep/DilateH/DilateV/Vertical+Diagonal, composite) unconditionally *sets* device-context state
-(render targets, viewport, shaders, blend/rasterizer state, samplers, constant buffers) but never
-captures what was bound beforehand and never restores it before `HookedPresent` hands control back
-to `s_origPresent` — only the SRV slots it just used get explicitly nulled per pass; render
-target(s), depth-stencil view, viewport(s), samplers, other constant-buffer slots, vertex/index
-buffers, and input layout/topology are all left however DoF's last pass set them. Contrast
-`DebugOverlay.cpp`, whose own D3D11 rendering is well-behaved purely because it delegates to Dear
-ImGui's backend (`imgui_impl_dx11.cpp`'s `BACKUP_DX11_STATE` capture/restore around
-`RenderDrawData`) — `DebugOverlay.cpp` doesn't implement any save/restore itself either, it just
-inherits ImGui's. `ViewmodelDoFShader.cpp` has no equivalent mechanism of its own. Not confirmed
-as the cause of any specific reported symptom (every pass fully re-specifies its own state every
-frame, so DoF's own dirty state gets overwritten on its own next run, which cuts against it
-explaining a *sticky, restart-only* artifact) — but it's a real, generically-risky gap for
-interaction with any other D3D11 hook sharing the same device/context (F4SE Menu Framework brings
-its own), worth fixing on its own merits independent of any specific bug report. One piece of inherited
-state is explicitly neutralized: every pass binds its own rasterizer state with
-`ScissorEnable = FALSE`, so a scissor rect left by upstream D3D11 hooking can't clip its draws.
+Every render pass (min/max reduction, hex-bokeh Prep/DilateH/DilateV/Vertical+Diagonal, composite)
+unconditionally sets device-context state, and `HookedPresent` hands control on to `s_origPresent`
+(and any other Present hook chained after us, e.g. F4SE Menu Framework) right afterward. A
+`PipelineStateGuard` (RAII, declared just above `RenderFrame()`) is constructed after the early
+resource checks and before the first state change, so it captures and then restores on every exit
+path: input layout, topology, VS/PS, blend state + factor + sample mask, rasterizer state,
+viewports, render targets + DSV, PS SRV slots 0–8, PS samplers 0–1, and PS constant buffer b0.
+Vertex/index buffers, the depth-stencil state, and non-PS stages are never touched by DoF, so they
+aren't saved. Class instances on the VS/PS are not preserved (FO4 doesn't use them).
+
+This was added as a hardening measure, not as the fix for any specific reported symptom: every
+pass fully re-specifies its own state each frame, which cuts against the old gap explaining the
+*sticky, restart-only* artifact. Built clean (`release` then `debug`); confirmed in-game as
+a no-regression change (DoF, HUD/menus, overlay all behave normally). `DebugOverlay.cpp` gets the same protection from Dear ImGui's
+own backend backup/restore. One piece of inherited state is also explicitly neutralized: every pass
+binds its own rasterizer state with `ScissorEnable = FALSE`, so a scissor rect left by upstream
+D3D11 hooking can't clip its draws.
 
 ### Depth-fade range: GPU min/max reduction, not a node/sample heuristic
 
