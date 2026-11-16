@@ -17,6 +17,7 @@
 #include "JumpImpulse.h"
 #include "ProcRecoil.h"
 #include "AdrenalineJitter.h"
+#include "Fidgets.h"
 #include "WetShiver.h"
 #include "CrouchLower.h"
 #include "CQBAiming.h"
@@ -640,7 +641,8 @@ namespace
             "Water Raise",
             "Weapon Drift",
             "Weight Scaling",
-            "Wet Shiver"
+            "Wet Shiver",
+            "Fidgets"
         };
 
         ImGui::Combo("Active System Debug", &s_selectedSystemIndex, systems, IM_ARRAYSIZE(systems), IM_ARRAYSIZE(systems));
@@ -4271,6 +4273,37 @@ namespace
                     ImGui::TextDisabled("Muz Offset: (no fireNode)");
                 }
 
+            }
+
+            // ── Fidgets ──────────────────────────────────────────────────────
+            if (s_selectedSystemIndex == 32) {
+                ImGui::Checkbox("Fidgets Enabled", &Fidgets::kEnabled.value);
+                ImGui::Separator();
+
+                const auto fd = Fidgets::GetDebugData();
+                const float radToDeg = MathUtils::RAD_TO_DEG;
+
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Stress:");
+                ImGui::Text("  Time Since Last Shot: %.2f s", fd.timeSinceLastShot);
+                ImGui::Text("  Continuous Fire Time: %.2f s", fd.continuousFireTime);
+                ImGui::Text("  Combat Pressure: %.2f", fd.combatPressure);
+                ImGui::Text("  Fatigue (1 - AP ratio): %.2f", fd.fatigue);
+                ImGui::ProgressBar(fd.stress, ImVec2(200.f, 0.f), "stress");
+
+                ImGui::Spacing();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Sequence:");
+                if (fd.paused) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "  PAUSED (chamber/reload/draw/sheathe/sprint)");
+                }
+                ImGui::Text("  Mode: %s", fd.adsActive ? "ADS blip" : (fd.idleFidgetAvailable ? "Hip animation" : "Hip, idle graph unavailable (skips)"));
+                ImGui::Text("  Last Rolled Count: %d", fd.lastRolledCount);
+                ImGui::Text("  Remaining: %d  (timer %.2f / %.2f s)", fd.fidgetsRemaining, fd.fidgetTimer, fd.currentInterval);
+
+                ImGui::Spacing();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "ADS Blip:");
+                ImGui::Text("  Drive: %.2f  Amplitude: %.3f", fd.blipDrive, fd.blipAmp);
+                ImGui::Text("  Roll %.3f  Pitch %.3f  Yaw %.3f (deg)", fd.blipRoll * radToDeg, fd.blipPitch * radToDeg, fd.blipYaw * radToDeg);
+                ImGui::Text("  Amplitude Mult: %.2f  Tau Mult: %.2f", fd.magnitudeMult, fd.tauMult);
             }
 
             // ── Wet Shiver ───────────────────────────────────────────────────

@@ -129,6 +129,39 @@ namespace RE
 		std::int8_t               pad80[4];        // 80
 	};
 
+	// ---- hkbStateMachine : hkbGenerator (0x88) -------------------------------
+	//  currentStateID @ 0xC0 confirmed via Ghidra (hkbStateMachine::setCurrentStateID, 0x18A0A00).
+	//  Only currentStateID is used; see ARCHITECTURE.md#Fidgets.
+	struct hkbStateMachine : public hkbGenerator
+	{
+		std::uint8_t  pad88[0x20];                    // 88
+		std::int32_t  startStateID;                   // A8
+		std::int32_t  returnToPreviousStateEventID;   // AC
+		std::int32_t  randomTransitionEventID;        // B0
+		std::int32_t  transitionToNextHigherStateID;  // B4
+		std::int32_t  transitionToNextLowerStateID;   // B8
+		std::int32_t  syncVariableIndex;              // BC
+		std::int32_t  currentStateID;                 // C0  <-- target
+		bool          wrapAroundStateID;              // C4
+		std::int8_t   maxSimultaneousTransitions;     // C5
+		std::uint8_t  startStateMode;                 // C6
+		std::uint8_t  selfTransitionMode;             // C7
+		bool          isActive;                       // C8
+		std::uint8_t  pad89[7];                       // C9
+		std::uint8_t  states[0x10];                   // D0
+		std::uint8_t  wildcardTransitions[0x10];      // E0
+		std::uint8_t  activeTransitionsEtc[0x40];     // F0
+		float         timeInState;                    // 130
+		float         lastLocalTime;                  // 134
+		std::int32_t  previousStateID;                // 138
+		std::int32_t  nextStartStateIndexOverride;    // 13C
+		bool          stateOrTransitionChanged;       // 140
+		bool          echoNextUpdate;                 // 141
+		std::uint16_t currentStateIndexAndEntered;    // 142
+	};
+	static_assert(offsetof(hkbStateMachine, currentStateID) == 0xC0);
+	static_assert(offsetof(hkbStateMachine, nextStartStateIndexOverride) == 0x13C);
+
 	// ---- hkaAnimation (only duration is needed) ------------------------------
 	struct hkaAnimation : public hkReferencedObject
 	{

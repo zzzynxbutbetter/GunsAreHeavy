@@ -747,6 +747,12 @@ namespace ClipSpeed
 	bool IsDrawActive();    // true while the draw Havok clip is confirmed active
 	bool IsSheatheActive(); // same, for the sheathe clip
 
+	// True while a hip idle state machine that handles "fidgetStart" is active (false in ADS and while lowered).
+	// See ARCHITECTURE.md#Fidgets.
+	bool IsIdleFidgetAvailable();
+	// Resets the idle round-robin to a stop that has a fidgetStart transition; false if it isn't active.
+	bool ResetIdleRoundRobin();
+
 #ifdef GUNSAREHEAVY_OVERLAY
 	struct DebugData
 	{

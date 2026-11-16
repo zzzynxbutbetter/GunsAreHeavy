@@ -195,6 +195,43 @@ namespace
 		}
 	}
 
+	// Same traversal as ForEachActiveClip, matching hkbStateMachine clones. See ARCHITECTURE.md#Fidgets.
+	template <class Fn>
+	void ForEachActiveStateMachine(RE::hkbBehaviorGraph* a_graph, Fn&& a_fn)
+	{
+		if (!a_graph || !a_graph->activeNodes) {
+			return;
+		}
+		struct HkArrayRaw
+		{
+			void**       data;
+			std::int32_t size;
+			std::int32_t capacityAndFlags;
+		};
+		auto& arr = *reinterpret_cast<HkArrayRaw*>(a_graph->activeNodes);
+		if (!arr.data || arr.size <= 0) {
+			return;
+		}
+
+		const auto smVtbl = RE::VTABLE::hkbStateMachine[0].address();
+		constexpr std::uintptr_t kNodeCloneOffset = 0x08;
+
+		for (std::int32_t i = 0; i < arr.size; ++i) {
+			auto* info = reinterpret_cast<std::uint8_t*>(arr.data[i]);
+			if (!info) {
+				continue;
+			}
+			const auto clone = *reinterpret_cast<std::uintptr_t*>(info + kNodeCloneOffset);
+			if (!LooksLikePtr(clone)) {
+				continue;
+			}
+			if (*reinterpret_cast<std::uintptr_t*>(clone) != smVtbl) {
+				continue;
+			}
+			a_fn(reinterpret_cast<RE::hkbStateMachine*>(clone), i);
+		}
+	}
+
 	RE::hkbBehaviorGraph* GetPlayerActiveBehaviorGraph()
 	{
 		auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1120,6 +1157,46 @@ namespace ClipSpeed
 	}
 
 	bool IsReloadActive() { return s_reload.active; }
+
+	// See ARCHITECTURE.md#Fidgets.
+	bool IsIdleFidgetAvailable()
+	{
+		auto* graph = GetPlayerActiveBehaviorGraph();
+		if (!graph) {
+			return false;
+		}
+		bool found = false;
+		ForEachActiveStateMachine(graph, [&](RE::hkbStateMachine* a_sm, std::int32_t) {
+			const char* name = a_sm->name.data();
+			if (ContainsCI(name, "WPNIdleReady02 StateMachine") || ContainsCI(name, "WPNIdleReady StateMachine")) {
+				found = true;
+			}
+		});
+		return found;
+	}
+
+	bool ResetIdleRoundRobin()
+	{
+		auto* graph = GetPlayerActiveBehaviorGraph();
+		if (!graph) {
+			return false;
+		}
+		RE::hkbStateMachine* target = nullptr;
+		ForEachActiveStateMachine(graph, [&](RE::hkbStateMachine* a_sm, std::int32_t) {
+			if (!target && ContainsCI(a_sm->name.data(), "WPNIdleReady02 StateMachine")) {
+				target = a_sm;
+			}
+		});
+		if (!target) {
+			return false;
+		}
+
+		// Engine setter hkbStateMachine::setCurrentStateID(int); state 0 is WPNIdleReady03, a stop with a fidgetStart transition.
+		using SetCurrentStateID_t = void(RE::hkbStateMachine*, std::int32_t);
+		REL::Relocation<SetCurrentStateID_t> setCurrentStateID{ REL::ID(656742) };
+		setCurrentStateID(target, 0);
+		return true;
+	}
 
 	void Tick(float a_dt)
 	{

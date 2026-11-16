@@ -7,6 +7,7 @@
 #include "FovSmoothing.h"
 #include "WaterRaise.h"
 #include "InstabilityLayer.h"
+#include "Fidgets.h"
 #include "JumpImpulse.h"
 #include "LeanPositioning.h"
 #include "LookInertia.h"
@@ -858,6 +859,14 @@ namespace F4SEMenuFrameworkIntegration
 			RenderPage("FOV Smoothing");
 		}
 
+		// No safety net needed: the buttons start a sequence/blip that resolves itself, no held state.
+		// See ARCHITECTURE.md#Fidgets.
+		void __stdcall RenderFidgetsPage()
+		{
+			RenderOpenPopoutToggle("Fidgets");
+			RenderPage("Fidgets");
+		}
+
 		// No safety net needed: the simulate toggles force the amplitude directly, no synthetic input.
 		// See ARCHITECTURE.md#InstabilityLayer.
 		void __stdcall RenderInstabilityLayerPage()
@@ -1068,6 +1077,7 @@ namespace F4SEMenuFrameworkIntegration
 		F4SEMenuFramework::AddSectionItem(Tr("Crouch-based Lowering"), RenderCrouchLowerPage);
 		F4SEMenuFramework::AddSectionItem(Tr("Fatigue Sway"), RenderFatigueOscillatorPage);
 		F4SEMenuFramework::AddSectionItem(Tr("Fatigue System"), RenderFatigueSystemPage);
+		F4SEMenuFramework::AddSectionItem(Tr("Fidgets"), RenderFidgetsPage);
 		F4SEMenuFramework::AddSectionItem(Tr("FOV Smoothing"), RenderFovSmoothingPage);
 		F4SEMenuFramework::AddSectionItem(Tr("Instability Layer"), RenderInstabilityLayerPage);
 		F4SEMenuFramework::AddSectionItem(Tr("Jump Impulses"), RenderJumpImpulsePage);

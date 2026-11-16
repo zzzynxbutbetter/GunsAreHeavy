@@ -8,6 +8,7 @@
 #include "InertiaUpdate.h"
 #include "RaiseSuppression.h"
 #include "AdrenalineJitter.h"
+#include "Fidgets.h"
 #include "CameraHooks.h"
 #include "ViewmodelDoFShader.h"
 #include "MathUtils.h"
@@ -80,6 +81,7 @@ namespace
 					ProcRecoil::Fire();
 					RaiseSuppression::OnFire();   // must run before GetTotalDeviationMatrix below
 					AdrenalineJitter::OnFire();
+					Fidgets::OnFire();
 					ViewmodelDoFShader::OnFire();
 					InertiaUpdate::GetTotalDeviationMatrix(s_cachedDeviationRotate);
 				}

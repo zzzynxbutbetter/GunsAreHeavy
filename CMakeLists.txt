@@ -45,6 +45,7 @@ set(SOURCES
     src/Flinch.cpp
     src/VignetteOverlay.cpp
     src/FidgetSound.cpp
+    src/Fidgets.cpp
     src/AdrenalineJitter.cpp
     src/TransitionTuning.cpp
     src/ProximityBrace.cpp
@@ -97,6 +98,7 @@ set(HEADERS
     src/Flinch.h
     src/VignetteOverlay.h
     src/FidgetSound.h
+    src/Fidgets.h
     src/AdrenalineJitter.h
     src/TransitionTuning.h
     src/Misc.h

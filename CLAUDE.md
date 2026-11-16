@@ -70,6 +70,7 @@ src/
   FatigueOscillator.cpp/.h     — three independent per-axis sway oscillators; normalized velocity getters
   FatigueSystem.cpp/.h         — AP drain while ADS; stationary/crouch regen
   FidgetSound.cpp/.h           — lower/raise settle sound; sends fidgetStart anim event
+  Fidgets.cpp/.h               — post-firing fidget sequences: hip animation, ADS simulated sway blip
   FireDeviationHook.cpp/.h     — MinHook on projectile launch; applies pose-based deviation to bullet
   Flinch.cpp/.h                — flinch / explosion rotational kick
   FovSmoothing.cpp/.h          — FOV spring smoothing

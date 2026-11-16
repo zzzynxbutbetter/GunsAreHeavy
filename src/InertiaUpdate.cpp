@@ -35,6 +35,7 @@
 #include "WaterRaise.h"
 #include "PitchLeveling.h"
 #include "InstabilityLayer.h"
+#include "Fidgets.h"
 
 // Internal types and state
 namespace
@@ -320,6 +321,7 @@ namespace
 	static RE::NiMatrix3 s_translationOscillatorRot;
 	static RE::NiPoint3  s_instabilityOscTrans{ 0.f, 0.f, 0.f };
 	static RE::NiMatrix3 s_instabilityOscRot;
+	static RE::NiMatrix3 s_fidgetBlipRot;
 
 	void ResolveSpring(InertiaUpdate::SpringType type, SpringState*& stateOut, InertiaUpdate::SpringParams*& paramsOut)
 	{
@@ -481,6 +483,8 @@ namespace
 				FatigueOscillator::Tick(dtClamped, s_proceduralSwayTrans, s_proceduralSwayRot);
 				InstabilityLayer::Tick(dtClamped);
 				InstabilityLayer::GetOscillationTransform(s_instabilityOscTrans, s_instabilityOscRot);
+				Fidgets::Tick(dtClamped);
+				Fidgets::GetBlipRotation(s_fidgetBlipRot);
 				SpeedLower::Tick(dtClamped);
 				WaterRaise::Tick(dtClamped);
 				PitchLeveling::Tick(dtClamped);
@@ -584,6 +588,7 @@ void InertiaUpdate::Install()
 
 	s_proceduralSwayRot.MakeIdentity();
 	s_instabilityOscRot.MakeIdentity();
+	s_fidgetBlipRot.MakeIdentity();
 
 	s_handler = new InertiaUpdateHandler(pc->data);
 	pc->RegisterHandler(s_handler);
@@ -873,6 +878,7 @@ namespace
 	const RE::NiMatrix3& swayRot  = s_proceduralSwayRot; // cached from Tick() in DoUpdate
 	const RE::NiMatrix3& driftRot = s_translationOscillatorRot;
 	const RE::NiMatrix3& instabilityOscRot = s_instabilityOscRot;
+	const RE::NiMatrix3& fidgetBlipRot = s_fidgetBlipRot;
 
 	RE::NiPoint3 dummyTrans; // rotate-only pass; matches GetProceduralTransform's translate-only pass
 
@@ -932,7 +938,8 @@ namespace
 		MathUtils::MatMul(recoilRot,
 		MathUtils::MatMul(swayRot,
 		MathUtils::MatMul(instabilityOscRot,
-		MathUtils::MatMul(driftRot, lowerRot))))));
+		MathUtils::MatMul(fidgetBlipRot,
+		MathUtils::MatMul(driftRot, lowerRot)))))));
 
 		if (s_pipboyFader < 0.999f) {
 			a_rotate.MakeIdentity();
@@ -1002,9 +1009,11 @@ void InertiaUpdate::ResetSpring()
 
 	s_proceduralSwayRot.MakeIdentity();
 	s_instabilityOscRot.MakeIdentity();
+	s_fidgetBlipRot.MakeIdentity();
 
 	FatigueOscillator::Reset();
 	InstabilityLayer::Reset();
+	Fidgets::Reset();
 	AdrenalineJitter::Reset();
 	RaiseSuppression::Reset();
 	SpeedLower::Reset();
@@ -1036,9 +1045,11 @@ void InertiaUpdate::ResetWeaponSprings()
 
 	s_proceduralSwayRot.MakeIdentity();
 	s_instabilityOscRot.MakeIdentity();
+	s_fidgetBlipRot.MakeIdentity();
 
 	FatigueOscillator::Reset();
 	InstabilityLayer::Reset();
+	Fidgets::Reset();
 	AdrenalineJitter::Reset();
 	RaiseSuppression::Reset();
 	SpeedLower::Reset();

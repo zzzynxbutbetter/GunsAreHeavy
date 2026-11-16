@@ -26,6 +26,7 @@
 #include "Flinch.h"
 #include "VignetteOverlay.h"
 #include "FidgetSound.h"
+#include "Fidgets.h"
 #include "AdrenalineJitter.h"
 #include "ProximityBrace.h"
 #include "LimbPainOverride.h"
@@ -95,6 +96,7 @@ namespace
 			VignetteOverlay::Install();
 			LimbPainOverride::Install();
 			FidgetSound::Install();
+			Fidgets::Install();
 			AdrenalineJitter::Install();
 			ProximityBrace::Install();
 			JumpImpulse::Install();

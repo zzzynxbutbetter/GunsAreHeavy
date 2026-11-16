@@ -1566,6 +1566,80 @@ function's own role: a functional transition cue, not a decorative fidget.
 
 ---
 
+## Fidgets (`src/Fidgets.h`, `src/Fidgets.cpp`)
+
+Post-firing fidget sequences: after a burst ends, plays the weapon's real fidget animation in
+hipfire and a procedural "blip" in ADS. Distinct from `FidgetSound`'s settle triggers and Weapon
+Drift's Fidget group (ambient, hipfire-only, fired off idle-drift holds) — those are untouched.
+Revives the dropped `StressFidget` design (a pre-TunableRegistry snapshot, never documented here):
+grace timer, stress, weighted count cascade, randomized intervals.
+
+### Why ADS needs a simulation at all
+
+The player's behavior graph (`GunBehavior.hkx`, unpacked via hkxpack) has no fidget in its ADS
+branch. `DefaultBehavior` holds `WPNDefaultState` (hip) and `WPNSightedState` (ADS), entered/left by
+`rifleSightedStart`/`rifleSightedEnd`. `fidgetStart` has exactly three transitions, all on hip idle
+stops (`WPNIdleReady01/03/06`), with no condition and flags 0 — so there is no gate to patch; the
+transition target simply doesn't exist while sighted (or while lowered, in the GunDown states).
+Authoring a graph node at runtime was rejected: it means building and registering Havok nodes, and
+the hip fidget clips are authored from the hip pose and would yank the weapon out of the sight picture.
+
+### Hipfire vs ADS decision
+
+`FirePulse()` branches on `RaiseSuppression::IsADSActive()`: ADS starts a blip; otherwise it plays the
+animation only if `ClipSpeed::IsIdleFidgetAvailable()` (a "WPNIdleReady02 StateMachine" or
+"WPNIdleReady StateMachine" clone is in the active-node list), else it skips. A lowered weapon is not
+"ready", so no blip there. Each pulse re-evaluates, so aiming mid-sequence switches to blips.
+
+### Round-robin dead end
+
+"WPNIdleReady02 StateMachine" cycles idle stops; `WPNIdleReady05` has no `fidgetStart` transition, so
+a fidget sent while it sits there is silently dropped. `ClipSpeed::ResetIdleRoundRobin()` calls the
+engine's own `hkbStateMachine::setCurrentStateID(0)` (`REL::ID(656742)`, exe 0x18A0A00;
+`currentStateID` @ +0xC0, confirmed via Ghidra) before each pulse, so state 0 (`WPNIdleReady03`) is
+current and the event goes through the normal transition pipeline. `hkbStateMachine` was re-added to
+`AnimGraphRE.h` for this.
+
+### Sequence logic (from StressFidget, with fixes)
+
+`OnFire()` (called from `FireDeviationHook`, once per shot-frame) sums the gap before each shot while
+it is under `kGracePeriod`, giving continuous fire time; a longer gap restarts it. Once a sequence is
+armed and the grace period elapses, `RollFidgetCount()` rolls 1..`kMaxFidgets`; the 2nd and each
+further fidget needs a coin flip of `chance * stress^kStressCurveExp`. Stress =
+`clamp(combatPressure*w + fireTime/max*w + (1 - APratio)*w, 0, 1)` (fatigue is new). Everything
+pauses while chamber/reload/draw/sheathe/sprint is active. **Fix over the old version:** the old code
+rolled a sequence `kGracePeriod` seconds after load with no shot fired; `s_armed` (set only by
+`OnFire`/Simulate Fidget) now gates the roll.
+
+### ADS blip
+
+Own three-sine oscillator (separate phases and tunables from `InstabilityLayer`, which it shares only
+the shape idea with), rotation only, composed in `InertiaUpdate`'s orbited chain right after the
+instability rotation. Not added to `InstabilityLayer`'s direct-read sources, so a blip never feeds
+instability sway. Each blip resets the phases to 0 and holds a drive for `kBlipHoldTime`, smoothed by
+`kBlipTau * tauMult` exactly like instability's amplitude (so tau governs both build-up and decay).
+The drive level is normalized to `1 / (1 - exp(-hold/tau))` so the smoothed amplitude peaks at 1 by
+the end of the hold regardless of tau — otherwise a short hold with a long tau would never reach the
+configured Maximum angles. `kBlipVariation` randomizes overall strength and per-axis share, and picks a
+random sign per axis when above 0.
+
+### Scaling
+
+Two independent pools, each with its own Simulate toggles in the ground-truth isolation pattern:
+Amplitude (multiplies the max angles) and Tau (multiplies `kBlipTau`). Same sum-of-terms,
+unclamped form as `InstabilityLayer`: `1 + sum(penalty*x) - sum(bonus*x)`. Penalties: weapon weight,
+arm armor weight, fatigue (`1 - AP`), movement speed, arm limb condition. Bonuses: agility, crouch,
+power armor. Combat pressure is deliberately absent — it already feeds stress, so counting it again
+would double it. Strength is not used (the instability layer's strength bonus is replaced by agility).
+Blip frequencies are fixed tunables, not scaled, matching instability.
+
+### Not yet verified
+
+Built clean (`release` then `debug`); not yet tested in-game. In particular the hip path's reliance on
+`IsIdleFidgetAvailable()` matching live graph node names, and the blip's felt strength, are untested.
+
+---
+
 ## ProcRecoil (`src/ProcRecoil.h`, `src/ProcRecoil.cpp`)
 
 Per-shot procedural recoil: a spring impulse (`kRecoil_Rot`/`kRecoil_Trans`) kicked on every
