@@ -4177,6 +4177,29 @@ wasAiming)` re-arms the plain booleans with no `ReloadADSHold` engagement, since
 viewmodel's pose or camera anchor changes on a stance toggle. As a second, independent layer of
 protection, `ViewmodelDoFShader::OnADSEnter()` was also made idempotent.
 
+**Regression found via an in-game event trace (2026-11-15) — the branch needs an engine re-Enter.** A real
+RMB-press exit landing inside the stance grace window (`stanceWin=true`, `adsHeld` true, `wasAiming`
+true at the exit instant) took this branch and re-armed the flag although the engine had really left
+ADS (`gunState` 6→0, no `sightedStateEnter` after). The flag then stayed true with the engine not
+aiming for ~4.6s until the next press: follower never engaged (vanilla transition ran unadjusted)
+and everything reading `IsADSActive()` (Bodycam, etc.) stayed on. Nominal stance toggles differ in
+exactly one way: the engine fires Exit, `weaponDraw`, Enter back-to-back in one frame. Fix:
+`s_enterSinceLastExit` (cleared on every Exit, set on every Enter) is ANDed into `stanceTransition`
+in the deferred task, so a real exit falls through to the genuine-exit branch. Untested for stance
+cases where the engine's re-Enter might arrive later than the deferred task (one frame after Exit);
+the watchdog below is the backstop for that.
+
+### Stuck-flag watchdog (`AnimEventHook::TickStuckADSWatchdog`)
+
+Backstop for any path that leaves `RaiseSuppression::IsADSActive()` true after the engine stopped
+aiming (the exit event may never come, since the engine already left ADS). Ticked from
+`InertiaUpdate::DoUpdate`; if the flag is on and `gunState` is not 6/8 for 0.5s it runs the normal
+ADS-off unwind and logs a warning. Exempt (timer reset) while not drawn, melee, reloading,
+incapacitated, Pipboy, any `ReloadADSHold` state, or inside the stance grace window — the same
+exemptions as the trace's desync detector had, plus reloading/stance. 0.5s is hardcoded;
+it is a desync filter, not a tunable. A watchdog warning in the log means some path still desyncs
+the flag; trace the path rather than relying on the watchdog.
+
 ### Other notable findings
 
 - **Chamber tracking is not event-driven.** `initiateBoltStart` also fires on plain semi-auto

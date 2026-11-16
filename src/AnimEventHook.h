@@ -20,4 +20,5 @@ namespace AnimEventHook
 	// Called from CameraHooks.cpp when ReloadADSHold::Update() detects the player releasing ADS
 	// input mid-reload — runs the same ADS-off unwind as a normal sightedStateExit.
 	void OnReloadHoldPlayerReleased();
+	void TickStuckADSWatchdog(float a_dt);
 }

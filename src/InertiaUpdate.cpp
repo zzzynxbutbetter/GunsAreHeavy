@@ -436,6 +436,8 @@ namespace
 			AttachmentScaling::ForceRefresh();
 		}
 
+		AnimEventHook::TickStuckADSWatchdog(dtClamped);
+
 		WeightScaling::Tick();
 		AttachmentScaling::Tick();
 		SpecialScaling::Update();

@@ -64,6 +64,7 @@ namespace
 
 	static bool           s_expectingChamber{ false };
 	static bool           s_wasAimingAtLastExit{ false };
+	static bool           s_enterSinceLastExit{ false };
 
 	static constexpr std::string_view kEventBeginDraw    = "BeginWeaponDraw";
 	static constexpr std::string_view kEventDraw         = "weaponDraw";
@@ -227,6 +228,7 @@ namespace
 			}
 #endif
 			s_isReloading = false;
+			s_enterSinceLastExit = true;
 			if (!s_isMeleeEquipped) {
 				FatigueSystem::SetADS(true);
 				RaiseSuppression::SetADS(true);
@@ -250,6 +252,7 @@ namespace
 			// gunState only reliably reads {6,8} ("aiming") at this exact instant — captured
 			// synchronously rather than re-polled later. See ARCHITECTURE.md#AnimEventHook.
 			s_wasAimingAtLastExit = (player->gunState == 6 || player->gunState == 8);
+			s_enterSinceLastExit = false;
 			// Vanilla also fires this on crouch/stand transitions during an already-active hold — ignored as a duplicate.
 			if (!s_isMeleeEquipped && !ReloadADSHold::IsActive()) {
 				ReloadADSHold::CaptureExitPose();
@@ -263,7 +266,8 @@ namespace
 					const bool adsHeld = InputBlockHooks::IsADSButtonHeld();
 					const bool wasAiming = s_wasAimingAtLastExit;
 					// See ARCHITECTURE.md#AnimEventHook (Stance-transition continuation).
-					const bool stanceTransition = CameraHooks::IsStanceTransitionActive();
+					// Only a stance exit the engine re-entered is spurious; a real exit has no Enter after it.
+					const bool stanceTransition = CameraHooks::IsStanceTransitionActive() && s_enterSinceLastExit;
 					if (isReloading && (adsHeld || wasAiming) && !ReloadADSHold::IsSuppressedThisReload()) {
 						FatigueSystem::SetADS(true);
 						RaiseSuppression::SetADS(true);
@@ -375,6 +379,35 @@ bool AnimEventHook::IsMeleeEquipped() { return s_isMeleeEquipped; }
 bool AnimEventHook::IsReloading() { return s_isReloading; }
 void AnimEventHook::SetReloading(bool a_reloading) { s_isReloading = a_reloading; }
 bool AnimEventHook::IsIncapacitated() { return s_cameraOverrideActive || s_isDrinking; }
+
+void AnimEventHook::TickStuckADSWatchdog(float a_dt)
+{
+	// Clears an ADS flag the engine no longer backs. See ARCHITECTURE.md#AnimEventHook (Stuck-flag watchdog).
+	static constexpr float kStuckSec = 0.5f;
+	static float s_stuckSec = 0.0f;
+
+	auto* player = RE::PlayerCharacter::GetSingleton();
+	const bool engineAiming = player && (player->gunState == 6 || player->gunState == 8);
+	const bool exempt = !player || player->weaponState != RE::WEAPON_STATE::kDrawn || s_isMeleeEquipped ||
+		s_isReloading || IsIncapacitated() || InertiaUpdate::IsPipboyActive() ||
+		ReloadADSHold::IsActive() || ReloadADSHold::IsExiting() || ReloadADSHold::IsLingering() ||
+		CameraHooks::IsStanceTransitionActive();
+	if (!RaiseSuppression::IsADSActive() || engineAiming || exempt) {
+		s_stuckSec = 0.0f;
+		return;
+	}
+	s_stuckSec += a_dt;
+	if (s_stuckSec < kStuckSec) {
+		return;
+	}
+	s_stuckSec = 0.0f;
+	F4SE::log::warn("AnimEventHook: ADS flag stuck on with engine not aiming (gunState={}), clearing",
+		static_cast<int>(player->gunState));
+	FatigueSystem::SetADS(false);
+	RaiseSuppression::SetADS(false);
+	ProximityBrace::SetADS(false);
+	ViewmodelDoFShader::OnADSExit();
+}
 
 void AnimEventHook::OnReloadHoldPlayerReleased()
 {
