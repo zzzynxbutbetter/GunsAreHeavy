@@ -53,7 +53,7 @@ namespace ProximityLower {
         .defaultValue = false, .transient = true,
     }};
 
-    // See ARCHITECTURE.md#Pistol-pose-override. false = always use the rifle pose.
+    // See ARCHITECTURE.md#PistolPoseOverride. false = always use the rifle pose.
     inline TunableRegistry::GAHTunable<bool> kUsePistolPose{{
         .section = "Proximity-based Lowering", .group = "Core", .key = "UsePistolPose",
         .label = "Use Pistol Pose",
@@ -203,7 +203,7 @@ namespace ProximityLower {
         .defaultValue = -2.5f, .min = -10.0f, .max = 10.0f,
     }};
 
-    // ---- Pistol Pose. See ARCHITECTURE.md#Pistol-pose-override. ----
+    // ---- Pistol Pose. See ARCHITECTURE.md#PistolPoseOverride. ----
 
     // Forces the pistol pose even with no pistol equipped (and even with Use Pistol Pose off).
     inline TunableRegistry::GAHTunable<bool> kSimPistolPose{{

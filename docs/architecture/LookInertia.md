@@ -45,6 +45,12 @@ effect on the world camera.
 speed doesn't depend on how the main spring is tuned. (`LeanPositioning` uses the same pattern with its own
 `kAdsFadeSpringK`, default 50.)
 
+`s_adsFade` targets the active mode's ADS multiplier (`kBodycamAdsMult` in native Bodycam,
+`kConventionalAdsMult` otherwise). The ADS-blend Bodycam branch skips the fade and applies `kBodycamAdsMult`
+directly, since its output only blends in while ADS. Before this was split, `s_adsFade` always targeted the
+Conventional multiplier, so in native Bodycam the grayed-out Conventional slider applied and the Bodycam one
+didn't.
+
 ## Mode-specific scaling
 
 - **Bodycam uses Agility, Conventional uses Strength.** Bodycam moves the real world camera on a simulated
@@ -97,9 +103,9 @@ overshoots", so negating makes it undershoot (lag). Roll is unaffected.
   Conventional groups: `.isEnabled = [] { return !kUseBodycamMode.value; }`; Bodycam groups:
   `return kUseBodycamMode.value || kBodycamInADS.value;`; `kBodycamInADS` itself is gated on
   `!kUseBodycamMode` (native Bodycam always uses its own tunables).
-- **`kBodycamRotGainDeg` is dead code left in deliberately** (carried from the unused `Params::rotGain`):
-  Bodycam derives its target from the hold gap, not rotGain×velocity. Declared but unread until intent is
-  confirmed.
+- **Bodycam has no Rotation Gain.** Its target is the hold gap, not gain × look speed, and the gap is
+  roughly look speed × `kBodycamInputDelay`, so Input Delay already sets lag size. A `kBodycamRotGainDeg`
+  slider existed but was never read, and was removed rather than wired in as a gap multiplier.
 - Bounds: `hardMin=0` on spring K/damping and `MaxAngle`/`MaxRollAngle`; `hardMin=0.01` on
   `VelocityStiffnessRefSpeed`; tau fields and `StiffVelocityCurveExp` unbounded (guarded inline:
   `max(tau, 0.001f)`, `max(exp, 0.01f)`); fracs via `LinearPenaltyKMult` unbounded, raw `(1∓frac*x)` get

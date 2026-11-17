@@ -14,7 +14,7 @@ namespace
 {
     using namespace SpeedLower;  // tuning constants now live in SpeedLower.h
 
-    // See ARCHITECTURE.md#Pistol-pose-override.
+    // See ARCHITECTURE.md#PistolPoseOverride.
     RE::BGSKeyword* GetPistolKeyword()
     {
         static auto* kwd = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x0001F948);

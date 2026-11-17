@@ -86,7 +86,7 @@ namespace
 	// asymmetric attack/release tau — see ARCHITECTURE.md#LookInertia.
 	static float s_velMagSmoothed = 0.f;
 
-	// Dedicated ADS fade spring — fixed ~0.35s settle toward kConventionalAdsMult. See ARCHITECTURE.md#LookInertia.
+	// Dedicated ADS fade spring — fixed ~0.35s settle toward the active mode's ADS multiplier. See ARCHITECTURE.md#LookInertia.
 	static float s_adsFade    = 1.f;
 	static float s_adsFadeVel = 0.f;
 
@@ -367,9 +367,10 @@ namespace LookInertia
 		s_yawVelSmoothed   = MathUtils::Lerp(s_yawVelSmoothed, s_yawVelRaw, smoothAlpha);
 		s_pitchVelSmoothed = MathUtils::Lerp(s_pitchVelSmoothed, s_pitchVelRaw, smoothAlpha);
 
-		// ---- ADS fade (s_adsFade) — scoped to the Conventional branch's target magnitude only. ----
+		// ---- ADS fade (s_adsFade) — targets the active mode's ADS multiplier. ----
 		{
-			const float adsFadeTarget = RaiseSuppression::IsADSActive() ? kConventionalAdsMult.value : 1.0f;
+			const float adsMult = isBodycamMode ? kBodycamAdsMult.value : kConventionalAdsMult.value;
+			const float adsFadeTarget = RaiseSuppression::IsADSActive() ? adsMult : 1.0f;
 			const float adsFadeC = 2.f * std::sqrt(kAdsFadeSpringK.value);
 			MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
 				MathUtils::StepSpring(adsFadeTarget, s_adsFade, s_adsFadeVel, kAdsFadeSpringK.value, adsFadeC, stepDt);
@@ -410,8 +411,8 @@ namespace LookInertia
 
 			const auto mag = GetBodycamMagnitudeScale(ComputeBodyMagInputs());
 			const float magnitudeMult = mag.total;
-			// s_adsFade only applies in native mode; kBodycamAdsMult defaults to 1.0f so it'd be a no-op anyway.
-			const float totalMult = isBodycamMode ? magnitudeMult * s_adsFade : magnitudeMult;
+			// ADS-blend output is only weighted in while ADS, so it takes kBodycamAdsMult directly.
+			const float totalMult = magnitudeMult * (isBodycamMode ? s_adsFade : kBodycamAdsMult.value);
 
 			const auto stiff = GetBodycamStiffnessScale(ComputeBodyStiffInputs(), s_velMagSmoothed);
 			const float stiffnessScale = stiff.total;

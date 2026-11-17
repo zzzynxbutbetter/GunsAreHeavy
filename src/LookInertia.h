@@ -413,15 +413,8 @@ namespace LookInertia
 	}};
 
 	// Bodycam-style Inertia: grayed out unless Mode is Bodycam or the ADS blend (kBodycamInADS) is on.
-	// kBodycamRotGainDeg is unused by Tick(); see ARCHITECTURE.md#LookInertia before changing it.
+	// No Rotation Gain here; lag size comes from Input Delay. See ARCHITECTURE.md#LookInertia.
 
-	inline TunableRegistry::GAHTunable<float> kBodycamRotGainDeg{{
-		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamRotGainDeg",
-		.label = "Rotation Gain",
-		.description = "Degrees of rotational lag per rad/s of look speed",
-		.defaultValue = 11.5f, .min = 0.0f, .max = 100.0f,
-		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
-	}};
 	inline TunableRegistry::GAHTunable<float> kBodycamMaxAngleDeg{{
 		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamMaxAngleDeg",
 		.label = "Maximum Angle",
@@ -560,7 +553,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Bodycam-style Inertia", .key = "BodycamVelocityStiffnessAttackTau",
 		.label = "Velocity Stiffness Attack Tau",
 		.description = "Seconds; how fast stiffness climbs as look speed increases",
-		.defaultValue = 0.001f, .min = 0.005f, .max = 0.3f,
+		.defaultValue = 0.001f, .min = 0.001f, .max = 0.3f,
 		.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 	}};
 	inline TunableRegistry::GAHTunable<float> kBodycamVelocityStiffnessReleaseTau{{
@@ -687,7 +680,7 @@ namespace LookInertia
 		.section = "Look Inertia", .group = "Bodycam-style Scaling (Magnitude)", .key = "BodycamMagArmConditionPenaltyFrac",
 		.label = "Arm Limb Condition Penalty",
 		.description = "Percentage of magnitude increase when both arms are crippled",
-		.defaultValue = 0.00f, .min = 0.01f, .max = 1.00f,
+		.defaultValue = 0.00f, .min = 0.0f, .max = 1.00f,
 		.hardMin = -1.0f,
 				.isEnabled = [] { return kUseBodycamMode.value || kBodycamInADS.value; },
 		.inlineWithPrevious = true,
