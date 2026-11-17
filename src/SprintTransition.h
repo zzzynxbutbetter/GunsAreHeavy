@@ -350,7 +350,6 @@ namespace SprintTransition
 
 	bool  IsTracking();     // true while sprint entry curve is active
 	bool  IsExiting();      // true while sprint exit residual is fading
-	float GetCurveTimer();  // elapsed sprint entry curve time (seconds)
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	struct DebugData

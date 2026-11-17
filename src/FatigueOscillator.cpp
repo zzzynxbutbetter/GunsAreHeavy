@@ -57,7 +57,6 @@ namespace
 	// Derived angular velocities (for momentum tracking)
 	static float s_rollOmega{ 0.f };
 	static float s_pitchOmega{ 0.f };
-	static float s_yawOmega{ 0.f };
 
 	// Amplitude Variation State (Decoupled)
 	static float s_ampScale{ 1.0f };
@@ -195,7 +194,7 @@ namespace FatigueOscillator
 		s_rollPhase = 0.f;
 		s_pitchPhase = 0.f;
 		s_yawPhase = 0.f;
-		s_rollOmega = 0.f; s_pitchOmega = 0.f; s_yawOmega = 0.f;
+		s_rollOmega = 0.f; s_pitchOmega = 0.f;
 
 		s_ampScale = 1.0f; s_targetAmpScale = 1.0f; s_timerAmp = 0.f;
 
@@ -253,7 +252,6 @@ namespace FatigueOscillator
 		// Cache previous phases to calculate angular velocity
 		const float prevRollPhase  = s_rollPhase;
 		const float prevPitchPhase = s_pitchPhase;
-		const float prevYawPhase   = s_yawPhase;
 
 		// Get warped effective phases — each axis fully decoupled.
 		s_rollPhase  = GetBreathingPhase(s_rollCycle, apRatio);
@@ -271,10 +269,6 @@ namespace FatigueOscillator
 		float deltaPitchPhase = s_pitchPhase - prevPitchPhase;
 		if (deltaPitchPhase < -kTwoPi * 0.5f) deltaPitchPhase += kTwoPi;
 		s_pitchOmega = (a_dt > 0.f) ? (deltaPitchPhase / a_dt) : 0.f;
-
-		float deltaYawPhase = s_yawPhase - prevYawPhase;
-		if (deltaYawPhase < -kTwoPi * 0.5f) deltaYawPhase += kTwoPi;
-		s_yawOmega = (a_dt > 0.f) ? (deltaYawPhase / a_dt) : 0.f;
 
 		// Ground-truth isolation: while any Scaling simulate toggle is on, every other term reads neutral.
 		// See ARCHITECTURE.md#FatigueOscillator.

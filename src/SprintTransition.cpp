@@ -395,7 +395,6 @@ namespace SprintTransition
 
 	bool  IsTracking()    { return s_sprintTracking; }
 	bool  IsExiting()     { return s_sprintExiting; }
-	float GetCurveTimer() { return s_sprintCurveTimer; }
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	DebugData GetDebugData()

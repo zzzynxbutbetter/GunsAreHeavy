@@ -75,8 +75,6 @@ namespace
     static float                     s_tempFaceHit = RaycastUtils::kNoHit;
     static bool                      s_tempClearPassed = false;
 
-    static int   s_diagFrame = 0;  // periodic trace throttle
-
     ProximityBrace::BraceType Classify() noexcept
     {
         using BT = ProximityBrace::BraceType;
@@ -290,7 +288,6 @@ namespace ProximityBrace
         s_ledgeClearPassed = false;
         s_tempFaceHit      = RaycastUtils::kNoHit;
         s_tempClearPassed  = false;
-        s_diagFrame    = 0;
     }
 
     void SetADS(bool active)
@@ -317,7 +314,6 @@ namespace ProximityBrace
             return;
         }
 
-        s_diagFrame++;
         // Simulated brace bypasses the ADS gate, raycasts and warm-up entirely.
         if (const BraceType simBrace = GetSimulatedBrace(); simBrace != BraceType::kNone) {
             s_currentBrace = simBrace;

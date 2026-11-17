@@ -33,15 +33,8 @@ namespace CameraHooks
 	// Viewmodel camera's own near/far clip (game units). False, outputs untouched, before resolved.
 	bool GetViewmodelCameraFrustum(float& outNear, float& outFar);
 
-	bool IsSprintTracking();
-	bool IsSprintExiting();
-	float GetSprintCurveTimer();
-
 	// True for kCrouchTransitionSec after player->stance flips — see ARCHITECTURE.md#CameraHooks.
 	bool IsStanceTransitionActive();
-
-	// Gates ADS_FRAME/ADS_ENTRY diagnostic logs to real ADS transitions.
-	void OpenADSDiagWindow(float seconds = 3.0f);
 
 	// Radians from COMInserted1st (Uneducated Shooter). Positive = right lean. 0 if US absent.
 	float GetCurrentLeanRollRad();

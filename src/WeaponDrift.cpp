@@ -33,7 +33,6 @@ namespace
 	static float s_blendFactor{ 0.f };
 	static float s_adsFade{ 1.f };
 	static float s_adsFadeVel{ 0.f };
-	static bool  s_wasADSActive{ false };
 
 	// Indices match the {X, Y, Z, Roll, Pitch, Yaw} order used below. See ARCHITECTURE.md#FidgetSound.
 	static constexpr int kNumDriftAxes = 6;
@@ -134,7 +133,6 @@ namespace WeaponDrift
 		s_blendFactor = 0.f;
 		s_adsFade = 1.f;
 		s_adsFadeVel = 0.f;
-		s_wasADSActive = false;
 
 		for (auto& tracker : s_fidgetSpeedTrackers) tracker.Reset();
 		for (auto& state : s_fidgetStates) state = {};
@@ -152,7 +150,6 @@ namespace WeaponDrift
 		s_blendFactor = std::min(1.0f, s_blendFactor + a_dt * kBlendInSpeed.value);
 
 		const bool adsActive = RaiseSuppression::IsADSActive();
-		s_wasADSActive = adsActive;
 
 		// Critically-damped spring, not a fixed-duration timer — see ARCHITECTURE.md#WeaponDrift for
 		// the confirmed single-frame-spike and re-toggle-snap bugs this fixes.
@@ -214,7 +211,6 @@ namespace WeaponDrift
 		s_blendFactor = 0.f;
 		s_adsFade = 1.f;
 		s_adsFadeVel = 0.f;
-		s_wasADSActive = false;
 
 		for (auto& tracker : s_fidgetSpeedTrackers) tracker.Reset();
 		for (auto& state : s_fidgetStates) state = {};
@@ -276,7 +272,7 @@ namespace WeaponDrift
 			},
 			.blendFactor = s_blendFactor,
 			.adsFade = s_adsFade,
-			.adsProgress = s_adsFadeVel,
+			.adsFadeVel = s_adsFadeVel,
 			.rampFraction = kRampFraction.value,
 			.fidgetCooldownTimer = s_fidgetCooldownTimer
 		};

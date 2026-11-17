@@ -34,9 +34,10 @@ pose immediately (not deferred, so the reference is the true interruption pose) 
 call `ViewmodelDoFShader::OnADSExit()`**: `OnADSEnter()` has visible side effects (focus pulse, ramp
 reset), so Exit-then-Enter across the one-frame gap would blip DoF on every ADS-held reload. The deferred
 task decides via `s_isReloading` plus `adsHeld`/`wasAiming` whether to re-arm (continuation) or call the
-real `OnADSExit()`. `s_isReloading` is set unconditionally at reload start (not gated on
-`!s_expectingChamber`): a stale `s_expectingChamber` from an earlier `WeaponFire` with no `ReloadEnd`
-wrongly suppressed it for a genuine later reload.
+real `OnADSExit()`. `s_isReloading` is set unconditionally at reload start. It used to be gated on a "chamber expected"
+flag set by `WeaponFire`, but a stale flag from a `WeaponFire` with no `ReloadEnd` wrongly suppressed it
+for a genuine later reload. That flag has since been removed; chambering is detected by ClipSpeed's
+self-start probe (`ClipSpeed::IsChamberActive()`).
 
 **CQBAiming's Remember-mode contract is the opposite:** `CQBAiming::OnADSEnter()` fires on every non-melee
 `sightedStateEnter`, including reload-hold continuations.

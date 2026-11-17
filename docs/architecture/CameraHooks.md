@@ -9,9 +9,8 @@ in the project: read this before touching anything here.
 Two entirely separate mechanisms; everything below assumes the distinction.
 
 - **`s_ptr_1stPersonCamera`** (`REL::ID 380177`, hooked via `Set1stPersonCameraLocation` /
-  `Move1stPersonToOrigin` / the muzzle-flash position hook) is **viewmodel-only**: moving it changes
-  how the weapon/hands render and nothing else (confirmed against GunMover, which hooks the same
-  triad/ID for the same purpose). Every system that manipulates it (SpeedLower, CrouchLower,
+  `Move1stPersonToOrigin`) is **viewmodel-only**: moving it changes how the weapon/hands render and
+  nothing else (confirmed against GunMover, which hooks the same functions/ID for the same purpose). Every system that manipulates it (SpeedLower, CrouchLower,
   RelaxedLower, Sprint, ADS spring, ReloadADSHold, StrafeRoll, ProximityLower, JumpImpulse,
   LeanPositioning, LookInertia, AdrenalineJitter, WaterRaise, sway/jitter oscillators) is confined to
   the viewmodel by construction.
@@ -171,6 +170,10 @@ correction) and `cqbRot`, and applies the sprint rotation unconditionally.
 - The orbited rotation moves position and rotation together, so a world-fixed point (the muzzle) needs
   the matching pivot-offset correction; naive rotation dropped the position term and the marker
   spiralled away from the barrel under pure roll.
+- **The fire node is never moved.** An earlier design moved the projectile node (backing up its
+  original position) and offset the muzzle flash to match through a `MuzzleFlashPosition3D` hook. The
+  node move was replaced by `FireDeviationHook` adding `s_muzzleCamRelRenderPos` to the launch origin,
+  which left the muzzle-flash hook subtracting a zero offset, so it was removed.
 - Translation channels are fetched early but added *after* the rotation step, like the viewmodel
   camera (adding earlier couples a system's roll into its vertical translation: seen as CrouchLower's
   roll leaking into horizontal drift).
@@ -212,7 +215,3 @@ when `firstPerson3D` changed, so a reference from one weapon/pose persisted acro
 and weapon swaps. Suspected (unconfirmed) cause of fire-deviation angles staying distorted until a
 save reload; sprint/ADS/relaxed lowering can't occur mid-draw so the capture pose is clean. Treat as
 a hypothesis until retested in-game.
-
-## Known gaps
-
-`OpenADSDiagWindow(float seconds)` is declared with an empty body (placeholder).

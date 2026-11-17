@@ -2597,7 +2597,7 @@ namespace
                 ImGui::Text("  Spawn Blend:       %.3f / 1.000", wd.blendFactor);
                 ImGui::ProgressBar(wd.blendFactor, ImVec2(-1.f, 12.f));
 
-                ImGui::Text("  ADS Fade Recovery: %.3f / 1.000 (Timer: %.2fs)", wd.adsFade, wd.adsProgress * 1.5f);
+                ImGui::Text("  ADS Fade Recovery: %.3f / 1.000 (Vel: %+.3f/s)", wd.adsFade, wd.adsFadeVel);
                 ImGui::ProgressBar(wd.adsFade, ImVec2(-1.f, 12.f));
                 ImGui::Text("  Ramp Fraction:     %.2f%% (Trapezoid ramp width)", wd.rampFraction * 100.f);
                 ImGui::Text("  Fidget Cooldown:   %.2fs remaining (shared across all 6 axes)", wd.fidgetCooldownTimer);

@@ -80,7 +80,6 @@ namespace
 	// the result via Set*Offset, so no SpringParams/K/damping config exists for these channels.
 	static SpringState             s_sprintState;
 	static SpringState             s_sprintRotState;
-	static float                   s_sprintTimer = 0.f;
 
 	static SpringState             s_reloadHoldState;
 	static SpringState             s_reloadHoldRotState;
@@ -311,9 +310,6 @@ namespace
 			return 1.0f;
 		}
 	}
-
-	using Clock = std::chrono::steady_clock;
-	static Clock::time_point s_lastTick{};
 
 	static RE::NiPoint3 s_proceduralSwayTrans{ 0.f, 0.f, 0.f };
 	static RE::NiMatrix3 s_proceduralSwayRot;
@@ -569,8 +565,6 @@ void InertiaUpdate::Install()
 	auto* pc = RE::PlayerControls::GetSingleton();
 	if (!pc) return;
 
-	s_lastTick = Clock::now();
-
 	s_adsState.Reset();
 	s_adsRotState.Reset();
 	s_recoilRotState.Reset();
@@ -693,7 +687,6 @@ void InertiaUpdate::ResetSprintFollower()
 {
 	s_sprintState.Reset();
 	s_sprintRotState.Reset();
-	s_sprintTimer = 0.f;
 }
 
 void InertiaUpdate::GetSprintFollowerState(RE::NiPoint3& a_transOffset, RE::NiPoint3& a_rotOffset,

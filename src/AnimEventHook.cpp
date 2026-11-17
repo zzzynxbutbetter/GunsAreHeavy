@@ -62,7 +62,6 @@ namespace
 	static bool           s_cameraOverrideActive{ false };
 	static bool           s_isDrinking{ false };
 
-	static bool           s_expectingChamber{ false };
 	static bool           s_wasAimingAtLastExit{ false };
 	static bool           s_enterSinceLastExit{ false };
 
@@ -126,7 +125,6 @@ namespace
 		const std::string_view payload{ a_event.payload.c_str() };
 
 		if (payload == "WeaponFire") {
-			s_expectingChamber = true;
 			s_isReloading = false;
 		}
 		else if (IsReloadStartEvent(payload)) {
@@ -139,7 +137,6 @@ namespace
 			s_isReloading = false;
 			ClipSpeed::OnChamberInterrupt();
 			ClipSpeed::OnReloadInterrupt();
-			s_expectingChamber = false;
 
 			// Deferred one task-frame — see ARCHITECTURE.md#AnimEventHook.
 			F4SE::GetTaskInterface()->AddTask([]() {
@@ -163,7 +160,6 @@ namespace
 		// ---- kDraw -----------------------------------------------
 		if (payload == kEventBeginDraw) {
 			s_isReloading = false;
-			s_expectingChamber = false;
 			s_isMeleeEquipped = ComputeIsMelee(player);
 			ClipSpeed::OnBeginDraw();
 		}
@@ -175,7 +171,6 @@ namespace
 		}
 		else if (payload == kEventBeginSheathe) {
 			s_isReloading = false;
-			s_expectingChamber = false;
 			s_isMeleeEquipped = ComputeIsMelee(player);
 			s_isDrinking = false;
 			ClipSpeed::OnBeginSheathe();

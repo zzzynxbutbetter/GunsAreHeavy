@@ -201,7 +201,7 @@ namespace WeaponDrift
 
 		float blendFactor = 0.f;
 		float adsFade = 1.f;
-		float adsProgress = 0.f;
+		float adsFadeVel = 0.f;
 		float rampFraction = 0.05f;
 		float fidgetCooldownTimer = 0.f;
 	};

@@ -63,19 +63,14 @@ namespace
 	static RE::NiPoint3 s_renderCamUp{ 0.f, 0.f, 0.f };
 
 	static RE::NiPoint3 s_weaponNodeCamRelRenderPos{ FLT_MAX, FLT_MAX, FLT_MAX };
-	static RE::NiPoint3 s_fireNodeAdjustDiff{ 0.f, 0.f, 0.f };
-	static RE::NiPoint3 s_cachedProjectileNodeLocal{ FLT_MAX, FLT_MAX, FLT_MAX };
-	static RE::NiNode*  s_cachedFireNode = nullptr;
 
 	// 0 = origin at muzzle (hip-fire), 1 = pulled back to eye (ADS) — keeps long barrels from
 	// firing from inside cover while aiming.
 	static float s_adsOriginBlend = 0.f;
 	static float s_adsOriginVel   = 0.f;
-	static constexpr const char* kProjCacheNodeName = "_GunsAreHeavy_ORIGPROJ";
 
 	static RE::NiPoint3  s_oldADSRelPos{ FLT_MAX, FLT_MAX, FLT_MAX };
 	static RE::NiMatrix3 s_oldADSRelRotMatrix;
-	static bool          s_oldADSRelRotValid = false; // NiMatrix3 has no FLT_MAX-style sentinel
 	static RE::NiPoint3  s_lastADSRelRotEuler{ 0.f, 0.f, 0.f };
 	static RE::NiPoint3  s_lastFrameRelPos{ FLT_MAX, FLT_MAX, FLT_MAX };
 	static RE::NiMatrix3 s_lastFrameRelRotMatrix;
@@ -154,12 +149,10 @@ namespace
 
 	using Set1stPersonCameraLocationFn = void(*)(RE::NiPoint3&);
 	using Move1stPersonToOriginFn = void(*)();
-	using MuzzleFlashPosition3DFn = void(*)(void*, RE::TESObjectREFR*, bool);
 	using RunActorUpdatesFn = void(*)(void*, float, bool);
 
 	static Set1stPersonCameraLocationFn s_origSet1stPersonCameraLocation = nullptr;
 	static Move1stPersonToOriginFn s_origMove1stPersonToOrigin = nullptr;
-	static MuzzleFlashPosition3DFn s_origMuzzleFlashPosition3D = nullptr;
 	static RunActorUpdatesFn s_origRunActorUpdates = nullptr;
 
 
@@ -485,21 +478,6 @@ namespace
 		}
 
 		ApplyScreenLock(RE::PlayerCharacter::GetSingleton());
-	}
-
-	void HookedPosition3D(void* a_muz, RE::TESObjectREFR* a_ref, bool a_updateNode)
-	{
-		if (s_origMuzzleFlashPosition3D)
-			s_origMuzzleFlashPosition3D(a_muz, a_ref, a_updateNode);
-
-		if (a_muz) {
-			RE::NiNode* muzNode = *reinterpret_cast<RE::NiNode**>(reinterpret_cast<std::uintptr_t>(a_muz) + 0x10);
-			if (muzNode) {
-				muzNode->local.translate.x -= s_fireNodeAdjustDiff.x;
-				muzNode->local.translate.y -= s_fireNodeAdjustDiff.y;
-				muzNode->local.translate.z -= s_fireNodeAdjustDiff.z;
-			}
-		}
 	}
 
 	// STANCE COMPONENT ISOLATION — see ARCHITECTURE.md#CameraHooks.
@@ -1007,7 +985,6 @@ namespace
 							// Reuses LAST frame's pose — see ARCHITECTURE.md#CameraHooks.
 							s_oldADSRelPos = (s_lastFrameRelPos.x != FLT_MAX) ? s_lastFrameRelPos : relPosScreen;
 							s_oldADSRelRotMatrix = s_lastFrameRelRotValid ? s_lastFrameRelRotMatrix : relRotMatrix;
-							s_oldADSRelRotValid = true;
 							s_lastADSRelRotEuler = { 0.f, 0.f, 0.f };
 #ifdef GUNSAREHEAVY_OVERLAY
 							s_adsFollowerDebug.lastRejectReason = CameraHooks::DebugData::RejectReason::kBaselineRecapture;
@@ -1043,7 +1020,6 @@ namespace
 						} else {
 							// Spike — reset the baseline; spring offsets left alone (zeroing pops).
 							s_oldADSRelPos = { FLT_MAX, FLT_MAX, FLT_MAX };
-							s_oldADSRelRotValid = false;
 #ifdef GUNSAREHEAVY_OVERLAY
 							s_adsFollowerDebug.lastRejectReason = !transOk
 								? CameraHooks::DebugData::RejectReason::kTeleport
@@ -1056,14 +1032,12 @@ namespace
 						}
 					} else {
 						s_oldADSRelPos = { FLT_MAX, FLT_MAX, FLT_MAX };
-						s_oldADSRelRotValid = false;
 #ifdef GUNSAREHEAVY_OVERLAY
 						s_adsFollowerDebug.lastRejectReason = CameraHooks::DebugData::RejectReason::kGateClosed;
 #endif
 					}
 				} else {
 					s_oldADSRelPos = { FLT_MAX, FLT_MAX, FLT_MAX };
-					s_oldADSRelRotValid = false;
 #ifdef GUNSAREHEAVY_OVERLAY
 					s_adsFollowerDebug.lastRejectReason = CameraHooks::DebugData::RejectReason::kGateClosed;
 #endif
@@ -1196,8 +1170,6 @@ namespace
 			}
 
 			if (fireNode) {
-				s_cachedFireNode = fireNode;
-				s_fireNodeAdjustDiff = { 0.f, 0.f, 0.f };
 
 				// Advance the ADS origin blend (critically damped) toward the ADS state.
 				{
@@ -1276,8 +1248,6 @@ namespace
 				s_muzzleCamRelRenderPos.z *= originScale;
 			}
 			else {
-				s_cachedFireNode = nullptr;
-				s_fireNodeAdjustDiff = { 0.f, 0.f, 0.f };
 				s_muzzleCamRelRenderPos = { FLT_MAX, FLT_MAX, FLT_MAX };
 			}
 
@@ -1359,14 +1329,6 @@ namespace CameraHooks
 		return true;
 	}
 
-	bool  IsSprintTracking()    { return SprintTransition::IsTracking(); }
-	bool  IsSprintExiting()     { return SprintTransition::IsExiting(); }
-	float GetSprintCurveTimer() { return SprintTransition::GetCurveTimer(); }
-
-	void OpenADSDiagWindow(float seconds)
-	{
-	}
-
 	void Install()
 	{
 		static bool installed = false;
@@ -1401,10 +1363,6 @@ namespace CameraHooks
 		REL::Relocation<uintptr_t> locCamRot{ REL::ID(76526) };
 		installHook("Move1stPersonToOrigin", reinterpret_cast<void*>(locCamRot.address()),
 			reinterpret_cast<void*>(&HookedMove1stPersonToOrigin), reinterpret_cast<void**>(&s_origMove1stPersonToOrigin));
-
-		REL::Relocation<uintptr_t> locMuzzle{ REL::ID(1311341) };
-		installHook("MuzzleFlashPosition3D", reinterpret_cast<void*>(locMuzzle.address()),
-			reinterpret_cast<void*>(&HookedPosition3D), reinterpret_cast<void**>(&s_origMuzzleFlashPosition3D));
 
 		REL::Relocation<uintptr_t> locUpdates{ REL::ID(556439) };
 		installHook("RunActorUpdates", reinterpret_cast<void*>(locUpdates.address()),
