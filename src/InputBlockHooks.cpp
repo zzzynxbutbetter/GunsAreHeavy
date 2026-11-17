@@ -3,6 +3,7 @@
 #include "ProximityLower.h"
 #include "RaiseSuppression.h"
 #include "WaterRaise.h"
+#include "WeaponUtils.h"
 #include <MinHook.h>
 #include <atomic>
 
@@ -40,17 +41,18 @@ namespace InputBlockHooks
 
 	// Fills an already-constructed ButtonEvent in place; never copy it (novtable, a copy drops the patched vtable and
 	// crashes). See ARCHITECTURE.md#InputBlockHooks.
-	void FillSyntheticSecondaryAttackEvent(RE::ButtonEvent& a_ev, bool a_pressed, const RE::InputEvent* a_next)
+	void FillSyntheticButtonEvent(RE::ButtonEvent& a_ev, RE::INPUT_DEVICE a_device, const char* a_userEvent, bool a_pressed,
+		const RE::InputEvent* a_next)
 	{
 		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
 			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
-		a_ev.device = RE::INPUT_DEVICE::kMouse;
+		a_ev.device = a_device;
 		a_ev.deviceID = 0;
 		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
 		a_ev.next = const_cast<RE::InputEvent*>(a_next);
 		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
 		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
-		a_ev.strUserEvent = RE::BSFixedString("SecondaryAttack");
+		a_ev.strUserEvent = RE::BSFixedString(a_userEvent);
 		a_ev.idCode = -1;
 		a_ev.disabled = false;
 		a_ev.value = a_pressed ? 1.0f : 0.0f;
@@ -66,81 +68,6 @@ namespace InputBlockHooks
 	// as s_pendingFirePress above. See RequestSyntheticReadyWeaponPress's own header comment.
 	static std::atomic<bool> s_pendingReadyWeaponPress{ false };
 	static bool s_awaitingReadyWeaponRelease = false; // game-thread only
-
-	// Fills a synthetic Sneak release (in place, like the event above): release is the only edge SneakHandler reacts to,
-	// so there is no press variant.
-	void FillSyntheticSneakReleaseEvent(RE::ButtonEvent& a_ev, const RE::InputEvent* a_next)
-	{
-		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
-			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
-		a_ev.device = RE::INPUT_DEVICE::kKeyboard;
-		a_ev.deviceID = 0;
-		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
-		a_ev.next = const_cast<RE::InputEvent*>(a_next);
-		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
-		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
-		a_ev.strUserEvent = RE::BSFixedString("Sneak");
-		a_ev.idCode = -1;
-		a_ev.disabled = false;
-		a_ev.value = 0.0f;
-		a_ev.heldDownSecs = 0.0f;
-	}
-
-	// Fills a synthetic Jump press: JumpHandler only jumps on value != 0 and heldDownSecs == 0 (confirmed via Ghidra),
-	// so no held state or release is needed.
-	void FillSyntheticJumpEvent(RE::ButtonEvent& a_ev, const RE::InputEvent* a_next)
-	{
-		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
-			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
-		a_ev.device = RE::INPUT_DEVICE::kKeyboard;
-		a_ev.deviceID = 0;
-		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
-		a_ev.next = const_cast<RE::InputEvent*>(a_next);
-		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
-		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
-		a_ev.strUserEvent = RE::BSFixedString("Jump");
-		a_ev.idCode = -1;
-		a_ev.disabled = false;
-		a_ev.value = 1.0f;
-		a_ev.heldDownSecs = 0.0f;
-	}
-
-	// Fills a synthetic "PrimaryAttack" event — mirrors FillSyntheticSecondaryAttackEvent's
-	// in-place-fill convention exactly, just a different strUserEvent.
-	void FillSyntheticPrimaryAttackEvent(RE::ButtonEvent& a_ev, bool a_pressed, const RE::InputEvent* a_next)
-	{
-		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
-			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
-		a_ev.device = RE::INPUT_DEVICE::kMouse;
-		a_ev.deviceID = 0;
-		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
-		a_ev.next = const_cast<RE::InputEvent*>(a_next);
-		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
-		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
-		a_ev.strUserEvent = RE::BSFixedString("PrimaryAttack");
-		a_ev.idCode = -1;
-		a_ev.disabled = false;
-		a_ev.value = a_pressed ? 1.0f : 0.0f;
-		a_ev.heldDownSecs = 0.0f;
-	}
-
-	// Fills a synthetic ReadyWeapon event in place, like the attack event; the device is keyboard ("R"), not mouse.
-	void FillSyntheticReadyWeaponEvent(RE::ButtonEvent& a_ev, bool a_pressed, const RE::InputEvent* a_next)
-	{
-		*reinterpret_cast<std::uintptr_t*>(&a_ev) =
-			REL::Relocation<std::uintptr_t>{ RE::VTABLE::ButtonEvent[0] }.address();
-		a_ev.device = RE::INPUT_DEVICE::kKeyboard;
-		a_ev.deviceID = 0;
-		a_ev.eventType = RE::INPUT_EVENT_TYPE::kButton;
-		a_ev.next = const_cast<RE::InputEvent*>(a_next);
-		a_ev.timeCode = a_next ? a_next->timeCode : 0u;
-		a_ev.handled = RE::InputEvent::HANDLED_RESULT::kUnhandled;
-		a_ev.strUserEvent = RE::BSFixedString("ReadyWeapon");
-		a_ev.idCode = -1;
-		a_ev.disabled = false;
-		a_ev.value = a_pressed ? 1.0f : 0.0f;
-		a_ev.heldDownSecs = 0.0f;
-	}
 
 	bool QueueHasSecondaryAttackEvent(const RE::InputEvent* a_queueHead)
 	{
@@ -202,11 +129,9 @@ namespace InputBlockHooks
 		bool haveSyntheticRelease = false;
 		RE::ButtonEvent syntheticRelease{};
 
-		// gunState 6/8 = aiming (confirmed via DIAG logging).
 		if (waterBlockActive && !s_waterCancelSent && !sawRealSecondaryAttack) {
-			if (auto* player = RE::PlayerCharacter::GetSingleton();
-				player && (player->gunState == 6 || player->gunState == 8)) {
-				FillSyntheticSecondaryAttackEvent(syntheticRelease, false, a_queueHead);
+			if (WeaponUtils::IsEngineAiming(RE::PlayerCharacter::GetSingleton())) {
+				FillSyntheticButtonEvent(syntheticRelease, RE::INPUT_DEVICE::kMouse, "SecondaryAttack", false, a_queueHead);
 				haveSyntheticRelease = true;
 				s_waterCancelSent = true;
 			}
@@ -218,9 +143,8 @@ namespace InputBlockHooks
 				s_awaitingHoldRestoreRelease = false;
 			} else {
 				++s_holdRestoreTimeoutFrames;
-				auto* player = RE::PlayerCharacter::GetSingleton();
-				if (player && (player->gunState == 6 || player->gunState == 8)) {
-					FillSyntheticSecondaryAttackEvent(syntheticRelease, false, a_queueHead);
+				if (WeaponUtils::IsEngineAiming(RE::PlayerCharacter::GetSingleton())) {
+					FillSyntheticButtonEvent(syntheticRelease, RE::INPUT_DEVICE::kMouse, "SecondaryAttack", false, a_queueHead);
 					haveSyntheticRelease = true;
 					s_awaitingHoldRestoreRelease = false;
 				} else if (s_holdRestoreTimeoutFrames >= kHoldRestoreTimeoutMaxFrames) {
@@ -237,7 +161,7 @@ namespace InputBlockHooks
 			if (!sawRealSecondaryAttack) {
 				const RE::InputEvent* chainNext = haveSyntheticRelease ?
 					static_cast<const RE::InputEvent*>(&syntheticRelease) : a_queueHead;
-				FillSyntheticSecondaryAttackEvent(syntheticPress, true, chainNext);
+				FillSyntheticButtonEvent(syntheticPress, RE::INPUT_DEVICE::kMouse, "SecondaryAttack", true, chainNext);
 				haveSyntheticPress = true;
 				s_awaitingHoldRestoreRelease = true;
 				s_holdRestoreTimeoutFrames = 0;
@@ -310,12 +234,12 @@ namespace InputBlockHooks
 			}
 		}
 		if (holdAimEngagedNow) {
-			FillSyntheticSecondaryAttackEvent(holdAimEvent, /*a_pressed=*/true, newHead);
+			FillSyntheticButtonEvent(holdAimEvent, RE::INPUT_DEVICE::kMouse, "SecondaryAttack", true, newHead);
 			haveHoldAimEvent = true;
 			s_holdAimReleaseFramesRemaining = kAdsReleaseDebounceFrames + 2;
 		} else if (s_holdAimReleaseFramesRemaining > 0) {
 			--s_holdAimReleaseFramesRemaining;
-			FillSyntheticSecondaryAttackEvent(holdAimEvent, /*a_pressed=*/false, newHead);
+			FillSyntheticButtonEvent(holdAimEvent, RE::INPUT_DEVICE::kMouse, "SecondaryAttack", false, newHead);
 			haveHoldAimEvent = true;
 		}
 		if (haveHoldAimEvent) {
@@ -326,7 +250,8 @@ namespace InputBlockHooks
 		// frame, so it can't displace them.
 		RE::ButtonEvent sneakToggleEvent{};
 		if (s_pendingSneakToggle.exchange(false)) {
-			FillSyntheticSneakReleaseEvent(sneakToggleEvent, newHead);
+			// Release only: it's the only edge SneakHandler reacts to.
+			FillSyntheticButtonEvent(sneakToggleEvent, RE::INPUT_DEVICE::kKeyboard, "Sneak", false, newHead);
 			newHead = &sneakToggleEvent;
 		}
 
@@ -334,7 +259,8 @@ namespace InputBlockHooks
 		// s_pendingJumpPress's own comment.
 		RE::ButtonEvent jumpPressEvent{};
 		if (s_pendingJumpPress.exchange(false)) {
-			FillSyntheticJumpEvent(jumpPressEvent, newHead);
+			// JumpHandler jumps on value != 0 with heldDownSecs == 0 (confirmed via Ghidra), so no release is needed.
+			FillSyntheticButtonEvent(jumpPressEvent, RE::INPUT_DEVICE::kKeyboard, "Jump", true, newHead);
 			newHead = &jumpPressEvent;
 		}
 
@@ -343,11 +269,11 @@ namespace InputBlockHooks
 		RE::ButtonEvent fireEvent{};
 		bool haveFireEvent = false;
 		if (s_pendingFirePress.exchange(false)) {
-			FillSyntheticPrimaryAttackEvent(fireEvent, /*a_pressed=*/true, newHead);
+			FillSyntheticButtonEvent(fireEvent, RE::INPUT_DEVICE::kMouse, "PrimaryAttack", true, newHead);
 			haveFireEvent = true;
 			s_awaitingFireRelease = true;
 		} else if (s_awaitingFireRelease) {
-			FillSyntheticPrimaryAttackEvent(fireEvent, /*a_pressed=*/false, newHead);
+			FillSyntheticButtonEvent(fireEvent, RE::INPUT_DEVICE::kMouse, "PrimaryAttack", false, newHead);
 			haveFireEvent = true;
 			s_awaitingFireRelease = false;
 		}
@@ -359,11 +285,11 @@ namespace InputBlockHooks
 		RE::ButtonEvent readyWeaponEvent{};
 		bool haveReadyWeaponEvent = false;
 		if (s_pendingReadyWeaponPress.exchange(false)) {
-			FillSyntheticReadyWeaponEvent(readyWeaponEvent, /*a_pressed=*/true, newHead);
+			FillSyntheticButtonEvent(readyWeaponEvent, RE::INPUT_DEVICE::kKeyboard, "ReadyWeapon", true, newHead);
 			haveReadyWeaponEvent = true;
 			s_awaitingReadyWeaponRelease = true;
 		} else if (s_awaitingReadyWeaponRelease) {
-			FillSyntheticReadyWeaponEvent(readyWeaponEvent, /*a_pressed=*/false, newHead);
+			FillSyntheticButtonEvent(readyWeaponEvent, RE::INPUT_DEVICE::kKeyboard, "ReadyWeapon", false, newHead);
 			haveReadyWeaponEvent = true;
 			s_awaitingReadyWeaponRelease = false;
 		}

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "WeaponUtils.h"
+
 // Magazine/reserve ammo helpers shared by ClipSpeed's Chambering simulation and ADS Reloading's
 // simulated reload. See ARCHITECTURE.md#ClipSpeed for why SetCurrentAmmoCount isn't a raw write.
 namespace AmmoUtils
@@ -20,20 +22,15 @@ namespace AmmoUtils
 		func(a_process, a_equipIndex, a_count);
 	}
 
-	// Same equippedItems lookup pattern as AttachmentScaling.cpp.
 	inline bool FindEquippedWeapon(RE::PlayerCharacter* a_player, RE::BGSObjectInstance& a_outItem, RE::BGSEquipIndex& a_outIndex)
 	{
-		if (!a_player || !a_player->currentProcess || !a_player->currentProcess->middleHigh) {
+		const auto* equip = WeaponUtils::FindEquippedWeapon(a_player);
+		if (!equip) {
 			return false;
 		}
-		for (const auto& equip : a_player->currentProcess->middleHigh->equippedItems) {
-			if (equip.item.object && equip.item.object->IsWeapon()) {
-				a_outItem = equip.item;
-				a_outIndex = equip.equipIndex;
-				return true;
-			}
-		}
-		return false;
+		a_outItem = equip->item;
+		a_outIndex = equip->equipIndex;
+		return true;
 	}
 
 	// OMOD-modified capacity if the weapon has instance data, else the base weapon's. a_item must

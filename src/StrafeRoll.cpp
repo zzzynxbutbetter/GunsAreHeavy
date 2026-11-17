@@ -44,9 +44,7 @@ namespace StrafeRoll
 		const float c = MathUtils::CriticalDamping(kSpringK.value, kDampingRatio.value);
 
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-			const float accel = kSpringK.value * (target - s_rollFactor) - c * s_rollVelocity;
-			s_rollVelocity += accel * stepDt;
-			s_rollFactor += s_rollVelocity * stepDt;
+			MathUtils::StepSpring(target, s_rollFactor, s_rollVelocity, kSpringK.value, c, stepDt);
 		});
 
 		s_rollFactor = std::clamp(s_rollFactor, -1.5f, 1.5f);
@@ -55,9 +53,7 @@ namespace StrafeRoll
 		const float blendTarget = RaiseSuppression::IsADSActive() ? 1.f : 0.f;
 		const float blendC = MathUtils::CriticalDamping(kAdsBlendSpringK.value, 1.0f); // zeta=1.0, not kDampingRatio
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-			const float accel = kAdsBlendSpringK.value * (blendTarget - s_adsBlend) - blendC * s_adsBlendVel;
-			s_adsBlendVel += accel * stepDt;
-			s_adsBlend    += s_adsBlendVel * stepDt;
+			MathUtils::StepSpring(blendTarget, s_adsBlend, s_adsBlendVel, kAdsBlendSpringK.value, blendC, stepDt);
 		});
 		s_adsBlend = std::clamp(s_adsBlend, 0.f, 1.f);
 	}

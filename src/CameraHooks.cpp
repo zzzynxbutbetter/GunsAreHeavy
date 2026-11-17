@@ -1176,9 +1176,7 @@ namespace
 					const float c = 2.f * std::sqrt(TransitionTuning::ADS::kOriginSpringK);
 					const float target = RaiseSuppression::IsADSActive() ? 1.f : 0.f;
 					MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-						const float accel = TransitionTuning::ADS::kOriginSpringK * (target - s_adsOriginBlend) - c * s_adsOriginVel;
-						s_adsOriginVel   += accel * stepDt;
-						s_adsOriginBlend += s_adsOriginVel * stepDt;
+						MathUtils::StepSpring(target, s_adsOriginBlend, s_adsOriginVel, TransitionTuning::ADS::kOriginSpringK, c, stepDt);
 					});
 					s_adsOriginBlend = std::clamp(s_adsOriginBlend, 0.f, 1.f);
 				}

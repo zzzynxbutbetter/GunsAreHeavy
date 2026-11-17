@@ -134,9 +134,7 @@ namespace CrouchLower
 		const float c = MathUtils::CriticalDamping(currentK, kDampingRatio);
 
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-			const float accel = currentK * (target - s_crouchFactor) - c * s_crouchVelocity;
-			s_crouchVelocity += accel * stepDt;
-			s_crouchFactor += s_crouchVelocity * stepDt;
+			MathUtils::StepSpring(target, s_crouchFactor, s_crouchVelocity, currentK, c, stepDt);
 		});
 
 		s_crouchFactor = std::clamp(s_crouchFactor, -0.1f, 1.1f); // small overshoot allowed past [0,1], not hard-clamped

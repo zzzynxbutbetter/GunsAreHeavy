@@ -984,9 +984,7 @@ namespace Flinch
 			const float blendTarget = RaiseSuppression::IsADSActive() ? 1.0f : 0.0f;
 			const float blendC = MathUtils::CriticalDamping(kGrenadeWhooshADSBlendSpringK, 1.0f);
 			MathUtils::ExecuteSubsteps(a_dt, [&](float stepDt) {
-				const float accel = kGrenadeWhooshADSBlendSpringK * (blendTarget - s_grenadeADSBlend) - blendC * s_grenadeADSBlendVel;
-				s_grenadeADSBlendVel += accel * stepDt;
-				s_grenadeADSBlend    += s_grenadeADSBlendVel * stepDt;
+				MathUtils::StepSpring(blendTarget, s_grenadeADSBlend, s_grenadeADSBlendVel, kGrenadeWhooshADSBlendSpringK, blendC, stepDt);
 			});
 			s_grenadeADSBlend = std::clamp(s_grenadeADSBlend, 0.0f, 1.0f);
 		}

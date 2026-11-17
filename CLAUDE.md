@@ -121,6 +121,7 @@ src/
   ViewmodelDoFShader.cpp/.h    — near-field viewmodel depth-of-field (HLSL, composited at Present)
   VignetteOverlay.cpp/.h       — screen vignette rendering
   WaterRaise.cpp/.h            — weapon raise while in water
+  WeaponUtils.h                — equipped-weapon lookup, pistol check, engine aim state (gunState)
   WeaponDrift.cpp/.h           — idle weapon drift
   WeightScaling.cpp/.h         — weapon/armor weight + SPECIAL cache; feeds InertiaUpdate/FatigueSystem/LookInertia
   WetShiver.cpp/.h             — environmental shivering; reuses the AdrenalineJitter oscillator

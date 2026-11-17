@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ProximityLower.h"
+#include "WeaponUtils.h"
 #include "RaiseSuppression.h"
 #include "MathUtils.h"
 #include "RelaxedLower.h"
@@ -105,30 +106,6 @@ namespace
         bool  isFriendly = false;
         bool  isNeutral = false;
     };
-
-    // See ARCHITECTURE.md#PistolPoseOverride.
-    RE::BGSKeyword* GetPistolKeyword()
-    {
-        static auto* kwd = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x0001F948);
-        return kwd;
-    }
-
-    bool IsPistolEquipped()
-    {
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !player->currentProcess || !player->currentProcess->middleHigh) return false;
-        auto* kywd = GetPistolKeyword();
-        if (!kywd) return false;
-
-        for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
-            if (equip.item.object && equip.item.object->IsWeapon()) {
-                auto* weapon   = static_cast<RE::TESObjectWEAP*>(equip.item.object);
-                auto* instData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
-                return weapon->HasKeyword(kywd, instData);
-            }
-        }
-        return false;
-    }
 
     NPCLowerInfo GetNPCLowerInfo()
     {
@@ -264,9 +241,7 @@ namespace ProximityLower
         const float c = MathUtils::CriticalDamping(currentK, kDampingRatio);
 
         MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-            const float accel = currentK * (target - s_lowerFactor) - c * s_lowerVelocity;
-            s_lowerVelocity += accel * stepDt;
-            s_lowerFactor   += s_lowerVelocity * stepDt;
+            MathUtils::StepSpring(target, s_lowerFactor, s_lowerVelocity, currentK, c, stepDt);
         });
 
         s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f);
@@ -285,7 +260,7 @@ namespace ProximityLower
         const float lf = s_lowerFactor;
         const float rf = kSimWaterRaise ? 1.0f : std::clamp(WaterRaise::GetRaiseFactor(), 0.f, 1.f);
 
-        const bool  isPistol  = kSimPistolPose || (kUsePistolPose && IsPistolEquipped());
+        const bool  isPistol  = kSimPistolPose || (kUsePistolPose && WeaponUtils::IsPistolEquipped());
         const float baseRoll  = MathUtils::DegToRad(isPistol ? kPistolRollAngleDeg  : kMaxRollAngleDeg);
         const float basePitch = MathUtils::DegToRad(isPistol ? kPistolPitchAngleDeg : kMaxPitchAngleDeg);
         const float baseYaw   = MathUtils::DegToRad(isPistol ? kPistolYawAngleDeg   : kMaxYawAngleDeg);
@@ -379,7 +354,7 @@ namespace ProximityLower
             .maxRollAngle  = MathUtils::DegToRad(kMaxRollAngleDeg),
             .maxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg),
             .maxYawAngle   = MathUtils::DegToRad(kMaxYawAngleDeg),
-            .isPistolEquipped = IsPistolEquipped()
+            .isPistolEquipped = WeaponUtils::IsPistolEquipped()
         };
     }
 #endif

@@ -19,10 +19,11 @@ consecutive zero frames, filtering a one-frame zeroing glitch seen during reload
 ## Construction rules for synthetic events
 
 `RE::ButtonEvent` is `__declspec(novtable)`: the default ctor omits vtable init, so
-`FillSyntheticSecondaryAttackEvent` patches the vtable into *that exact object's* memory, and the patch is
+`FillSyntheticButtonEvent` patches the vtable into *that exact object's* memory, and the patch is
 not copied or moved. Returning a local by value dropped it and caused a reproducible CTD on the first virtual
 call. **Every caller declares its own `RE::ButtonEvent`, passes it by reference and uses that object
-directly.** The same in-place-fill convention applies to every `FillSynthetic*Event`.
+directly.** Every synthetic event (ADS, fire, ReadyWeapon, Sneak, Jump) goes through this one builder,
+which differs per event only in device, user-event name and press/release.
 
 ## Why synthetic injection exists
 
@@ -67,8 +68,8 @@ player input is already sustaining the hold: it just nudges past a glitch.
 
 | Request | Handler / event | Edge |
 |---|---|---|
-| `RequestSyntheticSneakToggle` (`FillSyntheticSneakReleaseEvent`) | `SneakHandler`, `"Sneak"`, `DoAction(…, 0x30, 2)` | RELEASE (`value=0`) |
-| `RequestSyntheticJumpPress` (`FillSyntheticJumpEvent`) | `JumpHandler::OnButtonEvent` 0x140f49670, `"Jump"` → `Actor::Jump()` | fresh PRESS (`value != 0 && heldDownSecs == 0`) |
+| `RequestSyntheticSneakToggle` | `SneakHandler`, `"Sneak"`, `DoAction(…, 0x30, 2)` | RELEASE (`value=0`) |
+| `RequestSyntheticJumpPress` | `JumpHandler::OnButtonEvent` 0x140f49670, `"Jump"` → `Actor::Jump()` | fresh PRESS (`value != 0 && heldDownSecs == 0`) |
 | `RequestSyntheticFirePress` | `AttackBlockHandler::OnButtonEvent`, `"PrimaryAttack"` | press then unconditional next-frame release |
 | `RequestSyntheticReadyWeaponPress` | `ReadyWeaponHandler::OnButtonEvent` 0x140f49d80, `"ReadyWeapon"` | press+release (reload / draw / sheathe by state and hold time) |
 

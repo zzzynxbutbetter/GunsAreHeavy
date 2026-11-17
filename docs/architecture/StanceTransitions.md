@@ -44,8 +44,8 @@ none of `stance`/`SetSneaking`/`forceSneak` is on that path. So Hold Crouch need
 synthetic release-shaped event per toggle.
 
 `InputBlockHooks::RequestSyntheticSneakToggle()` sets a one-shot `s_pendingSneakToggle` consumed via
-`.exchange(false)` in `HookedPerformInputProcessing` and spliced by `FillSyntheticSneakReleaseEvent()`
-(always `value=0.0f`, `strUserEvent="Sneak"`; no synthetic press variant needed).
+`.exchange(false)` in `HookedPerformInputProcessing` and spliced as a synthetic Sneak release
+(`value=0.0f`, `strUserEvent="Sneak"`; no synthetic press variant needed).
 `TransitionTuning::Stance::EngageHoldCrouch(bool)` requests the toggle **only when the real `stance`
 differs from the requested one** (guards against flipping the wrong way). No per-frame reassertion
 (removed from `InertiaUpdate::DoUpdate()`): a real toggle stays flipped in engine state, and

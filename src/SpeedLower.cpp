@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "SpeedLower.h"
+#include "WeaponUtils.h"
 #include "RaiseSuppression.h"
 #include "MathUtils.h"
 #include "SpecialScaling.h"
@@ -13,30 +14,6 @@
 namespace
 {
 	using namespace SpeedLower;  // tuning constants now live in SpeedLower.h
-
-	// See ARCHITECTURE.md#PistolPoseOverride.
-	RE::BGSKeyword* GetPistolKeyword()
-	{
-		static auto* kwd = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x0001F948);
-		return kwd;
-	}
-
-	bool IsPistolEquipped()
-	{
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (!player || !player->currentProcess || !player->currentProcess->middleHigh) return false;
-		auto* kywd = GetPistolKeyword();
-		if (!kywd) return false;
-
-		for (const auto& equip : player->currentProcess->middleHigh->equippedItems) {
-			if (equip.item.object && equip.item.object->IsWeapon()) {
-				auto* weapon   = static_cast<RE::TESObjectWEAP*>(equip.item.object);
-				auto* instData = static_cast<RE::TESObjectWEAP::InstanceData*>(equip.item.instanceData.get());
-				return weapon->HasKeyword(kywd, instData);
-			}
-		}
-		return false;
-	}
 
 	static float s_lowerFactor    = 0.f;
 	static float s_lowerVelocity  = 0.f;
@@ -151,9 +128,7 @@ namespace SpeedLower
 		const float c = MathUtils::CriticalDamping(currentK, kDampingRatio);
 
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-			const float accel = currentK * (target - s_lowerFactor) - c * s_lowerVelocity;
-			s_lowerVelocity += accel * stepDt;
-			s_lowerFactor += s_lowerVelocity * stepDt;
+			MathUtils::StepSpring(target, s_lowerFactor, s_lowerVelocity, currentK, c, stepDt);
 		});
 
 		s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f); // small overshoot allowed past [0,1], not hard-clamped
@@ -170,10 +145,7 @@ namespace SpeedLower
 		const float lateralK = ComputeEffectiveSpringK(lateralBaseK).effectiveK;
 		const float cStrafe = MathUtils::CriticalDamping(lateralK, kDampingRatio);
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-			const float accel = lateralK * (lateralTarget - s_strafeLateralFactor)
-							  - cStrafe * s_strafeLateralVelocity;
-			s_strafeLateralVelocity += accel * stepDt;
-			s_strafeLateralFactor   += s_strafeLateralVelocity * stepDt;
+			MathUtils::StepSpring(lateralTarget, s_strafeLateralFactor, s_strafeLateralVelocity, lateralK, cStrafe, stepDt);
 		});
 		s_strafeLateralFactor = std::clamp(s_strafeLateralFactor, -1.5f * kMaxStrafeLateral, 1.5f * kMaxStrafeLateral);
 	}
@@ -200,7 +172,7 @@ namespace SpeedLower
 		}
 
 		const float lf = s_lowerFactor;
-		const bool  isPistol = kSimPistolPose || (kUsePistolPose && IsPistolEquipped());
+		const bool  isPistol = kSimPistolPose || (kUsePistolPose && WeaponUtils::IsPistolEquipped());
 
 		float roll   = lf * MathUtils::DegToRad(isPistol ? kPistolRollAngleDeg  : kMaxRollAngleDeg);
 		float pitch  = lf * MathUtils::DegToRad(isPistol ? kPistolPitchAngleDeg : kMaxPitchAngleDeg);
@@ -256,7 +228,7 @@ namespace SpeedLower
 			.maxRollAngle = MathUtils::DegToRad(kMaxRollAngleDeg),
 			.maxPitchAngle = MathUtils::DegToRad(kMaxPitchAngleDeg),
 			.maxYawAngle = MathUtils::DegToRad(kMaxYawAngleDeg),
-			.isPistolEquipped = IsPistolEquipped()
+			.isPistolEquipped = WeaponUtils::IsPistolEquipped()
 		};
 	}
 #endif

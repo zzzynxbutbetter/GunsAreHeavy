@@ -198,9 +198,7 @@ namespace CQBAiming
 		const float effectiveK = ComputeEffectiveSpringK(kSpringK).effectiveK;
 		const float c = MathUtils::CriticalDamping(effectiveK, kDampingRatio);
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-			const float accel = effectiveK * (target - s_factor) - c * s_velocity;
-			s_velocity += accel * stepDt;
-			s_factor += s_velocity * stepDt;
+			MathUtils::StepSpring(target, s_factor, s_velocity, effectiveK, c, stepDt);
 		});
 
 		s_factor = std::clamp(s_factor, 0.0f, 1.0f);

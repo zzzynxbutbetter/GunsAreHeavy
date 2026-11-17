@@ -155,9 +155,7 @@ namespace WeaponDrift
 		// the confirmed single-frame-spike and re-toggle-snap bugs this fixes.
 		const float target = adsActive ? 0.f : 1.f;
 		const float c = MathUtils::CriticalDamping(kAdsFadeSpringK.value, kAdsFadeDampingRatio.value);
-		const float accel = kAdsFadeSpringK.value * (target - s_adsFade) - c * s_adsFadeVel;
-		s_adsFadeVel += accel * a_dt;
-		s_adsFade += s_adsFadeVel * a_dt;
+		MathUtils::StepSpring(target, s_adsFade, s_adsFadeVel, kAdsFadeSpringK.value, c, a_dt);
 		s_adsFade = std::clamp(s_adsFade, 0.f, 1.f);
 
 		TickAxis(a_dt, s_cycleX,     s_freqX,     s_targetFreqX,     s_timerX);

@@ -97,9 +97,8 @@ for `Tick()` and `GetDebugData()`, since CQB has one spring state.
   key (`IsModifierVk`). Button shows e.g. "Ctrl+X". Standalone `kModifier` Combo rendering is kept
   only as a fallback for a hypothetical unpaired tunable.
 - **Default is unbound (-1)**: a shipped default can silently collide with a user's other binding.
-  This exposed a bug: `RelaxedLower::FillSyntheticSneakReleaseEvent` and
-  `InputBlockHooks::FillSyntheticReadyWeaponEvent` set `idCode = -1` on synthetic keyboard events,
-  so an unbound `kHotkeyCode == -1` matched them and toggled the CQB pose whenever those fired.
+  This exposed a bug: the synthetic Sneak and ReadyWeapon keyboard events
+  (`InputBlockHooks::FillSyntheticButtonEvent`) carry `idCode = -1`, so an unbound `kHotkeyCode == -1` matched them and toggled the CQB pose whenever those fired.
   `HotkeyBinding::MatchesEvent` never matches -1. **Any `kKey` tunable that can default to -1 must
   guard `!= -1` before comparing `idCode`.**
 

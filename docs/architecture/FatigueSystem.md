@@ -80,8 +80,8 @@ factors, and now `FatigueSystem`) returns a **raw, unshaped 0..1** value; each c
 - **"Trigger Jump" (`kSimTriggerJump`) injects a REAL synthetic jump.** `JumpHandler::OnButtonEvent`
   (0x140f49670) listens for `strUserEvent == "Jump"` and calls `Actor::Jump()` on a FRESH press only
   (`value != 0.0 && heldDownSecs == 0.0`): stateless, single-edge, fires on the PRESS edge (`value=1.0`;
-  Sneak fires on RELEASE) so no follow-up release. `InputBlockHooks::RequestSyntheticJumpPress()`/
-  `FillSyntheticJumpEvent()` follow the one-shot precedent; `FatigueSystem::TriggerSyntheticJump()` is
+  Sneak fires on RELEASE) so no follow-up release. `InputBlockHooks::RequestSyntheticJumpPress()`
+  follows the one-shot precedent; `FatigueSystem::TriggerSyntheticJump()` is
   the button's `.invoke` (forward-declared in the header like `AdrenalineJitter::OnFire()`). No
   hold-release safety net is needed: one-shot, no held state.
 

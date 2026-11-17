@@ -9,6 +9,7 @@
 #include "LoweringBlock.h"
 #include "ProximityBrace.h"
 #include "ClipSpeed.h"
+#include "WeaponUtils.h"
 #include "ViewmodelDoFShader.h"
 #include "CQBAiming.h"
 #include "WeightScaling.h"
@@ -246,7 +247,7 @@ namespace
 #endif
 			// gunState only reliably reads {6,8} ("aiming") at this exact instant — captured
 			// synchronously rather than re-polled later. See ARCHITECTURE.md#AnimEventHook.
-			s_wasAimingAtLastExit = (player->gunState == 6 || player->gunState == 8);
+			s_wasAimingAtLastExit = WeaponUtils::IsEngineAiming(player);
 			s_enterSinceLastExit = false;
 			// Vanilla also fires this on crouch/stand transitions during an already-active hold — ignored as a duplicate.
 			if (!s_isMeleeEquipped && !ReloadADSHold::IsActive()) {
@@ -382,7 +383,7 @@ void AnimEventHook::TickStuckADSWatchdog(float a_dt)
 	static float s_stuckSec = 0.0f;
 
 	auto* player = RE::PlayerCharacter::GetSingleton();
-	const bool engineAiming = player && (player->gunState == 6 || player->gunState == 8);
+	const bool engineAiming = WeaponUtils::IsEngineAiming(player);
 	const bool exempt = !player || player->weaponState != RE::WEAPON_STATE::kDrawn || s_isMeleeEquipped ||
 		s_isReloading || IsIncapacitated() || InertiaUpdate::IsPipboyActive() ||
 		ReloadADSHold::IsActive() || ReloadADSHold::IsExiting() || ReloadADSHold::IsLingering() ||

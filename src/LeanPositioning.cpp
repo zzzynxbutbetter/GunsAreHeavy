@@ -128,9 +128,7 @@ namespace LeanPositioning
 		const float c = MathUtils::CriticalDamping(kAdsFadeSpringK, kAdsFadeDampingRatio);
 
 		MathUtils::ExecuteSubsteps(dt, [&](float stepDt) {
-			const float accel = kAdsFadeSpringK * (target - s_adsFade) - c * s_adsFadeVel;
-			s_adsFadeVel += accel * stepDt;
-			s_adsFade     += s_adsFadeVel * stepDt;
+			MathUtils::StepSpring(target, s_adsFade, s_adsFadeVel, kAdsFadeSpringK, c, stepDt);
 		});
 		s_adsFade = std::clamp(s_adsFade, 0.f, 1.f);
 

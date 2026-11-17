@@ -5,6 +5,7 @@
 #include "InputBlockHooks.h"
 #include "CameraHooks.h"
 #include "AmmoUtils.h"
+#include "WeaponUtils.h"
 #include "AnimEventHook.h"
 #include "TransitionTuning.h"
 #include "FovSmoothing.h"
@@ -402,7 +403,7 @@ namespace ReloadADSHold
 		if (s_simStage == SimStage::kEnteringADS) {
 			// Wait for the ADS transition to finish, not just gunState reading "aiming" (it flips at the start,
 			// so reloading then would cut the transition short).
-			const bool aiming = player->gunState == 6 || player->gunState == 8;
+			const bool aiming = WeaponUtils::IsEngineAiming(player);
 			const bool adsSettled = aiming && RaiseSuppression::IsADSActive() && !CameraHooks::IsADSTracking();
 			s_simAdsSettledTimer = adsSettled ? s_simAdsSettledTimer + dt : 0.f;
 			if (s_simAdsSettledTimer >= kSimADSSettleSec) {
