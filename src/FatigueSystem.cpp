@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "FatigueSystem.h"
 #include "LimbPainOverride.h"
 #include "WeightScaling.h"
@@ -111,7 +112,7 @@ namespace
 	{
 		const bool simCrouch = kSimDrainCrouchBonus;
 		const bool anySim = AnyDrainScalingSim();
-		const bool crouching = simCrouch ? true : (anySim ? false : MovementScaling::IsCrouching());
+		const bool crouching = SimIsolation::Flag(simCrouch, anySim, MovementScaling::IsCrouching());
 		return crouching ? FatigueSystem::kCrouchFatigueRateFrac : 1.0f;
 	}
 
@@ -219,9 +220,9 @@ float FatigueSystem::GetDrainScale()
 	const bool simEnd    = kSimDrainEnduranceBonus;
 	const bool anySim    = AnyDrainScalingSim();
 
-	const float weaponLerp = simWeapon ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-	const float armorLerp  = simArmor  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetTotalArmorWeightLerp());
-	const float endLerp    = simEnd    ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetEnduranceLerp());
+	const float weaponLerp = SimIsolation::Lerp(simWeapon, anySim, WeightScaling::GetWeaponWeightLerp());
+	const float armorLerp  = SimIsolation::Lerp(simArmor, anySim, WeightScaling::GetTotalArmorWeightLerp());
+	const float endLerp    = SimIsolation::Lerp(simEnd, anySim, SpecialScaling::GetEnduranceLerp());
 
 	const float weaponMult = 1.0f + kDrainWeaponPenaltyFrac_Heavy * weaponLerp;
 	const float armorMult  = 1.0f + kDrainArmorPenaltyFrac_Heavy * armorLerp;
@@ -299,15 +300,15 @@ void FatigueSystem::Tick(float a_dt)
 			const bool anySim = simWeapon || simArmor || simFatigue || simStr || simSpeed ||
 				simPowerArmor || simLeg || simCombatPressure;
 
-			const float weaponLerp = simWeapon ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-			const float armorLerp  = simArmor  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetTotalArmorWeightLerp());
+			const float weaponLerp = SimIsolation::Lerp(simWeapon, anySim, WeightScaling::GetWeaponWeightLerp());
+			const float armorLerp  = SimIsolation::Lerp(simArmor, anySim, WeightScaling::GetTotalArmorWeightLerp());
 			// apRatioEff feeds the fatigue curve below — 0.0 (fully exhausted) when simulated, 1.0
 			// (full AP, no-op) while some OTHER term is isolated, else the real live ratio.
-			const float apRatioEff = simFatigue ? 0.0f : (anySim ? 1.0f : apRatio);
-			const float strLerp    = simStr    ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+			const float apRatioEff = SimIsolation::Factor(simFatigue, anySim, apRatio);
+			const float strLerp    = SimIsolation::Lerp(simStr, anySim, SpecialScaling::GetStrengthLerp());
 			const bool  inPowerArmor = simPowerArmor || (!anySim && SpecialScaling::IsInPowerArmor());
-			const float legCond    = simLeg    ? 0.0f : (anySim ? 1.0f : GetLegConditionFactor());
-			const float combatPressure = simCombatPressure ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+			const float legCond    = SimIsolation::Factor(simLeg, anySim, GetLegConditionFactor());
+			const float combatPressure = SimIsolation::Lerp(simCombatPressure, anySim, Flinch::GetCombatPressure());
 
 			const float t = 1.0f - apRatioEff;
 			const float fatigueCurve = 1.0f - std::pow(std::clamp(t, 0.0f, 1.0f), kJumpHeightFatigueCurveExp);
@@ -320,7 +321,7 @@ void FatigueSystem::Tick(float a_dt)
 			const float currentSpeed = MovementScaling::GetCurrentSpeed();
 			const float refSpeed = MovementScaling::GetRefSpeed();
 			const float speedRatioReal = (refSpeed > 0.0f) ? std::clamp(currentSpeed / refSpeed, 0.0f, 1.0f) : 1.0f;
-			const float speedRatio = simSpeed ? 1.0f : (anySim ? 0.0f : speedRatioReal);
+			const float speedRatio = SimIsolation::Lerp(simSpeed, anySim, speedRatioReal);
 			const float speedCurve = std::pow(speedRatio, kJumpHeightSpeedCurveExp);
 			const float speedMult = 1.0f + (kJumpHeightBonusFrac_Speed * speedCurve);
 

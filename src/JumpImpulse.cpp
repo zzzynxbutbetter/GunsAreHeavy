@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "JumpImpulse.h"
 #include "WeightScaling.h"
 #include "SpecialScaling.h"
@@ -67,14 +68,14 @@ namespace
 			kSimMagPowerArmorBonus || kSimMagArmConditionPenalty || kSimMagCombatPressurePenalty;
 
 		ContributorInputs in;
-		in.weaponLerp = kSimMagWeightImpulsePenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		in.armLerp = kSimMagArmArmorWeightImpulsePenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
-		in.strLerp = kSimMagStrengthBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		in.fatigueInput = kSimMagFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetAPRatio());
-		in.armCond = kSimMagArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		in.speedFactor = kSimMagMoveSpeedPenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
-		in.combatPressure = kSimMagCombatPressurePenalty ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
-		in.inPowerArmor = kSimMagPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.weaponLerp = SimIsolation::Lerp(kSimMagWeightImpulsePenalty, anySim, WeightScaling::GetWeaponWeightLerp());
+		in.armLerp = SimIsolation::Lerp(kSimMagArmArmorWeightImpulsePenalty, anySim, WeightScaling::GetArmArmorWeightLerp());
+		in.strLerp = SimIsolation::Lerp(kSimMagStrengthBonus, anySim, SpecialScaling::GetStrengthLerp());
+		in.fatigueInput = SimIsolation::Factor(kSimMagFatiguePenalty, anySim, FatigueSystem::GetAPRatio());
+		in.armCond = SimIsolation::Factor(kSimMagArmConditionPenalty, anySim, FatigueSystem::GetArmConditionFactor());
+		in.speedFactor = SimIsolation::Lerp(kSimMagMoveSpeedPenalty, anySim, MovementScaling::GetSpeedFactor());
+		in.combatPressure = SimIsolation::Lerp(kSimMagCombatPressurePenalty, anySim, Flinch::GetCombatPressure());
+		in.inPowerArmor = SimIsolation::Flag(kSimMagPowerArmorBonus, anySim, SpecialScaling::IsInPowerArmor());
 		return in;
 	}
 
@@ -85,14 +86,14 @@ namespace
 			kSimStiffPowerArmorBonus || kSimStiffArmConditionPenalty || kSimStiffCombatPressurePenalty;
 
 		ContributorInputs in;
-		in.weaponLerp = kSimStiffWeightKPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		in.armLerp = kSimStiffArmArmorWeightKPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
-		in.strLerp = kSimStiffStrengthBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		in.fatigueInput = kSimStiffFatiguePenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
-		in.armCond = kSimStiffArmConditionPenalty ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		in.speedFactor = kSimStiffMoveSpeedPenalty ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
-		in.combatPressure = kSimStiffCombatPressurePenalty ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
-		in.inPowerArmor = kSimStiffPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.weaponLerp = SimIsolation::Lerp(kSimStiffWeightKPenalty, anySim, WeightScaling::GetWeaponWeightLerp());
+		in.armLerp = SimIsolation::Lerp(kSimStiffArmArmorWeightKPenalty, anySim, WeightScaling::GetArmArmorWeightLerp());
+		in.strLerp = SimIsolation::Lerp(kSimStiffStrengthBonus, anySim, SpecialScaling::GetStrengthLerp());
+		in.fatigueInput = SimIsolation::Factor(kSimStiffFatiguePenalty, anySim, FatigueSystem::GetControlFactor());
+		in.armCond = SimIsolation::Factor(kSimStiffArmConditionPenalty, anySim, FatigueSystem::GetArmConditionFactor());
+		in.speedFactor = SimIsolation::Lerp(kSimStiffMoveSpeedPenalty, anySim, MovementScaling::GetSpeedFactor());
+		in.combatPressure = SimIsolation::Lerp(kSimStiffCombatPressurePenalty, anySim, Flinch::GetCombatPressure());
+		in.inPowerArmor = SimIsolation::Flag(kSimStiffPowerArmorBonus, anySim, SpecialScaling::IsInPowerArmor());
 		return in;
 	}
 }

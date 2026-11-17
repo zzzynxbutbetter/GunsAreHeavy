@@ -51,6 +51,22 @@ exit path, not per frame; the adapter reads it at the top of each page render.
 - `Entry::transient` skips both `Load()` and `Save()`: for simulate/debug toggles, which must
   always start at default so one left on can't carry into a later session.
 
+## Simulate toggles — ground-truth isolation (`SimIsolation.h`)
+
+Each Scaling group's simulate toggles form a pool. While any toggle in the pool is on, the input it
+simulates reads its full-effect value and every other input in the pool reads neutral, so the preview
+shows exactly one term's effect with no live game state mixed in. Every input is sampled through one
+of three helpers, named for which end is "full effect":
+
+- `SimIsolation::Lerp` (simulated 1, neutral 0): weight lerps, SPECIAL lerps, speed, crouch blend,
+  combat pressure.
+- `SimIsolation::Factor` (simulated 0, neutral 1): fatigue control factor, AP ratio, limb condition.
+- `SimIsolation::Flag` (simulated true, neutral false): power armor, crouching.
+
+Each feature still builds its own `anySim` (an OR of that pool's toggles), since pools differ per
+group. The helpers take the live value eagerly: every live input is a side-effect-free getter (cached
+values or actor-value reads), so evaluating it while a toggle is on is harmless.
+
 ## Mirror rows — `GAHTunableMirror`
 
 A tunable has one `section` and pages render by section, so a setting shared by two features

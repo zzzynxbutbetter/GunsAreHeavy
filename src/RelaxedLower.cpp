@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "RelaxedLower.h"
 #include "LoweringBlock.h"
 #include "RaiseSuppression.h"
@@ -78,14 +79,14 @@ namespace
 		const bool anySim = sim.weapon->value || sim.arm->value || sim.fatigue->value || sim.str->value ||
 			sim.move->value || sim.crouch->value || sim.powerArmor->value || sim.armCond->value || sim.combat->value;
 
-		const float weaponLerp     = sim.weapon->value  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armLerp        = sim.arm->value     ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
-		const float strLerp        = sim.str->value     ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		const float fatigueFactor  = sim.fatigue->value ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
-		const float armCond        = sim.armCond->value ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float speedFactor    = sim.move->value    ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
-		const float crouchBlend    = sim.crouch->value  ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
-		const float combatPressure = sim.combat->value  ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		const float weaponLerp     = SimIsolation::Lerp(sim.weapon->value, anySim, WeightScaling::GetWeaponWeightLerp());
+		const float armLerp        = SimIsolation::Lerp(sim.arm->value, anySim, WeightScaling::GetArmArmorWeightLerp());
+		const float strLerp        = SimIsolation::Lerp(sim.str->value, anySim, SpecialScaling::GetStrengthLerp());
+		const float fatigueFactor  = SimIsolation::Factor(sim.fatigue->value, anySim, FatigueSystem::GetControlFactor());
+		const float armCond        = SimIsolation::Factor(sim.armCond->value, anySim, FatigueSystem::GetArmConditionFactor());
+		const float speedFactor    = SimIsolation::Lerp(sim.move->value, anySim, MovementScaling::GetSpeedFactor());
+		const float crouchBlend    = SimIsolation::Lerp(sim.crouch->value, anySim, MovementScaling::GetCrouchBlend());
+		const float combatPressure = SimIsolation::Lerp(sim.combat->value, anySim, Flinch::GetCombatPressure());
 		const bool  inPowerArmor   = sim.powerArmor->value || (!anySim && SpecialScaling::IsInPowerArmor());
 		const float weaponCurve = std::pow(weaponLerp, kWeaponWeightCurveExp.value);
 

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "WetShiver.h"
 #include "SkyShim.h"
 #include "SpecialScaling.h"
@@ -504,9 +505,9 @@ WetShiver::ShiverScaleBreakdown WetShiver::ComputeShiverScale(float a_weaponLerp
 	if (kSimCombatPressureBonus.value) a_combatPressure = 1.0f;
 	else if (anySim) a_combatPressure = 0.0f;
 
-	const float speedFactor = kSimMovementSpeedPenalty.value ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
-	const float crouchBlend = kSimCrouchBonus.value ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
-	const float apRatio = kSimFatiguePenalty.value ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetAPRatio());
+	const float speedFactor = SimIsolation::Lerp(kSimMovementSpeedPenalty.value, anySim, MovementScaling::GetSpeedFactor());
+	const float crouchBlend = SimIsolation::Lerp(kSimCrouchBonus.value, anySim, MovementScaling::GetCrouchBlend());
+	const float apRatio = SimIsolation::Factor(kSimFatiguePenalty.value, anySim, FatigueSystem::GetAPRatio());
 	const bool  inPowerArmor = kSimPowerArmorBonus.value || (!anySim && SpecialScaling::IsInPowerArmor());
 
 	ShiverScaleBreakdown b{};

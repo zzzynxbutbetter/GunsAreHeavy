@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "InertiaUpdate.h"
 #include "FatigueSystem.h"
 #include "LimbPainOverride.h"
@@ -192,15 +193,15 @@ namespace
 				kSimStrBonus || kSimMoveSpeedPenalty || kSimCrouchBonus || kSimPowerArmorBonus ||
 				kSimArmConditionPenalty || kSimCombatPressurePenalty;
 
-			const float weaponLerpEff  = kSimWeaponWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
-			const float armLerpEff     = kSimArmWeightPenalty    ? 1.0f : (anyScalingSim ? 0.0f : armLerp);
-			const float strLerpEff     = kSimStrBonus            ? 1.0f : (anyScalingSim ? 0.0f : strLerp);
-			const float fatigueFactorEff    = kSimFatiguePenalty      ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
-			const float armCondEff     = kSimArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : armCond);
-			const float speedFactor    = kSimMoveSpeedPenalty    ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
-			const float crouchBlend    = kSimCrouchBonus         ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+			const float weaponLerpEff  = SimIsolation::Lerp(kSimWeaponWeightPenalty, anyScalingSim, weaponLerp);
+			const float armLerpEff     = SimIsolation::Lerp(kSimArmWeightPenalty, anyScalingSim, armLerp);
+			const float strLerpEff     = SimIsolation::Lerp(kSimStrBonus, anyScalingSim, strLerp);
+			const float fatigueFactorEff    = SimIsolation::Factor(kSimFatiguePenalty, anyScalingSim, fatigueFactor);
+			const float armCondEff     = SimIsolation::Factor(kSimArmConditionPenalty, anyScalingSim, armCond);
+			const float speedFactor    = SimIsolation::Lerp(kSimMoveSpeedPenalty, anyScalingSim, MovementScaling::GetSpeedFactor());
+			const float crouchBlend    = SimIsolation::Lerp(kSimCrouchBonus, anyScalingSim, MovementScaling::GetCrouchBlend());
 			const bool  inPowerArmor   = kSimPowerArmorBonus     || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
-			const float combatPressure = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+			const float combatPressure = SimIsolation::Lerp(kSimCombatPressurePenalty, anyScalingSim, Flinch::GetCombatPressure());
 
 			const float weaponCurve = std::pow(weaponLerpEff, kWeaponWeightCurveExp);
 			float weightMult = (1.0f - kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 1.0f - kArmWeightPenaltyFrac, armLerpEff);
@@ -225,14 +226,14 @@ namespace
 				kSimFatiguePenalty || kSimAgiBonus || kSimMoveSpeedPenalty || kSimPowerArmorBonus ||
 				kSimLegConditionPenalty || kSimCombatPressurePenalty;
 
-			const float weaponLerpEff  = kSimWeaponWeightPenalty    ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
-			const float totalLerpEff   = kSimFullArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : totalLerp);
-			const float agiLerpEff     = kSimAgiBonus               ? 1.0f : (anyScalingSim ? 0.0f : agiLerp);
-			const float fatigueFactorEff    = kSimFatiguePenalty         ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
-			const float legCondEff     = kSimLegConditionPenalty    ? 0.0f : (anyScalingSim ? 1.0f : legCond);
-			const float speedFactorEff = kSimMoveSpeedPenalty       ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+			const float weaponLerpEff  = SimIsolation::Lerp(kSimWeaponWeightPenalty, anyScalingSim, weaponLerp);
+			const float totalLerpEff   = SimIsolation::Lerp(kSimFullArmorWeightPenalty, anyScalingSim, totalLerp);
+			const float agiLerpEff     = SimIsolation::Lerp(kSimAgiBonus, anyScalingSim, agiLerp);
+			const float fatigueFactorEff    = SimIsolation::Factor(kSimFatiguePenalty, anyScalingSim, fatigueFactor);
+			const float legCondEff     = SimIsolation::Factor(kSimLegConditionPenalty, anyScalingSim, legCond);
+			const float speedFactorEff = SimIsolation::Lerp(kSimMoveSpeedPenalty, anyScalingSim, MovementScaling::GetSpeedFactor());
 			const bool  inPowerArmorEff = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
-			const float combatPressureEff = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+			const float combatPressureEff = SimIsolation::Lerp(kSimCombatPressurePenalty, anyScalingSim, Flinch::GetCombatPressure());
 
 			float weightMult = (1.0f - kWeightPenaltyFrac * weaponLerpEff) * Lerp(1.0f, 1.0f - kFullArmorWeightPenaltyFrac, totalLerpEff);
 			float statMult = 1.0f + (kAgiBonusFrac * agiLerpEff);
@@ -256,13 +257,13 @@ namespace
 				Flinch::kSimFlinchFatiguePenalty || Flinch::kSimFlinchPerceptionBonus || Flinch::kSimFlinchMovePenalty ||
 				Flinch::kSimFlinchCrouchBonus || Flinch::kSimFlinchPowerArmorBonus || Flinch::kSimFlinchArmConditionPenalty;
 
-			const float weaponLerpEff  = Flinch::kSimFlinchWeightPenalty      ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
-			const float armLerpEff     = Flinch::kSimFlinchArmArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : armLerp);
-			const float perLerpEff     = Flinch::kSimFlinchPerceptionBonus   ? 1.0f : (anyScalingSim ? 0.0f : perLerp);
-			const float fatigueFactorEff = Flinch::kSimFlinchFatiguePenalty  ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
-			const float armCondEff     = Flinch::kSimFlinchArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : armCond);
-			const float speedFactor    = Flinch::kSimFlinchMovePenalty      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
-			const float crouchBlend    = Flinch::kSimFlinchCrouchBonus      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+			const float weaponLerpEff  = SimIsolation::Lerp(Flinch::kSimFlinchWeightPenalty, anyScalingSim, weaponLerp);
+			const float armLerpEff     = SimIsolation::Lerp(Flinch::kSimFlinchArmArmorWeightPenalty, anyScalingSim, armLerp);
+			const float perLerpEff     = SimIsolation::Lerp(Flinch::kSimFlinchPerceptionBonus, anyScalingSim, perLerp);
+			const float fatigueFactorEff = SimIsolation::Factor(Flinch::kSimFlinchFatiguePenalty, anyScalingSim, fatigueFactor);
+			const float armCondEff     = SimIsolation::Factor(Flinch::kSimFlinchArmConditionPenalty, anyScalingSim, armCond);
+			const float speedFactor    = SimIsolation::Lerp(Flinch::kSimFlinchMovePenalty, anyScalingSim, MovementScaling::GetSpeedFactor());
+			const float crouchBlend    = SimIsolation::Lerp(Flinch::kSimFlinchCrouchBonus, anyScalingSim, MovementScaling::GetCrouchBlend());
 			const bool  inPowerArmor   = Flinch::kSimFlinchPowerArmorBonus  || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
 
 			const float flinchWeaponCurve = std::pow(weaponLerpEff, Flinch::kWeaponWeightCurveExp);
@@ -285,13 +286,13 @@ namespace
 				Flinch::kSimExplosionFatiguePenalty || Flinch::kSimExplosionPerceptionBonus || Flinch::kSimExplosionMovePenalty ||
 				Flinch::kSimExplosionCrouchBonus || Flinch::kSimExplosionPowerArmorBonus || Flinch::kSimExplosionArmConditionPenalty;
 
-			const float weaponLerpEff  = Flinch::kSimExplosionWeightPenalty      ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
-			const float armLerpEff     = Flinch::kSimExplosionArmArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : armLerp);
-			const float perLerpEff     = Flinch::kSimExplosionPerceptionBonus   ? 1.0f : (anyScalingSim ? 0.0f : perLerp);
-			const float fatigueFactorEff = Flinch::kSimExplosionFatiguePenalty  ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
-			const float armCondEff     = Flinch::kSimExplosionArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : armCond);
-			const float speedFactor    = Flinch::kSimExplosionMovePenalty      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
-			const float crouchBlend    = Flinch::kSimExplosionCrouchBonus      ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+			const float weaponLerpEff  = SimIsolation::Lerp(Flinch::kSimExplosionWeightPenalty, anyScalingSim, weaponLerp);
+			const float armLerpEff     = SimIsolation::Lerp(Flinch::kSimExplosionArmArmorWeightPenalty, anyScalingSim, armLerp);
+			const float perLerpEff     = SimIsolation::Lerp(Flinch::kSimExplosionPerceptionBonus, anyScalingSim, perLerp);
+			const float fatigueFactorEff = SimIsolation::Factor(Flinch::kSimExplosionFatiguePenalty, anyScalingSim, fatigueFactor);
+			const float armCondEff     = SimIsolation::Factor(Flinch::kSimExplosionArmConditionPenalty, anyScalingSim, armCond);
+			const float speedFactor    = SimIsolation::Lerp(Flinch::kSimExplosionMovePenalty, anyScalingSim, MovementScaling::GetSpeedFactor());
+			const float crouchBlend    = SimIsolation::Lerp(Flinch::kSimExplosionCrouchBonus, anyScalingSim, MovementScaling::GetCrouchBlend());
 			const bool  inPowerArmor   = Flinch::kSimExplosionPowerArmorBonus  || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
 
 			const float explosionWeaponCurve = std::pow(weaponLerpEff, Flinch::kWeaponWeightCurveExp);
@@ -1129,16 +1130,16 @@ float InertiaUpdate::GetADSKScale()
 			kSimStrBonus || kSimMoveSpeedPenalty || kSimCrouchBonus || kSimPowerArmorBonus ||
 			kSimArmConditionPenalty || kSimCombatPressurePenalty;
 
-		const float fatigueFactor = kSimFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetControlFactor());
-		const float armCond = kSimArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float strLerp = kSimStrBonus ? 1.0f : (anyScalingSim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		const float weaponLerp = kSimWeaponWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armLerp = kSimArmWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		const float fatigueFactor = SimIsolation::Factor(kSimFatiguePenalty, anyScalingSim, FatigueSystem::GetControlFactor());
+		const float armCond = SimIsolation::Factor(kSimArmConditionPenalty, anyScalingSim, FatigueSystem::GetArmConditionFactor());
+		const float strLerp = SimIsolation::Lerp(kSimStrBonus, anyScalingSim, SpecialScaling::GetStrengthLerp());
+		const float weaponLerp = SimIsolation::Lerp(kSimWeaponWeightPenalty, anyScalingSim, WeightScaling::GetWeaponWeightLerp());
+		const float armLerp = SimIsolation::Lerp(kSimArmWeightPenalty, anyScalingSim, WeightScaling::GetArmArmorWeightLerp());
 		const float weaponCurve = std::pow(weaponLerp, kWeaponWeightCurveExp);
-		const float speedFactor = kSimMoveSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
-		const float crouchBlend = kSimCrouchBonus ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+		const float speedFactor = SimIsolation::Lerp(kSimMoveSpeedPenalty, anyScalingSim, MovementScaling::GetSpeedFactor());
+		const float crouchBlend = SimIsolation::Lerp(kSimCrouchBonus, anyScalingSim, MovementScaling::GetCrouchBlend());
 		const bool  inPowerArmor = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
-		const float combatPressure = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+		const float combatPressure = SimIsolation::Lerp(kSimCombatPressurePenalty, anyScalingSim, Flinch::GetCombatPressure());
 
 		float weight = (1.0f - kWeightPenaltyFrac * weaponCurve) * Lerp(1.0f, 1.0f - kArmWeightPenaltyFrac, armLerp);
 		float stat = 1.0f + (kStrBonusFrac * strLerp);
@@ -1176,14 +1177,14 @@ float InertiaUpdate::GetADSKScale()
 			kSimFatiguePenalty || kSimAgiBonus || kSimMoveSpeedPenalty || kSimPowerArmorBonus ||
 			kSimLegConditionPenalty || kSimCombatPressurePenalty;
 
-		const float weaponLerpEff  = kSimWeaponWeightPenalty    ? 1.0f : (anyScalingSim ? 0.0f : weaponLerp);
-		const float totalLerpEff   = kSimFullArmorWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : totalLerp);
-		const float agiLerpEff     = kSimAgiBonus               ? 1.0f : (anyScalingSim ? 0.0f : agiLerp);
-		const float fatigueFactorEff    = kSimFatiguePenalty         ? 0.0f : (anyScalingSim ? 1.0f : fatigueFactor);
-		const float legCondEff     = kSimLegConditionPenalty    ? 0.0f : (anyScalingSim ? 1.0f : legCond);
-		const float speedFactorEff = kSimMoveSpeedPenalty       ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
+		const float weaponLerpEff  = SimIsolation::Lerp(kSimWeaponWeightPenalty, anyScalingSim, weaponLerp);
+		const float totalLerpEff   = SimIsolation::Lerp(kSimFullArmorWeightPenalty, anyScalingSim, totalLerp);
+		const float agiLerpEff     = SimIsolation::Lerp(kSimAgiBonus, anyScalingSim, agiLerp);
+		const float fatigueFactorEff    = SimIsolation::Factor(kSimFatiguePenalty, anyScalingSim, fatigueFactor);
+		const float legCondEff     = SimIsolation::Factor(kSimLegConditionPenalty, anyScalingSim, legCond);
+		const float speedFactorEff = SimIsolation::Lerp(kSimMoveSpeedPenalty, anyScalingSim, MovementScaling::GetSpeedFactor());
 		const bool  inPowerArmorEff = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
-		const float combatPressureEff = kSimCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+		const float combatPressureEff = SimIsolation::Lerp(kSimCombatPressurePenalty, anyScalingSim, Flinch::GetCombatPressure());
 
 		float weight = (1.0f - kWeightPenaltyFrac * weaponLerpEff) * Lerp(1.0f, 1.0f - kFullArmorWeightPenaltyFrac, totalLerpEff);
 		float stat = 1.0f + (kAgiBonusFrac * agiLerpEff);

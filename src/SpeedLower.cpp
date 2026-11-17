@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "SpeedLower.h"
 #include "WeaponUtils.h"
 #include "RaiseSuppression.h"
@@ -54,13 +55,13 @@ namespace
 			kSimStrBonus || kSimCrouchBonus || kSimPowerArmorBonus || kSimArmConditionPenalty ||
 			kSimCombatPressureBonus;
 
-		const float weaponLerp     = kSimWeaponWeightPenalty   ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armLerp        = kSimArmArmorWeightPenalty ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
-		const float strLerp        = kSimStrBonus              ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		const float fatigueFactor  = kSimFatiguePenalty        ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
-		const float armCond        = kSimArmConditionPenalty   ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float crouchBlend    = kSimCrouchBonus           ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
-		const float combatPressure = kSimCombatPressureBonus   ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		const float weaponLerp     = SimIsolation::Lerp(kSimWeaponWeightPenalty, anySim, WeightScaling::GetWeaponWeightLerp());
+		const float armLerp        = SimIsolation::Lerp(kSimArmArmorWeightPenalty, anySim, WeightScaling::GetArmArmorWeightLerp());
+		const float strLerp        = SimIsolation::Lerp(kSimStrBonus, anySim, SpecialScaling::GetStrengthLerp());
+		const float fatigueFactor  = SimIsolation::Factor(kSimFatiguePenalty, anySim, FatigueSystem::GetControlFactor());
+		const float armCond        = SimIsolation::Factor(kSimArmConditionPenalty, anySim, FatigueSystem::GetArmConditionFactor());
+		const float crouchBlend    = SimIsolation::Lerp(kSimCrouchBonus, anySim, MovementScaling::GetCrouchBlend());
+		const float combatPressure = SimIsolation::Lerp(kSimCombatPressureBonus, anySim, Flinch::GetCombatPressure());
 		const bool  inPowerArmor   = kSimPowerArmorBonus       || (!anySim && SpecialScaling::IsInPowerArmor());
 
 		SpringKBreakdown b{};

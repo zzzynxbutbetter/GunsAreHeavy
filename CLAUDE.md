@@ -109,6 +109,7 @@ src/
   RelaxedLower.cpp/.h          — idle/relaxed lowering; toggled via input; drives GunDown/GunUp
   ReloadADSHold.cpp/.h         — reload-while-ADS hold handling
   SharedTuning.h               — cross-feature tuning intrinsics owned by no single feature
+  SimIsolation.h               — Lerp/Factor/Flag samplers for simulate-toggle ground-truth isolation
   SkeletonUtils.h              — bone-creation helper
   SkyShim.h                    — minimal RE::Sky accessor; not wrapped by vendored CommonLibF4
   SpecialScaling.cpp/.h        — SPECIAL-derived scale multipliers
@@ -316,7 +317,7 @@ float g = kOscFreqRoll.value;    // explicit form
 
 - **Other fields:** `.isEnabled` (grays the widget out), `.onChanged`, `.transient = true` (simulate toggles: never saved), `.inlineWithPrevious`.
 - **Buttons:** `GAHActionButton` (with `.invoke`) adds a menu button.
-- **Simulate toggles:** these must drive real logic, usually a "ground-truth isolation" pool where every other term in the group reads neutral while any toggle is on. See `ARCHITECTURE.md#TunableRegistry`.
+- **Simulate toggles:** these must drive real logic, usually a "ground-truth isolation" pool where every other term in the group reads neutral while any toggle is on. Sample each input with `SimIsolation::Lerp`/`Factor`/`Flag` (`src/SimIsolation.h`). See `ARCHITECTURE.md#TunableRegistry`.
 - **New pages:** a page with a new `section` also needs a `Render<X>Page()` wrapper plus an `AddSectionItem` call in `F4SEMenuFrameworkIntegration.cpp`'s `Install()`, or its tunables never appear in the menu.
 - **Shipped defaults:** a tuned value goes in `.defaultValue`, which only affects fresh installs and reset-to-default.
 

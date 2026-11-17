@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "ClipSpeed.h"
 #include "AmmoUtils.h"
 #include "AnimGraphRE.h"
@@ -748,15 +749,15 @@ namespace
 			kSimChamberCrouchBonus || kSimChamberPowerArmorBonus || kSimChamberArmConditionPenalty ||
 			kSimChamberCombatPressurePenalty;
 
-		const float weaponLerp = kSimChamberWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f));
-		const float armLerp = kSimChamberArmWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f));
-		const float apRatio = kSimChamberFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetAPRatio());
-		const float strBonus = kSimChamberStrengthBonus ? 1.0f : (anyScalingSim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		const float speedFactor = kSimChamberMoveSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(MovementScaling::GetSpeedFactor(), 0.0f, 1.0f));
+		const float weaponLerp = SimIsolation::Lerp(kSimChamberWeightPenalty, anyScalingSim, std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f));
+		const float armLerp = SimIsolation::Lerp(kSimChamberArmWeightPenalty, anyScalingSim, std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f));
+		const float apRatio = SimIsolation::Factor(kSimChamberFatiguePenalty, anyScalingSim, FatigueSystem::GetAPRatio());
+		const float strBonus = SimIsolation::Lerp(kSimChamberStrengthBonus, anyScalingSim, SpecialScaling::GetStrengthLerp());
+		const float speedFactor = SimIsolation::Lerp(kSimChamberMoveSpeedPenalty, anyScalingSim, std::clamp(MovementScaling::GetSpeedFactor(), 0.0f, 1.0f));
 		const bool crouching = kSimChamberCrouchBonus || (!anyScalingSim && MovementScaling::IsCrouching());
 		const bool inPowerArmor = kSimChamberPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
-		const float armCond = kSimChamberArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float combatPressure = kSimChamberCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+		const float armCond = SimIsolation::Factor(kSimChamberArmConditionPenalty, anyScalingSim, FatigueSystem::GetArmConditionFactor());
+		const float combatPressure = SimIsolation::Lerp(kSimChamberCombatPressurePenalty, anyScalingSim, Flinch::GetCombatPressure());
 
 		s_rampWindow = ComputeRampWindowFromInputs(t, weaponLerp, armLerp, strBonus, apRatio,
 			armCond, speedFactor, crouching, inPowerArmor, combatPressure);
@@ -770,15 +771,15 @@ namespace
 			kSimDrawCrouchBonus || kSimDrawPowerArmorBonus || kSimDrawArmConditionPenalty ||
 			kSimDrawCombatPressurePenalty;
 
-		const float weaponLerp = kSimDrawWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f));
-		const float armLerp = kSimDrawArmWeightPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f));
-		const float apRatio = kSimDrawFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetAPRatio());
-		const float strBonus = kSimDrawStrengthBonus ? 1.0f : (anyScalingSim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		const float speedFactor = kSimDrawMoveSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : std::clamp(MovementScaling::GetSpeedFactor(), 0.0f, 1.0f));
+		const float weaponLerp = SimIsolation::Lerp(kSimDrawWeightPenalty, anyScalingSim, std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.0f, 1.0f));
+		const float armLerp = SimIsolation::Lerp(kSimDrawArmWeightPenalty, anyScalingSim, std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.0f, 1.0f));
+		const float apRatio = SimIsolation::Factor(kSimDrawFatiguePenalty, anyScalingSim, FatigueSystem::GetAPRatio());
+		const float strBonus = SimIsolation::Lerp(kSimDrawStrengthBonus, anyScalingSim, SpecialScaling::GetStrengthLerp());
+		const float speedFactor = SimIsolation::Lerp(kSimDrawMoveSpeedPenalty, anyScalingSim, std::clamp(MovementScaling::GetSpeedFactor(), 0.0f, 1.0f));
 		const bool crouching = kSimDrawCrouchBonus || (!anyScalingSim && MovementScaling::IsCrouching());
 		const bool inPowerArmor = kSimDrawPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
-		const float armCond = kSimDrawArmConditionPenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float combatPressure = kSimDrawCombatPressurePenalty ? 1.0f : (anyScalingSim ? 0.0f : Flinch::GetCombatPressure());
+		const float armCond = SimIsolation::Factor(kSimDrawArmConditionPenalty, anyScalingSim, FatigueSystem::GetArmConditionFactor());
+		const float combatPressure = SimIsolation::Lerp(kSimDrawCombatPressurePenalty, anyScalingSim, Flinch::GetCombatPressure());
 
 		s_rampWindow = ComputeRampWindowFromInputs(t, weaponLerp, armLerp, strBonus, apRatio,
 			armCond, speedFactor, crouching, inPowerArmor, combatPressure);

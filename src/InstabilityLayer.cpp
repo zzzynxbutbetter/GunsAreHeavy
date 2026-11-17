@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "InstabilityLayer.h"
 #include "InertiaUpdate.h"
 #include "CameraHooks.h"
@@ -95,22 +96,15 @@ namespace
 			kSimMagPowerArmorBonus;
 
 		ContributorInputs in;
-		in.weaponLerp = kSimMagWeaponWeightPenalty ? 1.0f
-			: (anySim ? 0.0f : std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f));
-		in.armLerp = kSimMagArmWeightPenalty ? 1.0f
-			: (anySim ? 0.0f : std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f));
-		in.speedFactor = kSimMagMoveSpeedPenalty ? 1.0f
-			: (anySim ? 0.0f : std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f));
-		in.apRatio = kSimMagFatiguePenalty ? 0.0f
-			: (anySim ? 1.0f : FatigueSystem::GetAPRatio());
-		in.armCond = kSimMagArmConditionPenalty ? 0.0f
-			: (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		in.combatPressure = kSimMagCombatPressurePenalty ? 1.0f
-			: (anySim ? 0.0f : Flinch::GetCombatPressure());
-		in.strBonus = kSimMagStrengthBonus ? 1.0f
-			: (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		in.crouching = kSimMagCrouchBonus ? true : (anySim ? false : MovementScaling::IsCrouching());
-		in.inPowerArmor = kSimMagPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.weaponLerp = SimIsolation::Lerp(kSimMagWeaponWeightPenalty, anySim, std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f));
+		in.armLerp = SimIsolation::Lerp(kSimMagArmWeightPenalty, anySim, std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f));
+		in.speedFactor = SimIsolation::Lerp(kSimMagMoveSpeedPenalty, anySim, std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f));
+		in.apRatio = SimIsolation::Factor(kSimMagFatiguePenalty, anySim, FatigueSystem::GetAPRatio());
+		in.armCond = SimIsolation::Factor(kSimMagArmConditionPenalty, anySim, FatigueSystem::GetArmConditionFactor());
+		in.combatPressure = SimIsolation::Lerp(kSimMagCombatPressurePenalty, anySim, Flinch::GetCombatPressure());
+		in.strBonus = SimIsolation::Lerp(kSimMagStrengthBonus, anySim, SpecialScaling::GetStrengthLerp());
+		in.crouching = SimIsolation::Flag(kSimMagCrouchBonus, anySim, MovementScaling::IsCrouching());
+		in.inPowerArmor = SimIsolation::Flag(kSimMagPowerArmorBonus, anySim, SpecialScaling::IsInPowerArmor());
 		return in;
 	}
 
@@ -122,22 +116,15 @@ namespace
 			kSimTauPowerArmorBonus;
 
 		ContributorInputs in;
-		in.weaponLerp = kSimTauWeaponWeightPenalty ? 1.0f
-			: (anySim ? 0.0f : std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f));
-		in.armLerp = kSimTauArmWeightPenalty ? 1.0f
-			: (anySim ? 0.0f : std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f));
-		in.speedFactor = kSimTauMoveSpeedPenalty ? 1.0f
-			: (anySim ? 0.0f : std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f));
-		in.apRatio = kSimTauFatiguePenalty ? 0.0f
-			: (anySim ? 1.0f : FatigueSystem::GetAPRatio());
-		in.armCond = kSimTauArmConditionPenalty ? 0.0f
-			: (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		in.combatPressure = kSimTauCombatPressurePenalty ? 1.0f
-			: (anySim ? 0.0f : Flinch::GetCombatPressure());
-		in.strBonus = kSimTauStrengthBonus ? 1.0f
-			: (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		in.crouching = kSimTauCrouchBonus ? true : (anySim ? false : MovementScaling::IsCrouching());
-		in.inPowerArmor = kSimTauPowerArmorBonus ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.weaponLerp = SimIsolation::Lerp(kSimTauWeaponWeightPenalty, anySim, std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f));
+		in.armLerp = SimIsolation::Lerp(kSimTauArmWeightPenalty, anySim, std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f));
+		in.speedFactor = SimIsolation::Lerp(kSimTauMoveSpeedPenalty, anySim, std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f));
+		in.apRatio = SimIsolation::Factor(kSimTauFatiguePenalty, anySim, FatigueSystem::GetAPRatio());
+		in.armCond = SimIsolation::Factor(kSimTauArmConditionPenalty, anySim, FatigueSystem::GetArmConditionFactor());
+		in.combatPressure = SimIsolation::Lerp(kSimTauCombatPressurePenalty, anySim, Flinch::GetCombatPressure());
+		in.strBonus = SimIsolation::Lerp(kSimTauStrengthBonus, anySim, SpecialScaling::GetStrengthLerp());
+		in.crouching = SimIsolation::Flag(kSimTauCrouchBonus, anySim, MovementScaling::IsCrouching());
+		in.inPowerArmor = SimIsolation::Flag(kSimTauPowerArmorBonus, anySim, SpecialScaling::IsInPowerArmor());
 		return in;
 	}
 

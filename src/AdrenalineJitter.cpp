@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "AdrenalineJitter.h"
 #include "AnimEventHook.h"
 #include "RaiseSuppression.h"
@@ -111,10 +112,10 @@ namespace
 		if (kSimCombatPressureSuppressionBonus) combatPressure = 1.0f;
 		else if (anyScalingSim) combatPressure = 0.0f;
 
-		const float speedFactor = kSimMovementSpeedPenalty ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetSpeedFactor());
-		const float crouchBlend = kSimCrouchBonus ? 1.0f : (anyScalingSim ? 0.0f : MovementScaling::GetCrouchBlend());
+		const float speedFactor = SimIsolation::Lerp(kSimMovementSpeedPenalty, anyScalingSim, MovementScaling::GetSpeedFactor());
+		const float crouchBlend = SimIsolation::Lerp(kSimCrouchBonus, anyScalingSim, MovementScaling::GetCrouchBlend());
 		const bool  inPowerArmor = kSimPowerArmorBonus || (!anyScalingSim && SpecialScaling::IsInPowerArmor());
-		const float apRatio = kSimFatiguePenalty ? 0.0f : (anyScalingSim ? 1.0f : FatigueSystem::GetAPRatio());
+		const float apRatio = SimIsolation::Factor(kSimFatiguePenalty, anyScalingSim, FatigueSystem::GetAPRatio());
 
 		AdrenAmpBreakdown b{};
 		const bool simMax = kSimMaxJitter || ProximityBrace::IsSystemSimulated(ProximityBrace::SystemType::kJitter);

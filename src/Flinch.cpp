@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "Flinch.h"
 #include "VignetteOverlay.h"
 #include "InertiaUpdate.h"
@@ -846,8 +847,8 @@ namespace Flinch
 	{
 		if (!kEnabled) return 1.0f;
 		const bool anySim = AnyImpulseScalingSim();
-		const float weaponLerp = kSimImpulseWeaponBonus ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armorLerp  = kSimImpulseArmorBonus  ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		const float weaponLerp = SimIsolation::Lerp(kSimImpulseWeaponBonus, anySim, WeightScaling::GetWeaponWeightLerp());
+		const float armorLerp  = SimIsolation::Lerp(kSimImpulseArmorBonus, anySim, WeightScaling::GetArmArmorWeightLerp());
 		const float weaponMult = 1.0f - kFlinchWeaponBonusFrac_Heavy * weaponLerp;
 		const float armorMult  = 1.0f - kFlinchArmorBonusFrac_Heavy * armorLerp;
 		return std::clamp(weaponMult * armorMult, SharedTuning::kMinScale, SharedTuning::kMaxScale);
@@ -857,7 +858,7 @@ namespace Flinch
 	{
 		if (!kEnabled) return 1.0f;
 		const bool anySim = AnyImpulseScalingSim();
-		const float perLerp = kSimImpulsePerBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetPerceptionLerp());
+		const float perLerp = SimIsolation::Lerp(kSimImpulsePerBonus, anySim, SpecialScaling::GetPerceptionLerp());
 		const bool inPowerArmor = kSimImpulsePowerArmorBonus || (!anySim && SpecialScaling::IsInPowerArmor());
 		float m = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kPerFlinchBonusFrac_Max * perLerp);
 		if (inPowerArmor) m *= (1.0f - kPowerArmorFlinchBonusFrac);
@@ -868,7 +869,7 @@ namespace Flinch
 	{
 		if (!kEnabled) return 1.0f;
 		const bool anySim = AnyImpulseScalingSim();
-		const float perLerp = kSimImpulseVignettePerBonus ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetPerceptionLerp());
+		const float perLerp = SimIsolation::Lerp(kSimImpulseVignettePerBonus, anySim, SpecialScaling::GetPerceptionLerp());
 		const bool inPowerArmor = kSimImpulsePowerArmorBonus || (!anySim && SpecialScaling::IsInPowerArmor());
 		float m = (std::max)(SharedTuning::kStatMinMultFloor, 1.0f - kPerVignetteBonusFrac_Max * perLerp);
 		if (inPowerArmor) m *= (1.0f - kPowerArmorFlinchBonusFrac);

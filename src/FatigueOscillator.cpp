@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "FatigueOscillator.h"
 #include "FatigueSystem.h"
 #include "WeightScaling.h"
@@ -287,13 +288,13 @@ namespace FatigueOscillator
 			simFloorWeight || simFloorArmArmor || simFloorArmCond ||
 			simSniperRank1 || simSniperRank2 || simSniperRank3;
 
-		const float strLerp = simStr ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		const float strLerp = SimIsolation::Lerp(simStr, anySim, SpecialScaling::GetStrengthLerp());
 
 		// Heavier weapon/arm armor and worse arm condition raise the sway floor (the minimum even at full stability) instead of
 		// scaling amplitude. See the kFloor*Frac tunables.
-		const float armCond = simFloorArmCond ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float weaponLerp = simFloorWeight ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armLerp    = simFloorArmArmor ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
+		const float armCond = SimIsolation::Factor(simFloorArmCond, anySim, FatigueSystem::GetArmConditionFactor());
+		const float weaponLerp = SimIsolation::Lerp(simFloorWeight, anySim, WeightScaling::GetWeaponWeightLerp());
+		const float armLerp    = SimIsolation::Lerp(simFloorArmArmor, anySim, WeightScaling::GetArmArmorWeightLerp());
 
 		const float floorWeightBonus  = kFloorWeaponWeightPenaltyFrac * weaponLerp + kFloorArmArmorWeightPenaltyFrac * armLerp;
 		const float floorArmCondBonus = kFloorArmConditionPenaltyFrac * (1.0f - armCond);
@@ -305,13 +306,13 @@ namespace FatigueOscillator
 
 		// Movement-based sway scaling: sway increases with speed.
 		const float speedRatioReal = MovementScaling::GetSmoothedSpeed() / MovementScaling::GetRefSpeed();
-		const float speedRatio = simMove ? 1.0f : (anySim ? 0.0f : speedRatioReal);
+		const float speedRatio = SimIsolation::Lerp(simMove, anySim, speedRatioReal);
 		// More sway at speed is worse for aim, so this is a Penalty even though it increases the mult.
 		// Final Mult = 1.0 + speedRatio * PenaltyFrac
 		const float speedPenalty = 1.0f + speedRatio * kSwaySpeedPenaltyFrac;
 
 		// Stance-based reduction: crouching significantly reduces sway (a Bonus — less sway is better).
-		const float crouchBlend = simCrouch ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
+		const float crouchBlend = SimIsolation::Lerp(simCrouch, anySim, MovementScaling::GetCrouchBlend());
 		const float stanceMult = 1.0f - kCrouchSwayBonusFrac * crouchBlend;
 
 		const float braceMult = 1.0f - ProximityBrace::GetStabilityBuff(ProximityBrace::SystemType::kSway);
@@ -327,11 +328,11 @@ namespace FatigueOscillator
 
 		// Combat pressure: amplitude bonus (less sway) — "distracted by combat," same full-suppression
 		// convention as AdrenalineJitter/WetShiver.
-		const float combatPressure = simCombatPressure ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		const float combatPressure = SimIsolation::Lerp(simCombatPressure, anySim, Flinch::GetCombatPressure());
 		const float combatPressureMult = 1.0f - kCombatPressureSuppressionFrac_Max * combatPressure;
 
 		// Power armor: amplitude bonus (less sway) — same convention as stanceMult/combatPressureMult.
-		const bool powerArmorActive = simPowerArmor ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		const bool powerArmorActive = SimIsolation::Flag(simPowerArmor, anySim, SpecialScaling::IsInPowerArmor());
 		const float powerArmorMult = powerArmorActive ? (1.0f - kPowerArmorSwayBonusFrac) : 1.0f;
 
 		const float amplitude = swayFactor * ComputeStrengthSwayMult(strLerp) * s_blendFactor * s_ampScale

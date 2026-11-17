@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "Fidgets.h"
 #include "FidgetSound.h"
 #include "ClipSpeed.h"
@@ -76,20 +77,14 @@ namespace
 			a_sim.armCond || a_sim.agility || a_sim.crouch || a_sim.powerArmor;
 
 		ScalingInputs in;
-		in.weaponLerp = a_sim.weapon ? 1.0f
-			: (anySim ? 0.0f : std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f));
-		in.armLerp = a_sim.arm ? 1.0f
-			: (anySim ? 0.0f : std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f));
-		in.speedFactor = a_sim.speed ? 1.0f
-			: (anySim ? 0.0f : std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f));
-		in.apRatio = a_sim.fatigue ? 0.0f
-			: (anySim ? 1.0f : FatigueSystem::GetAPRatio());
-		in.armCond = a_sim.armCond ? 0.0f
-			: (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		in.agilityBonus = a_sim.agility ? 1.0f
-			: (anySim ? 0.0f : SpecialScaling::GetAgilityLerp());
-		in.crouching = a_sim.crouch ? true : (anySim ? false : MovementScaling::IsCrouching());
-		in.inPowerArmor = a_sim.powerArmor ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		in.weaponLerp = SimIsolation::Lerp(a_sim.weapon, anySim, std::clamp(WeightScaling::GetWeaponWeightLerp(), 0.f, 1.f));
+		in.armLerp = SimIsolation::Lerp(a_sim.arm, anySim, std::clamp(WeightScaling::GetArmArmorWeightLerp(), 0.f, 1.f));
+		in.speedFactor = SimIsolation::Lerp(a_sim.speed, anySim, std::clamp(MovementScaling::GetSpeedFactor(), 0.f, 1.f));
+		in.apRatio = SimIsolation::Factor(a_sim.fatigue, anySim, FatigueSystem::GetAPRatio());
+		in.armCond = SimIsolation::Factor(a_sim.armCond, anySim, FatigueSystem::GetArmConditionFactor());
+		in.agilityBonus = SimIsolation::Lerp(a_sim.agility, anySim, SpecialScaling::GetAgilityLerp());
+		in.crouching = SimIsolation::Flag(a_sim.crouch, anySim, MovementScaling::IsCrouching());
+		in.inPowerArmor = SimIsolation::Flag(a_sim.powerArmor, anySim, SpecialScaling::IsInPowerArmor());
 		return in;
 	}
 

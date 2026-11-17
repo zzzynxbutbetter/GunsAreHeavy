@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "SprintSpeedModulation.h"
 #include "WeightScaling.h"
 #include "SpecialScaling.h"
@@ -27,13 +28,13 @@ namespace
 			kSimAgilityBonus || kSimCrouchPenalty || kSimPowerArmorBonus || kSimLegConditionPenalty ||
 			kSimCombatPressurePenalty;
 
-		const float weaponLerp     = kSimWeaponWeightPenalty  ? 1.f : (anySim ? 0.f : WeightScaling::GetWeaponWeightLerp());
-		const float armorLerp      = kSimArmorWeightPenalty   ? 1.f : (anySim ? 0.f : WeightScaling::GetTotalArmorWeightLerp());
-		const float agiLerp        = kSimAgilityBonus         ? 1.f : (anySim ? 0.f : SpecialScaling::GetAgilityLerp());
-		const float apRatio        = kSimFatiguePenalty       ? 0.f : (anySim ? 1.f : FatigueSystem::GetAPRatio());
-		const float legCond        = kSimLegConditionPenalty  ? 0.f : (anySim ? 1.f : FatigueSystem::GetLegConditionFactor());
-		const float crouchBlend    = kSimCrouchPenalty        ? 1.f : (anySim ? 0.f : MovementScaling::GetCrouchBlend());
-		const float combatPressure = kSimCombatPressurePenalty ? 1.f : (anySim ? 0.f : Flinch::GetCombatPressure());
+		const float weaponLerp     = SimIsolation::Lerp(kSimWeaponWeightPenalty, anySim, WeightScaling::GetWeaponWeightLerp());
+		const float armorLerp      = SimIsolation::Lerp(kSimArmorWeightPenalty, anySim, WeightScaling::GetTotalArmorWeightLerp());
+		const float agiLerp        = SimIsolation::Lerp(kSimAgilityBonus, anySim, SpecialScaling::GetAgilityLerp());
+		const float apRatio        = SimIsolation::Factor(kSimFatiguePenalty, anySim, FatigueSystem::GetAPRatio());
+		const float legCond        = SimIsolation::Factor(kSimLegConditionPenalty, anySim, FatigueSystem::GetLegConditionFactor());
+		const float crouchBlend    = SimIsolation::Lerp(kSimCrouchPenalty, anySim, MovementScaling::GetCrouchBlend());
+		const float combatPressure = SimIsolation::Lerp(kSimCombatPressurePenalty, anySim, Flinch::GetCombatPressure());
 		const bool  inPowerArmor   = kSimPowerArmorBonus      || (!anySim && SpecialScaling::IsInPowerArmor());
 
 		// No movement-speed term here — Update()'s pre-warm block already credits pre-sprint

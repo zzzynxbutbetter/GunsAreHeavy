@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "CrouchLower.h"
 #include "RaiseSuppression.h"
 #include "MovementScaling.h"
@@ -43,16 +44,16 @@ namespace
 		const bool anySim = simWeapon || simArmArmor || simFatigue || simStr || simMove ||
 			simPowerArmor || simArmCond || simCombatPressure;
 
-		const float weaponLerp = simWeapon ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armLerp    = simArmArmor ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
-		const float strLerp    = simStr ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
+		const float weaponLerp = SimIsolation::Lerp(simWeapon, anySim, WeightScaling::GetWeaponWeightLerp());
+		const float armLerp    = SimIsolation::Lerp(simArmArmor, anySim, WeightScaling::GetArmArmorWeightLerp());
+		const float strLerp    = SimIsolation::Lerp(simStr, anySim, SpecialScaling::GetStrengthLerp());
 		// fatigueFactor/armCond read as "1.0 = full/no penalty" — force 0.0 to simulate 0 AP / fully
 		// crippled, or 1.0 (the neutral/no-penalty value) while some OTHER term is being isolated.
-		const float fatigueFactor = simFatigue ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
-		const float armCond  = simArmCond ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float speedFactor    = simMove ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
-		const float combatPressure = simCombatPressure ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
-		const bool  powerArmorActive = simPowerArmor ? true : (anySim ? false : SpecialScaling::IsInPowerArmor());
+		const float fatigueFactor = SimIsolation::Factor(simFatigue, anySim, FatigueSystem::GetControlFactor());
+		const float armCond  = SimIsolation::Factor(simArmCond, anySim, FatigueSystem::GetArmConditionFactor());
+		const float speedFactor    = SimIsolation::Lerp(simMove, anySim, MovementScaling::GetSpeedFactor());
+		const float combatPressure = SimIsolation::Lerp(simCombatPressure, anySim, Flinch::GetCombatPressure());
+		const bool  powerArmorActive = SimIsolation::Flag(simPowerArmor, anySim, SpecialScaling::IsInPowerArmor());
 
 		SpringKBreakdown b{};
 		b.weightMult        = (1.0f - kWeightPenaltyFrac * weaponLerp) * (1.0f - kArmArmorWeightPenaltyFrac * armLerp);

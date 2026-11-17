@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "SimIsolation.h"
 #include "ProcRecoil.h"
 #include "FatigueOscillator.h"
 #include "FatigueSystem.h"
@@ -91,14 +92,14 @@ namespace
 			kSimImpulseStr || kSimImpulseMove || kSimImpulseCrouch || kSimImpulsePowerArmor ||
 			kSimImpulseArmCondition || kSimImpulseCombatPressure;
 
-		const float weaponLerp   = kSimImpulseWeaponWeight   ? 1.0f : (anyImpulseSim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armLerp      = kSimImpulseArmArmorWeight ? 1.0f : (anyImpulseSim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
-		const float strLerp      = kSimImpulseStr            ? 1.0f : (anyImpulseSim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		const float speedRatio   = kSimImpulseMove           ? 1.0f : (anyImpulseSim ? 0.0f : MovementScaling::GetCurrentSpeed() / MovementScaling::GetRefSpeed());
-		const float crouchBlend  = kSimImpulseCrouch         ? 1.0f : (anyImpulseSim ? 0.0f : MovementScaling::GetCrouchBlend());
-		const float apRatio      = kSimImpulseFatigue        ? 0.0f : (anyImpulseSim ? 1.0f : FatigueSystem::GetAPRatio());
-		const float armCond      = kSimImpulseArmCondition   ? 0.0f : (anyImpulseSim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float pressure     = kSimImpulseCombatPressure ? 1.0f : (anyImpulseSim ? 0.0f : Flinch::GetCombatPressure());
+		const float weaponLerp   = SimIsolation::Lerp(kSimImpulseWeaponWeight, anyImpulseSim, WeightScaling::GetWeaponWeightLerp());
+		const float armLerp      = SimIsolation::Lerp(kSimImpulseArmArmorWeight, anyImpulseSim, WeightScaling::GetArmArmorWeightLerp());
+		const float strLerp      = SimIsolation::Lerp(kSimImpulseStr, anyImpulseSim, SpecialScaling::GetStrengthLerp());
+		const float speedRatio   = SimIsolation::Lerp(kSimImpulseMove, anyImpulseSim, MovementScaling::GetCurrentSpeed() / MovementScaling::GetRefSpeed());
+		const float crouchBlend  = SimIsolation::Lerp(kSimImpulseCrouch, anyImpulseSim, MovementScaling::GetCrouchBlend());
+		const float apRatio      = SimIsolation::Factor(kSimImpulseFatigue, anyImpulseSim, FatigueSystem::GetAPRatio());
+		const float armCond      = SimIsolation::Factor(kSimImpulseArmCondition, anyImpulseSim, FatigueSystem::GetArmConditionFactor());
+		const float pressure     = SimIsolation::Lerp(kSimImpulseCombatPressure, anyImpulseSim, Flinch::GetCombatPressure());
 		const bool  inPowerArmor = kSimImpulsePowerArmor     || (!anyImpulseSim && SpecialScaling::IsInPowerArmor());
 
 		// Local terms, same architecture as every other factor in this section — a frac applied
@@ -128,9 +129,9 @@ namespace
 		// factor set than controlScale — see ARCHITECTURE.md#ProcRecoil.
 		float accumMult = 1.0f;
 		if (a_isAutomatic) {
-			const float fatigueFactor  = kSimAccumFatigue    ? 0.0f : (anyAccumSim ? 1.0f : FatigueSystem::GetControlFactor());
-			const float accumStrLerp   = kSimAccumStr        ? 1.0f : (anyAccumSim ? 0.0f : SpecialScaling::GetStrengthLerp());
-			const float accumCrouch    = kSimAccumCrouch     ? 1.0f : (anyAccumSim ? 0.0f : MovementScaling::GetCrouchBlend());
+			const float fatigueFactor  = SimIsolation::Factor(kSimAccumFatigue, anyAccumSim, FatigueSystem::GetControlFactor());
+			const float accumStrLerp   = SimIsolation::Lerp(kSimAccumStr, anyAccumSim, SpecialScaling::GetStrengthLerp());
+			const float accumCrouch    = SimIsolation::Lerp(kSimAccumCrouch, anyAccumSim, MovementScaling::GetCrouchBlend());
 			const bool  accumInPA      = kSimAccumPowerArmor || (!anyAccumSim && SpecialScaling::IsInPowerArmor());
 
 			const float accumFatigueMult = 1.0f + kRecoilAccum_FatiguePenaltyFrac * (1.0f - fatigueFactor);
@@ -277,14 +278,14 @@ namespace ProcRecoil
 		const bool anySim = kSimStiffWeaponWeight || kSimStiffArmArmorWeight || kSimStiffFatigue || kSimStiffStr ||
 			kSimStiffMove || kSimStiffCrouch || kSimStiffPowerArmor || kSimStiffArmCondition || kSimStiffCombatPressure;
 
-		const float weaponLerp     = kSimStiffWeaponWeight   ? 1.0f : (anySim ? 0.0f : WeightScaling::GetWeaponWeightLerp());
-		const float armLerp        = kSimStiffArmArmorWeight ? 1.0f : (anySim ? 0.0f : WeightScaling::GetArmArmorWeightLerp());
-		const float strLerp        = kSimStiffStr            ? 1.0f : (anySim ? 0.0f : SpecialScaling::GetStrengthLerp());
-		const float fatigueFactor  = kSimStiffFatigue        ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetControlFactor());
-		const float armCond        = kSimStiffArmCondition   ? 0.0f : (anySim ? 1.0f : FatigueSystem::GetArmConditionFactor());
-		const float speedFactor    = kSimStiffMove           ? 1.0f : (anySim ? 0.0f : MovementScaling::GetSpeedFactor());
-		const float crouchBlend    = kSimStiffCrouch         ? 1.0f : (anySim ? 0.0f : MovementScaling::GetCrouchBlend());
-		const float combatPressure = kSimStiffCombatPressure ? 1.0f : (anySim ? 0.0f : Flinch::GetCombatPressure());
+		const float weaponLerp     = SimIsolation::Lerp(kSimStiffWeaponWeight, anySim, WeightScaling::GetWeaponWeightLerp());
+		const float armLerp        = SimIsolation::Lerp(kSimStiffArmArmorWeight, anySim, WeightScaling::GetArmArmorWeightLerp());
+		const float strLerp        = SimIsolation::Lerp(kSimStiffStr, anySim, SpecialScaling::GetStrengthLerp());
+		const float fatigueFactor  = SimIsolation::Factor(kSimStiffFatigue, anySim, FatigueSystem::GetControlFactor());
+		const float armCond        = SimIsolation::Factor(kSimStiffArmCondition, anySim, FatigueSystem::GetArmConditionFactor());
+		const float speedFactor    = SimIsolation::Lerp(kSimStiffMove, anySim, MovementScaling::GetSpeedFactor());
+		const float crouchBlend    = SimIsolation::Lerp(kSimStiffCrouch, anySim, MovementScaling::GetCrouchBlend());
+		const float combatPressure = SimIsolation::Lerp(kSimStiffCombatPressure, anySim, Flinch::GetCombatPressure());
 		const bool  inPowerArmor   = kSimStiffPowerArmor     || (!anySim && SpecialScaling::IsInPowerArmor());
 
 		StiffnessMults m;
