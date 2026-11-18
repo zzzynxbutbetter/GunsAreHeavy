@@ -138,7 +138,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
 {
 	a_info->infoVersion = F4SE::PluginInfo::kVersion;
 	a_info->name = Plugin::Name.data();
-	a_info->version = 1;
+	// Packed like F4SE's MAKE_EXE_VERSION_EX: major.minor.build.sub.
+	a_info->version = (static_cast<std::uint32_t>(Plugin::Version[0]) << 24) |
+		(static_cast<std::uint32_t>(Plugin::Version[1]) << 16) |
+		((static_cast<std::uint32_t>(Plugin::Version[2]) & 0xFFF) << 4) |
+		(static_cast<std::uint32_t>(Plugin::Version[3]) & 0xF);
 
 #ifdef GUNSAREHEAVY_OVERLAY
 	F4SE::AllocTrampoline(14);

@@ -164,8 +164,8 @@ namespace
 
 namespace FatigueOscillator
 {
-	// STR-based sway magnitude reduction (formerly SpecialScaling::GetSwayMagnitudeMult) — real
-	// live Strength only; Tick() computes its own isolated version for the Scaling simulate pool.
+	// STR-based sway magnitude reduction — real live Strength only; Tick() computes its own isolated
+	// version for the Scaling simulate pool.
 	float GetStrengthSwayMult()
 	{
 		return ComputeStrengthSwayMult(SpecialScaling::GetStrengthLerp());

@@ -49,6 +49,22 @@ namespace
         }
         static inline REL::Relocation<decltype(thunk)> func;
     };
+
+    // Game settings that drive vanilla auto-lowering: timers pushed out of reach, proximity distances zeroed.
+    struct ForcedSetting
+    {
+        const char*  name;
+        float        value;
+        RE::Setting* setting = nullptr;
+    };
+    static ForcedSetting s_forcedSettings[] = {
+        { "fGunLoweredSeconds", 999999.0f },
+        { "fGunLoweredCombatSeconds", 999999.0f },
+        { "fGunLoweredRelaxedSeconds", 999999.0f },
+        { "fGunLoweredDistance", 0.0f },
+        { "fGunLoweredMinDistance", 0.0f },
+    };
+    static bool s_settingsResolved = false;
 }
 
 namespace LoweringBlock
@@ -69,31 +85,22 @@ namespace LoweringBlock
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->currentProcess || !player->currentProcess->middleHigh) return;
 
-        // 1. Neutralize all settings that drive auto-lowering and proximity lowering.
-        auto* settings = RE::GameSettingCollection::GetSingleton();
-        if (settings) {
-            // Timers: set to massive values
-            static const char* s_timerSettings[] = { "fGunLoweredSeconds", "fGunLoweredCombatSeconds", "fGunLoweredRelaxedSeconds" };
-            for (const char* name : s_timerSettings) {
-                auto it = settings->settings.find(name);
+        // Looked up once; re-applied every frame in case something else resets them.
+        if (!s_settingsResolved) {
+            auto* settings = RE::GameSettingCollection::GetSingleton();
+            if (!settings) return;
+            for (auto& forced : s_forcedSettings) {
+                auto it = settings->settings.find(forced.name);
                 if (it != settings->settings.end()) {
-                    auto* setting = (*it).second;
-                    if (setting && setting->GetFloat() < 999999.0f) {
-                        setting->SetFloat(999999.0f);
-                    }
+                    forced.setting = (*it).second;
                 }
             }
+            s_settingsResolved = true;
+        }
 
-            // Proximity: set distance to 0 and increase the angle/min-dist to effectively disable the check
-            static const char* s_distSettings[] = { "fGunLoweredDistance", "fGunLoweredMinDistance" };
-            for (const char* name : s_distSettings) {
-                auto it = settings->settings.find(name);
-                if (it != settings->settings.end()) {
-                    auto* setting = (*it).second;
-                    if (setting) {
-                        setting->SetFloat(0.0f);
-                    }
-                }
+        for (const auto& forced : s_forcedSettings) {
+            if (forced.setting && forced.setting->GetFloat() != forced.value) {
+                forced.setting->SetFloat(forced.value);
             }
         }
     }

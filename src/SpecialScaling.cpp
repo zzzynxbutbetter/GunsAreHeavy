@@ -140,11 +140,7 @@ namespace SpecialScaling
 	float GetAgilityLerp()   { return s_agiLerp; }
 	float GetEnduranceLerp() { return s_endLerp; }
 
-	// Strength Scaling: GetInertiaImpulseMult moved to ProcRecoil's kStrRecoilBonusFrac (ARCHITECTURE.md#ProcRecoil),
-	// GetSwayMagnitudeMult to FatigueOscillator::GetStrengthSwayMult.
-
 	// --- Endurance Scaling ---
-	// GetFatigueDrainMult moved to FatigueSystem::GetDrainScale.
 
 	float GetFatigueCurveModifier()
 	{
@@ -152,7 +148,6 @@ namespace SpecialScaling
 	}
 
 	// --- Agility Scaling ---
-	// GetAgilityKMult removed (dead — JumpImpulse uses its own local frac).
 
 	float GetLoweringMagnitudeMult()
 	{
@@ -160,7 +155,6 @@ namespace SpecialScaling
 	}
 
 	// --- Perception Scaling ---
-	// GetFlinchImpulseMult / GetFlinchVignetteMult moved to Flinch.
 
 	float GetPerceptionLerp()     { return s_perLerp; }
 
