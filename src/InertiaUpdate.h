@@ -56,6 +56,10 @@ namespace InertiaUpdate
 	void ResetSpring();
 	void ResetWeaponSprings(); // preserves the stance spring
 
+	// Thread-safe: queues a full reset of every mod system (springs, followers, pose baselines, shot cache), run on the
+	// next game-thread frame. Tunables are untouched. Backs the Miscellaneous menu's reset button.
+	void RequestFullReset();
+
 	// Compose via MathUtils::ComposeWorldAimAngles — do not decompose into two scalars and add
 	// onto world xAngle/zAngle directly (breaks down near vertical pitch).
 	void GetTotalDeviationMatrix(RE::NiMatrix3& outRotate);

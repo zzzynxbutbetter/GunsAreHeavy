@@ -37,6 +37,9 @@
 #include "PitchLeveling.h"
 #include "InstabilityLayer.h"
 #include "Fidgets.h"
+#include "SprintTransition.h"
+#include "SprintSpeedModulation.h"
+#include "FireDeviationHook.h"
 
 // Internal types and state
 namespace
@@ -409,8 +412,33 @@ namespace
 		return *s_deltaTime;
 	}
 
+	// Set from the menu thread, consumed on the game thread at the top of DoUpdate.
+	std::atomic<bool> s_fullResetRequested{ false };
+
+	void PerformFullReset()
+	{
+		InertiaUpdate::ResetSpring(); // includes the stance spring, unlike ResetWeaponSprings
+		ReloadADSHold::Reset();
+		CQBAiming::Reset();
+		SprintTransition::Reset();
+		SprintSpeedModulation::Reset();
+		ProximityBrace::Reset();
+		WeaponDrift::Reset();
+		LeanPositioning::Reset();
+		ProcRecoil::ResetAccumulation();
+		CameraHooks::ResetTrackingState();
+		FireDeviationHook::Reset();
+		WeightScaling::ForceRefresh();
+		AttachmentScaling::ForceRefresh();
+		F4SE::log::info("InertiaUpdate: full mod reset performed");
+	}
+
 	void DoUpdate()
 	{
+		if (s_fullResetRequested.exchange(false)) {
+			PerformFullReset();
+		}
+
 		const float dt = GetEngineDeltaTime();
 
 		const float dtClamped = std::clamp(dt, 0.001f, 0.1f);
@@ -1056,6 +1084,11 @@ void InertiaUpdate::ResetWeaponSprings()
 	JumpImpulse::Reset();
 	LookInertia::Reset();
 	FovSmoothing::Reset();
+}
+
+void InertiaUpdate::RequestFullReset()
+{
+	s_fullResetRequested.store(true);
 }
 
 void InertiaUpdate::SetPipboyActive(bool active)

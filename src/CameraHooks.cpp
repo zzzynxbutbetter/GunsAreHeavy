@@ -1301,6 +1301,21 @@ namespace CameraHooks
 		outYaw   = s_barrelPoseEuler.z;
 	}
 
+	void ResetTrackingState()
+	{
+		s_neutralWeaponRelRotValid = false;
+		s_barrelPoseEuler          = { 0.f, 0.f, 0.f };
+		s_oldADSRelPos             = { FLT_MAX, FLT_MAX, FLT_MAX };
+		s_lastFrameRelPos          = { FLT_MAX, FLT_MAX, FLT_MAX };
+		s_lastFrameRelRotValid     = false;
+		s_lastStanceDispValid      = false;
+		s_adsOriginBlend           = 0.f;
+		s_adsOriginVel             = 0.f;
+		s_adsEnterTrackTimer       = 0.f;
+		s_adsExitTrackTimer        = 0.f;
+		ResetStanceNegation();
+	}
+
 	std::uint64_t GetFrameCounter()            { return s_frameCounter; }
 	float         GetCurrentZoomMagnification() { return s_currentZoomMagnification; }
 

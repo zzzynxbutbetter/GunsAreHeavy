@@ -21,6 +21,9 @@ namespace CameraHooks
 	// convention). 0 until a neutral reference has been captured.
 	void GetBarrelPoseDeviation(float& outRoll, float& outPitch, float& outYaw);
 
+	// Drops every cached pose baseline (neutral barrel pose, ADS/frame trackers, stance rest) so they re-learn. Game thread only.
+	void ResetTrackingState();
+
 	std::uint64_t GetFrameCounter();
 
 	// 1.0 at natural FOV, increasing with scope zoom — see SharedTuning::kMaxZoomMagnification.

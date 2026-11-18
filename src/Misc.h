@@ -2,6 +2,7 @@
 
 #include "TunableRegistry.h"
 #include "WetShiver.h"
+#include "InertiaUpdate.h"
 
 // Misc — a small "Miscellaneous" menu page for functionality that isn't specific to any one
 // gameplay feature. See ARCHITECTURE.md#Misc.
@@ -25,5 +26,16 @@ namespace Misc
 			}
 			WetShiver::DryOff();
 		},
+	}};
+
+	// Clears all runtime state; tunables are left alone. Recovery for a corrupted fire deviation angle that
+	// sheathing and redrawing doesn't clear.
+	inline TunableRegistry::GAHActionButton kResetModSystems{{
+		.section = "Miscellaneous", .group = "", .key = "ResetModSystems",
+		.label = "Reset Mod Systems",
+		.description = "Resets every system's runtime state (springs, followers, cached poses, fire deviation) "
+			"without touching your settings. Use it if bullets stop landing where the weapon points and "
+			"sheathing and redrawing doesn't fix it.",
+		.invoke = [] { InertiaUpdate::RequestFullReset(); },
 	}};
 }

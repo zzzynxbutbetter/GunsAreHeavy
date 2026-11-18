@@ -24,5 +24,22 @@ build-up envelopes (persisted in the co-save), so switching the toggles off woul
 shivering until cooldown. The envelopes aren't a transient registry entry the sweep can reach, hence the
 explicit call.
 
+## "Reset Mod Systems": full runtime reset
+
+Recovery for a corrupted fire deviation angle that sheathe/draw doesn't clear. Sheathe only runs
+`ResetWeaponSprings()` (+ReloadADSHold/CQB), which keeps the stance spring and leaves several caches alone.
+The button calls `InertiaUpdate::RequestFullReset()`, which only sets an atomic flag (the menu runs off the game
+thread); `DoUpdate()` consumes it on the game thread and runs `PerformFullReset()`:
+
+- `ResetSpring()` (every spring *including* stance, plus all feature `Reset()`s it already fans out to)
+- `ReloadADSHold`, `CQBAiming`, `SprintTransition`, `SprintSpeedModulation`, `ProximityBrace`, `WeaponDrift`,
+  `LeanPositioning` resets and `ProcRecoil::ResetAccumulation()`
+- `CameraHooks::ResetTrackingState()`: neutral barrel-pose reference (`s_neutralWeaponRelRot`, which feeds the
+  barrel pose deviation and so the deviation angle), ADS/frame baselines, stance rest
+- `FireDeviationHook::Reset()`: cached per-shot deviation matrix, last fire frame, shot camera position
+
+Tunables are untouched; this is not a reset-to-defaults. Which of these caches actually holds the corruption is
+unconfirmed (hypothesis: the captured neutral barrel pose); retest in-game before treating it as proven.
+
 `LimbPainOverride::kEnabled` also lives on this page; see `LimbPainOverride.md` for why it's not keyed
 `"Enabled"`.

@@ -151,6 +151,13 @@ FireDeviationHook::ShotDebugData FireDeviationHook::GetLastShotDebug()
 }
 #endif
 
+void FireDeviationHook::Reset()
+{
+	s_lastFireFrame = UINT64_MAX;
+	s_cachedDeviationRotate.MakeIdentity();
+	s_shotCameraPos = { FLT_MAX, FLT_MAX, FLT_MAX };
+}
+
 std::uint64_t FireDeviationHook::GetFireCount()
 {
 	return s_fireCount;
