@@ -168,8 +168,8 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
 		auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(
 			(*path / Plugin::Name).replace_extension(".log").string(), true);
 		auto logger = std::make_shared<spdlog::logger>("global", std::move(sink));
-		logger->set_level(spdlog::level::trace);
-		logger->flush_on(spdlog::level::trace);
+		logger->set_level(spdlog::level::info);
+		logger->flush_on(spdlog::level::info);
 		spdlog::set_default_logger(std::move(logger));
 	}
 
