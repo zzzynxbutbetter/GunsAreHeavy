@@ -173,6 +173,9 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
 )
 
+# Per-preset staging folder: build/<preset>/package/{F4SE/Plugins,Shaders/GunsAreHeavy}, ready to archive.
+set(PACKAGE_DIR "${CMAKE_BINARY_DIR}/package")
+
 # ---- Offline HLSL compile (ViewmodelDoFShader's near-field DoF pass) ----
 # Precompiled .cso, not runtime D3DCompile — matches the proven pattern from MagnaScopes
 # (a working FO4 D3D11-shader-injection mod in this same engine) and avoids depending on
@@ -275,39 +278,39 @@ if(FXC_EXECUTABLE)
     add_custom_target(ViewmodelDoFShaders DEPENDS "${VMDOF_VS_CSO}" "${VMDOF_PS_CSO}" "${VMDOF_MINMAX_FIRST_CSO}" "${VMDOF_MINMAX_REDUCE_CSO}" "${VMDOF_PREP_CSO}" "${VMDOF_DILATEH_CSO}" "${VMDOF_DILATEV_CSO}" "${VMDOF_HEXVERTICAL_CSO}")
     add_dependencies(${PROJECT_NAME} ViewmodelDoFShaders)
 
-    # Deploy the .cso files as part of the ViewmodelDoFShaders target itself (not the DLL's
-    # POST_BUILD) — a POST_BUILD command on ${PROJECT_NAME} only fires when the DLL actually
-    # relinks, so a shader-only change (no C++ touched) would recompile the .cso but never
-    # redeploy it. Tying the copy to this target's own build step means it fires whenever the
-    # .cso outputs are rebuilt, regardless of whether the DLL needs to relink.
+    # Stage the .cso files into the package folder (always) and the MO2 folder (if XSE_FO4_MODS_PATH is set).
+    # Tied to this target, not the DLL's POST_BUILD, so a shader-only change still redeploys.
+    set(VMDOF_CSO_FILES
+        "${VMDOF_VS_CSO}" "${VMDOF_PS_CSO}" "${VMDOF_MINMAX_FIRST_CSO}" "${VMDOF_MINMAX_REDUCE_CSO}"
+        "${VMDOF_PREP_CSO}" "${VMDOF_DILATEH_CSO}" "${VMDOF_DILATEV_CSO}" "${VMDOF_HEXVERTICAL_CSO}")
+    set(SHADER_STAGE_DIRS "${PACKAGE_DIR}/Shaders/${PROJECT_NAME}")
     if(DEFINED ENV{XSE_FO4_MODS_PATH})
-        set(SHADER_DEPLOY_DIR "$ENV{XSE_FO4_MODS_PATH}/${PROJECT_NAME}/Shaders/${PROJECT_NAME}")
-        add_custom_command(TARGET ViewmodelDoFShaders POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_DEPLOY_DIR}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_VS_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoF_VS.cso"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_PS_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoF_PS.cso"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_MINMAX_FIRST_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFMinMaxFirst.cso"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_MINMAX_REDUCE_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFMinMaxReduce.cso"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_PREP_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFPrep.cso"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_DILATEH_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFDilateH.cso"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_DILATEV_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFDilateV.cso"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VMDOF_HEXVERTICAL_CSO}" "${SHADER_DEPLOY_DIR}/ViewmodelDoFHexVertical.cso"
-            COMMENT "Deploying ViewmodelDoF shaders to MO2"
-        )
+        list(APPEND SHADER_STAGE_DIRS "$ENV{XSE_FO4_MODS_PATH}/${PROJECT_NAME}/Shaders/${PROJECT_NAME}")
     endif()
+    foreach(_dir IN LISTS SHADER_STAGE_DIRS)
+        add_custom_command(TARGET ViewmodelDoFShaders POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VMDOF_CSO_FILES} "${_dir}"
+            COMMENT "Staging ViewmodelDoF shaders to ${_dir}"
+            VERBATIM
+        )
+    endforeach()
 else()
-    message(WARNING "fxc.exe not found under Windows Kits — ViewmodelDoFShader's .cso files will not be built/deployed")
+    message(FATAL_ERROR "fxc.exe not found under Windows Kits - ViewmodelDoFShader's .cso files cannot be built. Install the Windows 10/11 SDK.")
 endif()
 
-# ---- Deploy to MO2 ----
-# Uses the same env var as the xmake setup: XSE_FO4_MODS_PATH = W:\Mod Organizer 2\Fallout\mods
+# ---- Stage / deploy the DLL ----
+# Always staged into build/<preset>/package; also copied to the mod manager folder when XSE_FO4_MODS_PATH is set
+# (e.g. your Mod Organizer 2 mods folder).
+set(DLL_STAGE_DIRS "${PACKAGE_DIR}/F4SE/Plugins")
 if(DEFINED ENV{XSE_FO4_MODS_PATH})
-    set(DEPLOY_DIR "$ENV{XSE_FO4_MODS_PATH}/${PROJECT_NAME}/F4SE/Plugins")
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${DEPLOY_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:${PROJECT_NAME}>"
-            "${DEPLOY_DIR}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
-        COMMENT "Deploying ${PROJECT_NAME}.dll to MO2"
-    )
+    list(APPEND DLL_STAGE_DIRS "$ENV{XSE_FO4_MODS_PATH}/${PROJECT_NAME}/F4SE/Plugins")
 endif()
+foreach(_dir IN LISTS DLL_STAGE_DIRS)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${_dir}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
+        COMMENT "Staging ${PROJECT_NAME}.dll to ${_dir}"
+        VERBATIM
+    )
+endforeach()
