@@ -111,8 +111,9 @@ using the framework. If anything changes the vector's size during that reentrant
 iterators go stale: a genuine infinite loop. With 11 separate `AddWindow` popouts (vs. MagnaScopes'
 one), that surface was 11x larger.
 
-**Hypothesis, unconfirmed:** consolidating to the single shared `s_popoutWindow` above fixes it.
-It has not been retested in-game; treat it as unresolved until it is.
+**Likely resolved, not proven:** consolidating to the single shared `s_popoutWindow` above is believed to
+have fixed it (no recurrence since). An intermittent bug can't be proven fixed by absence, so keep it listed
+as a known issue and reopen it if a freeze is ever reported.
 
 **Lessons:** a repro with no pattern across page/sequence/timing suggests missing synchronization,
 but a freeze synchronous with the trigger means inspect that click's own call chain. Don't mark an

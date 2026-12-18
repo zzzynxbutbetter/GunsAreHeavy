@@ -56,8 +56,9 @@ with no `ReloadADSHold` (nothing changes about pose/anchor on a stance toggle), 
 had left ADS (`gunState` 6→0, no `sightedStateEnter`). The flag stayed true ~4.6s: follower never engaged
 and everything reading `IsADSActive()` (Bodycam, …) stayed on. Real stance toggles differ in one way: the
 engine fires Exit, `weaponDraw`, Enter back-to-back in one frame. `s_enterSinceLastExit` (cleared on Exit,
-set on Enter) is ANDed into `stanceTransition`. Untested where the engine's re-Enter might arrive later
-than the deferred task (one frame); the watchdog is the backstop.
+set on Enter) is ANDed into `stanceTransition`. **Known issue:** the engine's re-Enter does arrive later than
+the deferred task (one frame) in some stance changes, which can drop the viewmodel DoF while changing stance;
+the watchdog is the backstop. Unresolved.
 
 ## Stuck-flag watchdog (`TickStuckADSWatchdog`)
 

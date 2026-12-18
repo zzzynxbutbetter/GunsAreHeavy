@@ -141,6 +141,5 @@ and reverted.
   `inventoryList->data` stacks), `GiveAmmo`. The button is grayed with an "already in progress" tooltip
   while running.
 
-**Unconfirmed in-game:** whether the game resumes ADS by itself at reload end under a synthetic hold (code
-assumes it behaves like a real hold), and the exact effect of lowering the magazine count (the restore
-logic handles either).
+Verified in-game: reload during ADS works, including the game resuming ADS at reload end under the synthetic
+hold. The restore logic handles either effect of lowering the magazine count.

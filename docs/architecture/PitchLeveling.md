@@ -34,8 +34,8 @@ ray should ignore ground. Without it, looking sharply at open ground/water reads
   the layer mask didn't cover them. While the exclusion is active, `ProximityLower::DoRaycast()` discards
   hits with near-vertical normals (`|normal.z| >= 0.7`, `kFlatSurfaceNormalZ`, from
   `RaycastUtils::GetLastHitNormalZ()` = `hknpCollisionResult::normal`). Only under the *pitch* trigger.
-  **Unverified in-game:** whether the engine populates the normal on this pick path; if it reads 0 the rule
-  is inert. The overlay's Proximity entry shows "Hit normal Z" and "(flat surface dropped)".
+  Verified in-game: the ground exclusion works. The overlay's Proximity entry shows "Hit normal Z" and
+  "(flat surface dropped)" for inspection.
 - `ShouldExcludeGroundFromProximity()` doesn't check `kEnabled`; it relies on `PitchLeveling::Tick()`
   calling `Reset()` while disabled (zeroing `s_currentPitchRad`). Without that reset, disabling while
   looking steeply left the exclusion stuck on.

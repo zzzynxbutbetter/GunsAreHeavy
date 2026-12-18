@@ -58,7 +58,7 @@ condition. Bonuses: agility, crouch, power armor. **Combat pressure is deliberat
 stress; counting it again would double it). Strength is not used (agility replaces instability's strength
 bonus). Blip frequencies are fixed tunables, not scaled (like instability).
 
-## Unverified in-game
+## Verified in-game
 
-Hip path's reliance on `IsIdleFidgetAvailable()` matching live graph node names, and the blip's felt
-strength.
+The hip fidget path (including its reliance on `IsIdleFidgetAvailable()` matching live graph node names)
+works in-game. The ADS blip's felt strength is a tuning matter, not a correctness one.

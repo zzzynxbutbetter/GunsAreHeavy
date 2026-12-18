@@ -39,7 +39,8 @@ thread); `DoUpdate()` consumes it on the game thread and runs `PerformFullReset(
 - `FireDeviationHook::Reset()`: cached per-shot deviation matrix, last fire frame, shot camera position
 
 Tunables are untouched; this is not a reset-to-defaults. Which of these caches actually holds the corruption is
-unconfirmed (hypothesis: the captured neutral barrel pose); retest in-game before treating it as proven.
+unknown. The reset itself is verified in-game to work as intended; what causes the distorted angles in the
+first place is still undiagnosed (suspected: the captured neutral barrel pose).
 
 `LimbPainOverride::kEnabled` also lives on this page; see `LimbPainOverride.md` for why it's not keyed
 `"Enabled"`.

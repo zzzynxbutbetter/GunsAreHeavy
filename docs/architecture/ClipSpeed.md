@@ -239,4 +239,4 @@ The page's simulate buttons trigger **real gameplay actions**, not just forced i
 
 ## Known open
 
-- Reversal approach dip, dip/reversal separation: not yet retested in-game after the last changes.
+- None. Reversal approach dip and dip/reversal separation are verified working in-game.
