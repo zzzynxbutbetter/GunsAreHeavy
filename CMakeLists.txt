@@ -54,6 +54,7 @@ set(SOURCES
     src/CasingEjectGuard.cpp
     src/SprintTransition.cpp
     src/ReloadADSHold.cpp
+    src/ScopeBranchOverride.cpp
     src/JumpImpulse.cpp
     src/LeanPositioning.cpp
     src/LookInertia.cpp
@@ -109,6 +110,7 @@ set(HEADERS
     src/AnimGraphRE.h
     src/SprintTransition.h
     src/ReloadADSHold.h
+    src/ScopeBranchOverride.h
     src/JumpImpulse.h
     src/LeanPositioning.h
     src/LookInertia.h

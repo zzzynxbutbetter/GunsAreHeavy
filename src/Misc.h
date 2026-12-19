@@ -9,6 +9,16 @@
 
 namespace Misc
 {
+	// See ARCHITECTURE.md#ScopeBranchOverride.
+	inline TunableRegistry::GAHTunable<bool> kUseBlackScopeFix{{
+		.section = "Miscellaneous", .group = "Visual Fixes", .key = "UseBlackScopeFix",
+		.label = "Use Black Scope Fix",
+		.description = "Keeps a scope's aiming model showing during ADS reloads and chambering, instead of "
+			"the black hip-fire lens the game switches to. Can look a bit janky on certain weapons, "
+			"but is generally better than the black lens.",
+		.defaultValue = true,
+	}};
+
 	// Generic sweep over the whole registry: turns off every transient bool via setNumeric() (so onChanged side effects
 	// still fire), then dries off Wet Shiver, whose simulations leave real build-up in the save.
 	inline TunableRegistry::GAHActionButton kDisableAllSimToggles{{

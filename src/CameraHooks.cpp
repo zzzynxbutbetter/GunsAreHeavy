@@ -13,6 +13,7 @@
 #include "AnimEventHook.h"
 #include "SprintTransition.h"
 #include "ReloadADSHold.h"
+#include "ScopeBranchOverride.h"
 #include "CQBAiming.h"
 #include "Flinch.h"
 #include "RelaxedLower.h"
@@ -346,6 +347,17 @@ namespace
 		// (s_procTranslate timing).
 		if (s_origSet1stPersonCameraLocation)
 			s_origSet1stPersonCameraLocation(a_loc);
+	}
+
+	// Runs from MainAccum, before the viewmodel is culled; the scope override must land here, since
+	// Move1stPersonToOrigin (MainRenderSetup) is too late for the flags to affect culling.
+	using Add1stPersonGeomToCullerFn = void (*)();
+	static Add1stPersonGeomToCullerFn s_origAdd1stPersonGeomToCuller = nullptr;
+	void HookedAdd1stPersonGeomToCuller()
+	{
+		ScopeBranchOverride::Tick();
+		if (s_origAdd1stPersonGeomToCuller)
+			s_origAdd1stPersonGeomToCuller();
 	}
 
 	void HookedMove1stPersonToOrigin()
@@ -1376,6 +1388,10 @@ namespace CameraHooks
 		REL::Relocation<uintptr_t> locCamRot{ REL::ID(76526) };
 		installHook("Move1stPersonToOrigin", reinterpret_cast<void*>(locCamRot.address()),
 			reinterpret_cast<void*>(&HookedMove1stPersonToOrigin), reinterpret_cast<void**>(&s_origMove1stPersonToOrigin));
+
+		REL::Relocation<uintptr_t> locCuller{ REL::ID(414086) };
+		installHook("Add1stPersonGeomToCuller", reinterpret_cast<void*>(locCuller.address()),
+			reinterpret_cast<void*>(&HookedAdd1stPersonGeomToCuller), reinterpret_cast<void**>(&s_origAdd1stPersonGeomToCuller));
 
 		REL::Relocation<uintptr_t> locUpdates{ REL::ID(556439) };
 		installHook("RunActorUpdates", reinterpret_cast<void*>(locUpdates.address()),
