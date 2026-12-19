@@ -5,6 +5,13 @@ survival shooter games.
 
 Targets **Fallout 4 1.10.163 (pre-NG, NG and AE are not planned)**.
 
+## Download
+
+Players: get the mod, its feature list, requirements and install notes on
+[Nexus Mods](https://www.nexusmods.com/fallout4/mods/106629). This repository is for
+modders and contributors; tagged builds are also on the
+[Releases](https://github.com/zzzynxbutbetter/GunsAreHeavy/releases) page.
+
 ## Prerequisites
 
 - Fallout 4, version 1.10.163 (pre-NG)
