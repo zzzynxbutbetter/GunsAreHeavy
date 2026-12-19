@@ -55,6 +55,7 @@ set(SOURCES
     src/SprintTransition.cpp
     src/ReloadADSHold.cpp
     src/ScopeBranchOverride.cpp
+    src/ReloadBlurOverride.cpp
     src/JumpImpulse.cpp
     src/LeanPositioning.cpp
     src/LookInertia.cpp
@@ -111,6 +112,7 @@ set(HEADERS
     src/SprintTransition.h
     src/ReloadADSHold.h
     src/ScopeBranchOverride.h
+    src/ReloadBlurOverride.h
     src/JumpImpulse.h
     src/LeanPositioning.h
     src/LookInertia.h

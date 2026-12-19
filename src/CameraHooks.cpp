@@ -14,6 +14,7 @@
 #include "SprintTransition.h"
 #include "ReloadADSHold.h"
 #include "ScopeBranchOverride.h"
+#include "ReloadBlurOverride.h"
 #include "CQBAiming.h"
 #include "Flinch.h"
 #include "RelaxedLower.h"
@@ -356,6 +357,7 @@ namespace
 	void HookedAdd1stPersonGeomToCuller()
 	{
 		ScopeBranchOverride::Tick();
+		ReloadBlurOverride::Tick();
 		if (s_origAdd1stPersonGeomToCuller)
 			s_origAdd1stPersonGeomToCuller();
 	}

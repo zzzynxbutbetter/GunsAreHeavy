@@ -28,6 +28,7 @@
 #include "FidgetSound.h"
 #include "Fidgets.h"
 #include "AdrenalineJitter.h"
+#include "ReloadBlurOverride.h"
 #include "ProximityBrace.h"
 #include "LimbPainOverride.h"
 #include "WeaponDrift.h"
@@ -98,6 +99,7 @@ namespace
 			FidgetSound::Install();
 			Fidgets::Install();
 			AdrenalineJitter::Install();
+			ReloadBlurOverride::Install();
 			ProximityBrace::Install();
 			JumpImpulse::Install();
 			LeanPositioning::Install();

@@ -108,6 +108,7 @@ src/
   RaycastUtils.cpp/.h          — raycast helpers
   RelaxedLower.cpp/.h          — idle/relaxed lowering; toggled via input; drives GunDown/GunUp
   ReloadADSHold.cpp/.h         — reload-while-ADS hold handling
+  ReloadBlurOverride.cpp/.h    — removes the Cinematic Reloads blur imagespace during ADS reloads
   ScopeBranchOverride.cpp/.h   — forces ScopeAiming/hides ScopeNormal during ADS reloads and chambering
   SharedTuning.h               — cross-feature tuning intrinsics owned by no single feature
   SimIsolation.h               — Lerp/Factor/Flag samplers for simulate-toggle ground-truth isolation
