@@ -170,6 +170,8 @@ correction) and `cqbRot`, and applies the sprint rotation unconditionally.
 - The orbited rotation moves position and rotation together, so a world-fixed point (the muzzle) needs
   the matching pivot-offset correction; naive rotation dropped the position term and the marker
   spiralled away from the barrel under pure roll.
+- **ADS origin blend:** the offset is scaled by `1 - s_adsOriginBlend` so ADS shots start at the camera;
+  `Misc::kMuzzleOriginInADS` (off by default) skips the scaling. See `FireDeviationHook.md`.
 - **The fire node is never moved.** An earlier design moved the projectile node (backing up its
   original position) and offset the muzzle flash to match through a `MuzzleFlashPosition3D` hook. The
   node move was replaced by `FireDeviationHook` adding `s_muzzleCamRelRenderPos` to the launch origin,

@@ -25,6 +25,7 @@
 #include "ClipSpeed.h"
 #include "TransitionTuning.h"
 #include "FovSmoothing.h"
+#include "Misc.h"
 #include <RE/Bethesda/IMovementInterface.h>
 #include <RE/Bethesda/Movement.h>
 
@@ -1254,7 +1255,7 @@ namespace
 				const RE::NiPoint3 relScreenGame2 = { relScreen.y, relScreen.z, relScreen.x }; // screen -> world
 				s_muzzleCamRelRenderPos = MathUtils::VecMatMul(relScreenGame2, fireCamRender);
 
-				const float originScale = 1.f - s_adsOriginBlend;
+				const float originScale = Misc::kMuzzleOriginInADS ? 1.f : 1.f - s_adsOriginBlend;
 				s_muzzleCamRelRenderPos.x *= originScale;
 				s_muzzleCamRelRenderPos.y *= originScale;
 				s_muzzleCamRelRenderPos.z *= originScale;

@@ -19,6 +19,16 @@ namespace Misc
 		.defaultValue = true,
 	}};
 
+	// See ARCHITECTURE.md#FireDeviationHook.
+	inline TunableRegistry::GAHTunable<bool> kMuzzleOriginInADS{{
+		.section = "Miscellaneous", .group = "Ballistics", .key = "MuzzleOriginInADS",
+		.label = "Fire From Muzzle in ADS",
+		.description = "Bullets keep leaving the muzzle while aiming down sights, instead of moving back to the camera. "
+			"Off by default: the camera origin keeps shots on the sights and avoids hitting the ground or nearby "
+			"cover when the barrel is lower than the eye.",
+		.defaultValue = false,
+	}};
+
 	// Generic sweep over the whole registry: turns off every transient bool via setNumeric() (so onChanged side effects
 	// still fire), then dries off Wet Shiver, whose simulations leave real build-up in the save.
 	inline TunableRegistry::GAHActionButton kDisableAllSimToggles{{
