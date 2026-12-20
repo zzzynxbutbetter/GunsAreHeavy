@@ -54,6 +54,7 @@ public modding audience. Source files keep short comments describing *what*/*how
 | [ReloadADSHold](docs/architecture/ReloadADSHold.md) | Reload-while-ADS hold, anchor-swap compensation, simulated reload |
 | [ScopeBranchOverride](docs/architecture/ScopeBranchOverride.md) | Forces the scope's ADS model visible during the reload hold and chambering ("Use Black Scope Fix") |
 | [ReloadBlurOverride](docs/architecture/ReloadBlurOverride.md) | Clears the Cinematic Reloads blur during ADS reloads only |
+| [CrosshairHide](docs/architecture/CrosshairHide.md) | Hides the HUD crosshair during ADS reloads only |
 | [RelaxedLower](docs/architecture/RelaxedLower.md) · [SpeedLower](docs/architecture/SpeedLower.md) · [CrouchLower](docs/architecture/CrouchLower.md) · [ProximityLower](docs/architecture/ProximityLower.md) · [WaterRaise](docs/architecture/WaterRaise.md) · [PitchLeveling](docs/architecture/PitchLeveling.md) · [PistolPoseOverride](docs/architecture/PistolPoseOverride.md) | Contextual lowering systems |
 | [ProximityBrace](docs/architecture/ProximityBrace.md) · [RaiseSuppression](docs/architecture/RaiseSuppression.md) | Brace buffs; shared raise timers/flags |
 | [SprintTransition](docs/architecture/SprintTransition.md) · [SprintSpeedModulation](docs/architecture/SprintSpeedModulation.md) · [StrafeRoll](docs/architecture/StrafeRoll.md) · [JumpImpulse](docs/architecture/JumpImpulse.md) · [LeanPositioning](docs/architecture/LeanPositioning.md) | Movement-driven pose |

@@ -29,6 +29,7 @@
 #include "Fidgets.h"
 #include "AdrenalineJitter.h"
 #include "ReloadBlurOverride.h"
+#include "CrosshairHide.h"
 #include "ProximityBrace.h"
 #include "LimbPainOverride.h"
 #include "WeaponDrift.h"
@@ -100,6 +101,7 @@ namespace
 			Fidgets::Install();
 			AdrenalineJitter::Install();
 			ReloadBlurOverride::Install();
+			CrosshairHide::Install();
 			ProximityBrace::Install();
 			JumpImpulse::Install();
 			LeanPositioning::Install();

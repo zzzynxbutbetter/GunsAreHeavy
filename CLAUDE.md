@@ -67,6 +67,7 @@ src/
                                   flags) + reactive vanilla-lowering recovery
   AnimGraphRE.h                — minimal Havok (hkb) type port; not covered by vendored CommonLibF4
   AttachmentScaling.cpp/.h     — OMOD-aware BGSAimModel scale multipliers, feeds ProcRecoil
+  CrosshairHide.cpp/.h         — hides the HUD crosshair during ADS reloads (MinHook on UpdateCrosshairAlpha)
   CQBAiming.cpp/.h             — close-quarters aiming adjustment
   CameraHooks.cpp/.h           — camera hook set (ADS-follower gate chain, etc.)
   CasingEjectGuard.cpp/.h      — MinHook on TESObjectWEAP::EjectShellCasing; suppresses duplicate

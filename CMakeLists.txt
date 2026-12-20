@@ -56,6 +56,7 @@ set(SOURCES
     src/ReloadADSHold.cpp
     src/ScopeBranchOverride.cpp
     src/ReloadBlurOverride.cpp
+    src/CrosshairHide.cpp
     src/JumpImpulse.cpp
     src/LeanPositioning.cpp
     src/LookInertia.cpp
@@ -113,6 +114,7 @@ set(HEADERS
     src/ReloadADSHold.h
     src/ScopeBranchOverride.h
     src/ReloadBlurOverride.h
+    src/CrosshairHide.h
     src/JumpImpulse.h
     src/LeanPositioning.h
     src/LookInertia.h
