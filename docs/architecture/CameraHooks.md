@@ -47,6 +47,11 @@ keeps screen coverage constant as the node moves with the ADS weapon raise. Requ
 (forces FOV back to hipfire but doesn't undo the ADS raise). Gated to ADS/CQB only: on flinch/hit
 motion it would drag toward zero and collapse the vignette.
 
+**Cached source pose.** The engine doesn't refresh an overlay's `world` while the game is paused, but this
+hook keeps running, so reading `world` back compounded the camera delta every frame (overlays spun with the
+console open). Each geom caches its camera-frame source pose and the transform last written; while `world`
+still equals that write, the cache is reused. The cache is cleared when `firstPerson3D` changes.
+
 ## Natural-FOV base tracking
 
 FO4's `PlayerCamera` stays `kFirstPerson` for the whole ADS hold, so camera state can't separate

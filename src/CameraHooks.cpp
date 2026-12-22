@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <unordered_map>
 #include "MathUtils.h"
 #include "InertiaUpdate.h"
 #include "SkeletonUtils.h"
@@ -232,6 +233,31 @@ namespace
 		return false;
 	}
 
+	// Source pose of each overlay geom in the engine camera's frame, plus what was last written. The engine doesn't
+	// refresh world transforms while paused, so re-reading our own output would compound. See ARCHITECTURE.md#CameraHooks.
+	struct OverlayCache
+	{
+		RE::NiPoint3    localOffset;
+		RE::NiMatrix3   localRot;
+		float           localScale = 1.f;
+		RE::NiTransform written;
+		bool            valid = false;
+	};
+	static std::unordered_map<RE::NiAVObject*, OverlayCache> s_overlayCache;
+
+	static bool SameTransform(const RE::NiTransform& a, const RE::NiTransform& b)
+	{
+		if (a.translate.x != b.translate.x || a.translate.y != b.translate.y || a.translate.z != b.translate.z || a.scale != b.scale) {
+			return false;
+		}
+		for (int i = 0; i < 3; ++i) {
+			for (int j = 0; j < 3; ++j) {
+				if (a.rotate.entry[i].pt[j] != b.rotate.entry[i].pt[j]) return false;
+			}
+		}
+		return true;
+	}
+
 	static void ProcessOverlaysRecursive(RE::NiAVObject* a_obj, const RE::NiMatrix3& a_camR, const RE::NiPoint3& a_camT, const RE::NiMatrix3& a_origCamRT, const RE::NiPoint3& a_origCamT, float a_zoomFactor, bool a_isOverlayAncestor, bool a_isGunsAreHeavyVignette)
 	{
 		if (!a_obj) return;
@@ -249,15 +275,22 @@ namespace
 		}
 
 		if (isOverlay && a_obj->IsGeometry()) {
-			const RE::NiPoint3 rel = {
-				a_obj->world.translate.x - a_origCamT.x,
-				a_obj->world.translate.y - a_origCamT.y,
-				a_obj->world.translate.z - a_origCamT.z
-			};
+			auto& cache = s_overlayCache[a_obj];
+			const bool untouched = cache.valid && SameTransform(a_obj->world, cache.written);
+			if (!untouched) {
+				const RE::NiPoint3 rel = {
+					a_obj->world.translate.x - a_origCamT.x,
+					a_obj->world.translate.y - a_origCamT.y,
+					a_obj->world.translate.z - a_origCamT.z
+				};
+				cache.localOffset = MathUtils::VecMatMul(rel, a_origCamRT);
+				cache.localRot    = MathUtils::MatMul(a_obj->world.rotate, a_origCamRT);
+				cache.localScale  = a_obj->world.scale;
+			}
 
-			RE::NiPoint3 localOffset = MathUtils::VecMatMul(rel, a_origCamRT);
-			RE::NiMatrix3 localRot   = MathUtils::MatMul(a_obj->world.rotate, a_origCamRT);
-			float localScale         = a_obj->world.scale;
+			RE::NiPoint3 localOffset = cache.localOffset;
+			RE::NiMatrix3 localRot   = cache.localRot;
+			float localScale         = cache.localScale;
 
 			// Zoom applies only to our own vignette — modded overlays (GMOTW) excluded.
 			const float activeZoom = isVig ? a_zoomFactor : 1.0f;
@@ -300,6 +333,9 @@ namespace
 			a_obj->world.translate = { a_camT.x + w.x, a_camT.y + w.y, a_camT.z + w.z };
 			a_obj->world.rotate    = MathUtils::MatMul(localRot, a_camR);
 			a_obj->world.scale     = localScale * scaleZoom;
+
+			cache.written = a_obj->world;
+			cache.valid   = true;
 		}
 
 		if (auto* node = a_obj->IsNode()) {
@@ -321,6 +357,13 @@ namespace
 		if (!cam) return;
 
 		if (s_origCamT.x == FLT_MAX) return;
+
+		// A rebuilt skeleton invalidates every cached geom pointer.
+		static RE::NiAVObject* s_overlayRoot = nullptr;
+		if (root != s_overlayRoot) {
+			s_overlayRoot = root;
+			s_overlayCache.clear();
+		}
 
 		const RE::NiMatrix3& camR = cam->world.rotate;
 		const RE::NiPoint3&  camT = cam->world.translate;
