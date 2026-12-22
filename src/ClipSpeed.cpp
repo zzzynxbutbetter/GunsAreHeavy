@@ -1192,6 +1192,13 @@ namespace ClipSpeed
 			return false;
 		}
 
+		// Custom weapon graphs may have no state 0; forcing it then crashes in updateSync. See ARCHITECTURE.md#Fidgets.
+		using GetStateIndex_t = std::int32_t(RE::hkbStateMachine*, std::int32_t);
+		REL::Relocation<GetStateIndex_t> getStateIndex{ REL::ID(648725) };
+		if (getStateIndex(target, 0) < 0) {
+			return false;
+		}
+
 		// Engine setter hkbStateMachine::setCurrentStateID(int); state 0 is WPNIdleReady03, a stop with a fidgetStart transition.
 		using SetCurrentStateID_t = void(RE::hkbStateMachine*, std::int32_t);
 		REL::Relocation<SetCurrentStateID_t> setCurrentStateID{ REL::ID(656742) };

@@ -28,6 +28,13 @@ calls the engine's `hkbStateMachine::setCurrentStateID(0)` (`REL::ID(656742)`, e
 `currentStateID` @ +0xC0, via Ghidra) before each pulse so state 0 (`WPNIdleReady03`) is current.
 `hkbStateMachine` was re-added to `AnimGraphRE.h` for this.
 
+**State 0 guard (real crash).** The setter is only called if `getStateIndex(0)` (`REL::ID(648725)`) succeeds.
+Some weapon graphs have no state 0 there (for ID 0 the engine only accepts it as the first state); forcing it
+stored index -2 and the next `hkbStateMachine::updateSync` dereferenced a null active child (seen with an HTW
+starter pack rifle; the user's crashes stopped with "Hip Animation" off). Without state 0 the reset is
+skipped and `fidgetStart` is still sent, so a fidget may be dropped on those weapons. The guard itself is
+unverified on an affected weapon until the user retests.
+
 ## Sequence logic (from StressFidget, with a fix)
 
 `OnFire()` (from `FireDeviationHook`, once per shot-frame) sums the gap before each shot while under
