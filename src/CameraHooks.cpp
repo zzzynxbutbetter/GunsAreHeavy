@@ -258,6 +258,13 @@ namespace
 		return true;
 	}
 
+	// Shader property at BSGeometry+0x138, flag bit 15 = refraction (as read by the engine's SetRefractionRecurse).
+	static bool IsRefractionGeometry(const RE::NiAVObject* a_geom)
+	{
+		const auto* prop = *reinterpret_cast<RE::BSShaderProperty* const*>(reinterpret_cast<std::uintptr_t>(a_geom) + 0x138);
+		return prop && (prop->flags & 0x8000);
+	}
+
 	static void ProcessOverlaysRecursive(RE::NiAVObject* a_obj, const RE::NiMatrix3& a_camR, const RE::NiPoint3& a_camT, const RE::NiMatrix3& a_origCamRT, const RE::NiPoint3& a_origCamT, float a_zoomFactor, bool a_isOverlayAncestor, bool a_isGunsAreHeavyVignette)
 	{
 		if (!a_obj) return;
@@ -330,7 +337,9 @@ namespace
 			localOffset.z *= scaleZoom;
 
 			const RE::NiPoint3 w = MathUtils::VecMatMul(localOffset, a_camR);
-			a_obj->world.translate = { a_camT.x + w.x, a_camT.y + w.y, a_camT.z + w.z };
+			// Refraction is drawn with the new camera rotation but the unmodified position. See ARCHITECTURE.md#CameraHooks.
+			const RE::NiPoint3& anchor = IsRefractionGeometry(a_obj) ? a_origCamT : a_camT;
+			a_obj->world.translate = { anchor.x + w.x, anchor.y + w.y, anchor.z + w.z };
 			a_obj->world.rotate    = MathUtils::MatMul(localRot, a_camR);
 			a_obj->world.scale     = localScale * scaleZoom;
 

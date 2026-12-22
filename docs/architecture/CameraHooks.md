@@ -52,6 +52,18 @@ hook keeps running, so reading `world` back compounded the camera delta every fr
 console open). Each geom caches its camera-frame source pose and the transform last written; while `world`
 still equals that write, the cache is reused. The cache is cleared when `firstPerson3D` changes.
 
+**Refraction layers anchor to the unmodified camera position.** Geoms whose shader property has the
+refraction flag (`BSGeometry+0x138`, `flags` bit 15, the bit `SetRefractionRecurse` @ 0x1427cd3f0 reads) get
+the modified camera's rotation but `s_origCamT` as position. The flag comes from `bRefraction` in the material
+(GMOTW `Refraction1-6.BGEM` and `HandRefraction.BGEM`; the `Stage`/vignette materials lack it), which routes
+a layer through the engine's refraction imagespace effect. Matching the flag, not the name, also covers other
+mods' distortion layers.
+
+With the normal anchor, GMOTW's `Refraction:11` moved with every mod system (zooming on jump impulse) while
+the other layers held. The inferred reason is that the refraction pass renders with the new rotation and the
+old position; only the on-screen result is confirmed. Tried and no help: also writing the transforms before
+culling. `HandRefraction` hasn't been specifically checked.
+
 ## Natural-FOV base tracking
 
 FO4's `PlayerCamera` stays `kFirstPerson` for the whole ADS hold, so camera state can't separate
