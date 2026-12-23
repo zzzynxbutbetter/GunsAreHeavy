@@ -30,7 +30,7 @@ public modding audience. Source files keep short comments describing *what*/*how
 | [MenuFrameworkIntegration](docs/architecture/MenuFrameworkIntegration.md) | Menu adapter, page registration, widget-ID/layout rules, popout window + freeze investigation |
 | [MathUtils](docs/architecture/MathUtils.md) | Matrix conventions, `OrbitAroundPivot` derivation, naming convention, shared spring helpers |
 | [InertiaUpdate](docs/architecture/InertiaUpdate.md) | Spring hub; orbit-vs-legacy rotation paths; composition order; deviation matrix |
-| [CameraHooks](docs/architecture/CameraHooks.md) | Viewmodel vs. world camera, stance proxy, composition, ADS-follower gates, muzzle tracking |
+| [CameraHooks](docs/architecture/CameraHooks.md) | Viewmodel vs. world camera, stance proxy, composition, ADS-follower gates, muzzle tracking, sight-depth orbit pivot |
 | [MotionRejectionLimits](docs/architecture/MotionRejectionLimits.md) | Hardcoded teleport/spike limits policy |
 | [SharedTuning](docs/architecture/SharedTuning.md) | What may live in the shared tuning header |
 | [KnownGaps](docs/architecture/KnownGaps.md) | Owner-confirmed gaps not derivable from code |

@@ -642,12 +642,24 @@ namespace
             "Weapon Drift",
             "Weight Scaling",
             "Wet Shiver",
-            "Fidgets"
+            "Fidgets",
+            "Sight Pivot"
         };
 
         ImGui::Combo("Active System Debug", &s_selectedSystemIndex, systems, IM_ARRAYSIZE(systems), IM_ARRAYSIZE(systems));
         ImGui::Separator();
         ImGui::Spacing();
+
+        if (s_selectedSystemIndex == 33) {
+                ImGui::Checkbox("Pivot At Sight Depth", &CameraHooks::kSightDepthPivot.value);
+                ImGui::SliderFloat("Max Sight Depth", &CameraHooks::kSightPivotMaxDepth.value, 0.0f, 80.0f, "%.1f");
+                ImGui::Separator();
+                const auto sp = CameraHooks::GetDebugData();
+                ImGui::Text("Weapon model:  %s", sp.pivotHasWeapon ? "attached" : "none");
+                ImGui::Text("P-Scope:       %s", sp.pivotHasScope ? "found" : "not found");
+                ImGui::Text("Depth:         %+.2f", sp.pivotDepth);
+                ImGui::Text("Pivot:         %s", sp.pivotAtSight ? "sight depth" : "Weapon node");
+        }
 
         if (s_selectedSystemIndex == 10) {
                 const auto data = InertiaUpdate::GetDebugData();

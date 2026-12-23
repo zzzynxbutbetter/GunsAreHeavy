@@ -27,6 +27,7 @@
 #include "TransitionTuning.h"
 #include "FovSmoothing.h"
 #include "Misc.h"
+#include "WeaponUtils.h"
 #include <RE/Bethesda/IMovementInterface.h>
 #include <RE/Bethesda/Movement.h>
 
@@ -132,6 +133,123 @@ namespace
 	static RE::NiPoint3  s_barrelPoseEuler{ 0.f, 0.f, 0.f };
 
 	static RE::NiNode* s_currentWeaponNode = nullptr;
+
+	// BSConnectPoint::Parents is not wrapped by CommonLibF4; layout from F4SE's NiExtraData.h.
+	struct ConnectPoint
+	{
+		std::uint64_t     unk00;
+		RE::BSFixedString parent;  // 08
+		RE::BSFixedString name;    // 10
+		float             rot[4];  // 18
+		RE::NiPoint3      pos;     // 28
+		float             scale;   // 34
+	};
+	static_assert(offsetof(ConnectPoint, pos) == 0x28);
+
+	template <class T>
+	struct Array  // F4SE tArray
+	{
+		T*            entries;
+		std::uint32_t capacity;
+		std::uint32_t pad0C;
+		std::uint32_t count;
+		std::uint32_t pad14;
+	};
+
+	struct ExtraData
+	{
+		void*             vtbl;
+		std::uint64_t     refCount;
+		RE::BSFixedString name;    // 10
+		Array<ConnectPoint*> points;  // 18, BSConnectPoint::Parents only
+	};
+	static_assert(offsetof(ExtraData, points) == 0x18);
+
+	struct ExtraDataContainer
+	{
+		Array<ExtraData*> data;
+		RE::BSSpinLock    lock;  // 18
+	};
+
+	// Where a_root's own connect point list names P-Scope, or null.
+	const ConnectPoint* FindScopePoint(RE::NiAVObject* a_obj)
+	{
+		auto* container = reinterpret_cast<ExtraDataContainer*>(a_obj->extra);
+		if (!container) return nullptr;
+
+		static const REL::Relocation<std::uintptr_t> parentsVtbl{ RE::VTABLE::BSConnectPoint__Parents[0] };
+		RE::BSAutoLock lock{ container->lock };
+		for (std::uint32_t i = 0; i < container->data.count; ++i) {
+			auto* extra = container->data.entries[i];
+			if (!extra || *reinterpret_cast<std::uintptr_t*>(extra) != parentsVtbl.address()) continue;
+			for (std::uint32_t p = 0; p < extra->points.count; ++p) {
+				const auto* point = extra->points.entries[p];
+				if (point && _stricmp(point->name.c_str(), "P-Scope") == 0) return point;
+			}
+		}
+		return nullptr;
+	}
+
+	// Depth of the first P-Scope under a_obj, in a_weaponNode space. Composed from local transforms so it
+	// does not depend on which world transforms this mod has already rewritten this frame.
+	bool FindScopeDepth(RE::NiAVObject* a_obj, const RE::NiAVObject* a_weaponNode, float& a_outDepth)
+	{
+		if (const auto* point = FindScopePoint(a_obj)) {
+			RE::NiAVObject* base = a_obj;
+			if (!point->parent.empty()) {
+				if (auto* named = a_obj->GetObjectByName(point->parent)) base = named;
+			}
+			RE::NiPoint3 pos = point->pos;
+			for (auto* node = base; node && node != a_weaponNode; node = node->parent) {
+				const auto& local = node->local;
+				pos = local.translate + MathUtils::VecMatMul(pos * local.scale, local.rotate);
+			}
+			a_outDepth = pos.y;  // weapon space: +Y runs along the barrel
+			return true;
+		}
+		if (auto* node = a_obj->IsNode()) {
+			for (auto& child : node->children) {
+				if (child && FindScopeDepth(child.get(), a_weaponNode, a_outDepth)) return true;
+			}
+		}
+		return false;
+	}
+
+	// The lookup is redone when the attached model or equipped weapon instance changes, and retried until found.
+	const RE::NiAVObject* s_pivotModel = nullptr;
+	const void*           s_pivotInstance = nullptr;
+	bool                  s_scopeFound = false;
+	float                 s_scopeDepth = 0.f;
+
+	RE::NiPoint3 GetOrbitPivot(RE::NiNode* a_weaponNode)
+	{
+		const RE::NiPoint3 origin = a_weaponNode->world.translate;
+
+		RE::NiAVObject* model = nullptr;
+		for (auto& child : a_weaponNode->children) {
+			if (child) {
+				model = child.get();
+				break;
+			}
+		}
+		const auto* equip = WeaponUtils::FindEquippedWeapon(RE::PlayerCharacter::GetSingleton());
+		const void* instance = equip ? static_cast<const void*>(equip->item.instanceData.get()) : nullptr;
+
+		if (model != s_pivotModel || instance != s_pivotInstance) {
+			s_pivotModel = model;
+			s_pivotInstance = instance;
+			s_scopeFound = false;
+			s_scopeDepth = 0.f;
+		}
+		if (model && !s_scopeFound) {
+			s_scopeFound = FindScopeDepth(model, a_weaponNode, s_scopeDepth);
+			if (s_scopeFound) spdlog::debug("[CameraHooks] P-Scope depth {:.2f}", s_scopeDepth);
+		}
+
+		if (!CameraHooks::kSightDepthPivot || !s_scopeFound || std::abs(s_scopeDepth) > CameraHooks::kSightPivotMaxDepth) return origin;
+		// world.rotate is WORLD->LOCAL via MatVecMul, so local->world is VecMatMul.
+		return origin + MathUtils::VecMatMul({ 0.f, s_scopeDepth, 0.f }, a_weaponNode->world.rotate);
+	}
 
 	inline RE::NiMatrix3 GetRenderRotationFromNode(const RE::NiMatrix3& a_nodeRot)
 	{
@@ -483,7 +601,7 @@ namespace
 				}
 			}
 
-			// Orbits around the live Weapon node, not the camera's eye (see MathUtils::OrbitAroundPivot).
+			// Orbits around the weapon (see GetOrbitPivot), not the camera's eye (see MathUtils::OrbitAroundPivot).
 			// See ARCHITECTURE.md#CameraHooks for why it uses origRot (pre-legacy).
 			RE::NiMatrix3 orbitedRot;
 			InertiaUpdate::GetOrbitedRotation(orbitedRot);
@@ -493,7 +611,7 @@ namespace
 			const RE::NiMatrix3 origRotWithCqb = MathUtils::MatMul(cqbRot, origRot);
 
 			const RE::NiPoint3 weaponPivot = s_currentWeaponNode
-				? s_currentWeaponNode->world.translate
+				? GetOrbitPivot(s_currentWeaponNode)
 				: (*s_ptr_1stPersonCamera)->world.translate;
 			RE::NiPoint3 newCamPos;
 			RE::NiMatrix3 newCamRot;
@@ -1274,7 +1392,7 @@ namespace
 				RelaxedLower::GetNodeContribution(fireRelaxedTrans, fireRelaxedRot);
 
 				const RE::NiPoint3 firePivotWorld = s_currentWeaponNode
-					? s_currentWeaponNode->world.translate
+					? GetOrbitPivot(s_currentWeaponNode)
 					: cameraNode->world.translate;
 				const RE::NiPoint3 firePivotRelWorld = {
 					cameraNode->world.translate.x - firePivotWorld.x,
@@ -1345,7 +1463,12 @@ namespace CameraHooks
 #ifdef GUNSAREHEAVY_OVERLAY
 	DebugData GetDebugData()
 	{
-		return s_adsFollowerDebug;
+		DebugData d = s_adsFollowerDebug;
+		d.pivotHasWeapon = s_pivotModel != nullptr;
+		d.pivotHasScope = s_scopeFound;
+		d.pivotAtSight = kSightDepthPivot && s_scopeFound && std::abs(s_scopeDepth) <= kSightPivotMaxDepth;
+		d.pivotDepth = s_scopeDepth;
+		return d;
 	}
 #endif
 

@@ -1,7 +1,26 @@
 #pragma once
 
+#include "TunableRegistry.h"
+
 namespace CameraHooks
 {
+	// Orbit pivot: the Weapon node at its P-Scope depth. See ARCHITECTURE.md#CameraHooks ("Sight-depth pivot").
+	inline TunableRegistry::GAHTunable<bool> kSightDepthPivot{{
+		.section = "Miscellaneous", .group = "Weapon Pivot", .key = "SightDepthPivot",
+		.label = "Pivot At Sight Depth",
+		.description = "Sway and recoil rotate the weapon around the depth of its sight mount instead of the "
+			"weapon's own origin. Left/right and height are unchanged.",
+		.defaultValue = true,
+	}};
+
+	inline TunableRegistry::GAHTunable<float> kSightPivotMaxDepth{{
+		.section = "Miscellaneous", .group = "Weapon Pivot", .key = "SightPivotMaxDepth",
+		.label = "Max Sight Depth",
+		.description = "A sight mount further than this from the weapon's origin is ignored, for weapons "
+			"whose mount is nowhere near where you would aim from.",
+		.defaultValue = 15.0f, .min = 0.0f, .max = 80.0f,
+	}};
+
 	void Install();
 
 	bool IsADSTracking();
@@ -79,6 +98,12 @@ namespace CameraHooks
 		float kScale = 0.f;
 		float pipboyFader = 1.f;
 		bool  outputSuppressed = false;
+
+		// Sight-depth pivot
+		bool  pivotHasWeapon = false;  // something is attached under the Weapon node
+		bool  pivotHasScope = false;
+		bool  pivotAtSight = false;
+		float pivotDepth = 0.f;        // P-Scope forward offset in Weapon node space
 	};
 
 	DebugData GetDebugData();

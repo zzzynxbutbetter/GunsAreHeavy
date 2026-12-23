@@ -138,8 +138,8 @@ lateral axis).
   composed camera-local, applied last on top of the orbit result, preserving their in-place handedness.
 - **Orbited** (recoil, Flinch, Explosion, sway, instability oscillator, WeaponDrift, SpeedLower,
   CrouchLower, StrafeRoll's hip share, ProximityLower, JumpImpulse, LeanPositioning, WaterRaise,
-  PitchLeveling, LookInertia, AdrenalineJitter): `OrbitAroundPivot` around the real Weapon node so
-  the weapon spins about itself instead of arcing (plain in-place rotation if the "Weapon" bone is
+  PitchLeveling, LookInertia, AdrenalineJitter): `OrbitAroundPivot` around `GetOrbitPivot`
+  (the Weapon node at sight depth, see "Sight-depth pivot" below) so the weapon spins about itself instead of arcing (plain in-place rotation if the "Weapon" bone is
   missing). Stance isn't part of this; it lives on `stanceProxy`.
 
 The orbit is computed against `origRot`, the **untouched pre-legacy rotation**. Baking in ADS's
@@ -172,6 +172,35 @@ correction pivots around a point offset by camComp's depth-excluded vector: *not
 (that's the general orbit path; splitting rotation onto it would break the pose-delta hold-then-
 release coupling shared with RelaxedLower/SprintTransition). Only a camera-position correction is
 folded in; rotation composition is untouched.
+
+## Sight-depth pivot
+
+`GetOrbitPivot`, used by the viewmodel orbit and its fire-origin reproduction: the `Weapon`
+node's left/right and height, moved along the barrel to the depth of the weapon's `P-Scope` connect
+point. Falls back to the `Weapon` node itself.
+
+### Why sight depth
+
+Orbit feel was judged best with the pivot near the eye-side iron sight. The `Weapon` node is the weapon
+model's origin, and only some models put it there. `P-Scope` is the optic mount, so it is a stand-in for
+the rear sight, not the sight itself: on the 10mm it sits about 7 units ahead of the node, where the node
+already felt right.
+
+`kSightPivotMaxDepth` exists because some mounts are nowhere near an aiming position (launchers, Junk Jet at about
+60); such weapons keep the node pivot. It was picked from an offline survey, not tuned in game.
+
+### Rejected for now
+
+- **`P-Grip` or the right hand:** both sit behind the wanted point on rifles such as the hunting rifle.
+- **Sight line from `WPNIdleSighted` plus a mesh search:** gives the true line height, but picking the
+  rear sight along it needed a heuristic that failed on some guns.
+
+### Runtime notes
+
+- `BSConnectPoint::Parents` is shimmed in `CameraHooks.cpp` from F4SE's layout and identified by vtable.
+- Each attached part carries its own list, so the `Weapon` subtree is walked and the first `P-Scope` wins.
+- Depth is composed from **local** transforms: `CameraHooks` rewrites world transforms in that subtree.
+- The result is latched per attached model and weapon instance; a miss is retried every frame.
 
 ## Muzzle / projectile-origin tracking
 
