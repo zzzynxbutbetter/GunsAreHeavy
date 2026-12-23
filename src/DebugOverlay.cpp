@@ -617,6 +617,7 @@ namespace
             "Crouch Lower",
             "Fatigue Oscillator",
             "Fatigue System",
+            "Fidgets",
             "Fire Deviation",
             "Flinch",
             "FOV Smoothing",
@@ -632,6 +633,7 @@ namespace
             "Proximity Lower",
             "Relaxed Lower",
             "Reload ADS Hold",
+            "Sight Pivot",
             "SPECIAL Scaling",
             "Speed Lower",
             "Sprint Modulation",
@@ -641,16 +643,14 @@ namespace
             "Water Raise",
             "Weapon Drift",
             "Weight Scaling",
-            "Wet Shiver",
-            "Fidgets",
-            "Sight Pivot"
+            "Wet Shiver"
         };
 
         ImGui::Combo("Active System Debug", &s_selectedSystemIndex, systems, IM_ARRAYSIZE(systems), IM_ARRAYSIZE(systems));
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (s_selectedSystemIndex == 33) {
+        if (s_selectedSystemIndex == 23) {
                 ImGui::Checkbox("Pivot At Sight Depth", &CameraHooks::kSightDepthPivot.value);
                 ImGui::SliderFloat("Max Sight Depth", &CameraHooks::kSightPivotMaxDepth.value, 0.0f, 80.0f, "%.1f");
                 ImGui::Separator();
@@ -661,7 +661,7 @@ namespace
                 ImGui::Text("Pivot:         %s", sp.pivotAtSight ? "sight depth" : "Weapon node");
         }
 
-        if (s_selectedSystemIndex == 10) {
+        if (s_selectedSystemIndex == 11) {
                 const auto data = InertiaUpdate::GetDebugData();
 
                 // Rolling history buffers
@@ -784,7 +784,7 @@ namespace
             }
 
             // ── Jump Impulse ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 12) {
+            if (s_selectedSystemIndex == 13) {
                 ImGui::Checkbox("Jump Impulse Enabled", &JumpImpulse::kEnabled.value);
                 ImGui::Separator();
 
@@ -859,7 +859,7 @@ namespace
             }
 
             // ── Procedural Recoil ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 17) {
+            if (s_selectedSystemIndex == 18) {
                 ImGui::Checkbox("Procedural Recoil Enabled", &ProcRecoil::kEnabled.value);
                 ImGui::Separator();
 
@@ -1301,7 +1301,7 @@ namespace
             }
 
             // ── Proximity Lower ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 19) {
+            if (s_selectedSystemIndex == 20) {
                 ImGui::Checkbox("Proximity Lower Enabled", &ProximityLower::kEnabled.value);
                 ImGui::TextDisabled("  Also controls LoweringBlock's vanilla-lowering suppression (mirrors this toggle)");
                 ImGui::Checkbox("Use Pistol-Specific Pose", &ProximityLower::kUsePistolPose.value);
@@ -1463,7 +1463,7 @@ namespace
             }
 
             // ── Proximity Brace ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 18) {
+            if (s_selectedSystemIndex == 19) {
                 ImGui::Checkbox("Proximity Brace Enabled", &ProximityBrace::kEnabled.value);
                 ImGui::Separator();
 
@@ -1682,7 +1682,7 @@ namespace
             }
 
             // ── Relaxed Lower ────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 20) {
+            if (s_selectedSystemIndex == 21) {
                 ImGui::Checkbox("Relaxed Lower Enabled", &RelaxedLower::kEnabled.value);
                 ImGui::TextDisabled("  IsGatingADS() is hard-gated false while disabled (ADS never blocked)");
                 ImGui::Separator();
@@ -1816,7 +1816,7 @@ namespace
             }
 
             // ── Speed Lower ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 23) {
+            if (s_selectedSystemIndex == 25) {
                 ImGui::Checkbox("Speed Lower Enabled", &SpeedLower::kEnabled.value);
                 ImGui::Checkbox("Use Pistol-Specific Pose", &SpeedLower::kUsePistolPose.value);
                 ImGui::Separator();
@@ -1903,7 +1903,7 @@ namespace
             }
 
             // ── Strafe Roll ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 26) {
+            if (s_selectedSystemIndex == 28) {
                 ImGui::Checkbox("Strafe Roll Enabled", &StrafeRoll::kEnabled.value);
                 ImGui::Separator();
 
@@ -2054,7 +2054,7 @@ namespace
             }
 
             // ── Water Raise ──────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 28) {
+            if (s_selectedSystemIndex == 30) {
                 ImGui::Checkbox("Water Raise Enabled", &WaterRaise::kEnabled.value);
                 ImGui::Separator();
 
@@ -2217,7 +2217,7 @@ namespace
             }
 
             // ── Pitch Leveling ───────────────────────────────────────────────
-            if (s_selectedSystemIndex == 16) {
+            if (s_selectedSystemIndex == 17) {
                 ImGui::Checkbox("Pitch Leveling Enabled", &PitchLeveling::kEnabled.value);
                 ImGui::Separator();
 
@@ -2292,7 +2292,7 @@ namespace
             }
 
             // ── Lean Positioning ─────────────────────────────────────────────
-            if (s_selectedSystemIndex == 13) {
+            if (s_selectedSystemIndex == 14) {
                 ImGui::Checkbox("Lean Positioning Enabled", &LeanPositioning::kEnabled.value);
                 ImGui::Separator();
 
@@ -2366,7 +2366,7 @@ namespace
             }
 
             // ── Look Inertia ─────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 14) {
+            if (s_selectedSystemIndex == 15) {
                 ImGui::Checkbox("Look Inertia Enabled", &LookInertia::kEnabled.value);
                 ImGui::Separator();
 
@@ -2478,7 +2478,7 @@ namespace
             }
 
             // ── Weapon Drift ─────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 29) {
+            if (s_selectedSystemIndex == 31) {
                 ImGui::Checkbox("Weapon Drift Enabled", &WeaponDrift::kEnabled.value);
                 ImGui::Separator();
 
@@ -2842,7 +2842,7 @@ namespace
             }
 
             // ── Weight Scaling ───────────────────────────────────────────────
-            if (s_selectedSystemIndex == 30) {
+            if (s_selectedSystemIndex == 32) {
                 const auto wd = WeightScaling::GetDebugData();
 
                 // ── Section 1: Raw Weight Inputs ──
@@ -2893,7 +2893,7 @@ namespace
             }
 
             // ── Movement Scaling ─────────────────────────────────────────────
-            if (s_selectedSystemIndex == 15) {
+            if (s_selectedSystemIndex == 16) {
                 const auto md = MovementScaling::GetDebugData();
 
                 // ── Section 1: Raw Movement Data ──
@@ -2951,7 +2951,7 @@ namespace
             }
 
             // ── SPECIAL Scaling ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 22) {
+            if (s_selectedSystemIndex == 24) {
                 const auto sd = SpecialScaling::GetDebugData();
 
                 // Look Inertia SPECIAL scaling: both modes' stat bonuses are live regardless of the active mode.
@@ -3157,7 +3157,7 @@ namespace
             }
 
             // ── Viewmodel DoF Shader ──
-            if (s_selectedSystemIndex == 27) {
+            if (s_selectedSystemIndex == 29) {
                 ImGui::Checkbox("Viewmodel DoF Shader Enabled", &ViewmodelDoFShader::kEnabled.value);
                 ImGui::Separator();
 
@@ -3237,7 +3237,7 @@ namespace
             }
 
             // ── Flinch ───────────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 8) {
+            if (s_selectedSystemIndex == 9) {
                 ImGui::Checkbox("Flinch Enabled", &Flinch::kEnabled.value);
                 ImGui::Separator();
 
@@ -3468,7 +3468,7 @@ namespace
             }
 
             // ── Sprint Transition ────────────────────────────────────────────
-            if (s_selectedSystemIndex == 25) {
+            if (s_selectedSystemIndex == 27) {
                 ImGui::Checkbox("Sprint Transition Enabled", &SprintTransition::kEnabled.value);
                 ImGui::Separator();
 
@@ -3718,7 +3718,7 @@ namespace
             }
 
             // ── Reload ADS Hold ──────────────────────────────────────────────
-            if (s_selectedSystemIndex == 21) {
+            if (s_selectedSystemIndex == 22) {
                 ImGui::Checkbox("Reload ADS Hold Enabled", &ReloadADSHold::kEnabled.value);
                 ImGui::Separator();
 
@@ -3909,7 +3909,7 @@ namespace
             }
 
             // ── Sprint Modulation ────────────────────────────────────────────
-            if (s_selectedSystemIndex == 24) {
+            if (s_selectedSystemIndex == 26) {
                 ImGui::Checkbox("Sprint Speed Modulation Enabled", &SprintSpeedModulation::kEnabled.value);
                 ImGui::Separator();
 
@@ -4080,7 +4080,7 @@ namespace
             }
 
             // ── Instability Layer ────────────────────────────────────────────
-            if (s_selectedSystemIndex == 11) {
+            if (s_selectedSystemIndex == 12) {
                 ImGui::Checkbox("Instability Oscillation Enabled", &InstabilityLayer::kEnabled.value);
                 ImGui::Separator();
 
@@ -4246,7 +4246,7 @@ namespace
             }
 
             // ── Fire Deviation ───────────────────────────────────────────────
-            if (s_selectedSystemIndex == 7) {
+            if (s_selectedSystemIndex == 8) {
                 ImGui::Checkbox("Show Aim Reticle", &s_drawReticle);
                 ImGui::SameLine();
                 ImGui::Checkbox("Show Overhead Diagram", &s_drawOverhead);
@@ -4288,7 +4288,7 @@ namespace
             }
 
             // ── Fidgets ──────────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 32) {
+            if (s_selectedSystemIndex == 7) {
                 ImGui::Checkbox("Fidgets Enabled", &Fidgets::kEnabled.value);
                 ImGui::Separator();
 
@@ -4319,7 +4319,7 @@ namespace
             }
 
             // ── Wet Shiver ───────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 31) {
+            if (s_selectedSystemIndex == 33) {
                 const auto ws = WetShiver::GetDebugData();
 
                 ImGui::Checkbox("Draw fake-interior volumes (pink wireframe)", &s_drawShelterVolumes);
@@ -4687,7 +4687,7 @@ namespace
             }
 
             // ── FOV Smoothing ────────────────────────────────────────────────
-            if (s_selectedSystemIndex == 9) {
+            if (s_selectedSystemIndex == 10) {
                 ImGui::Checkbox("FOV Smoothing Enabled", &FovSmoothing::kEnabled.value);
                 ImGui::Separator();
 
