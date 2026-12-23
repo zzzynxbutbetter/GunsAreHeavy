@@ -15,12 +15,12 @@
 
 namespace
 {
-	// HC_Adrenaline is a vanilla ActorValueInfo (0x0000080F) that AdrenalineRedone.esp drives via quest script, so
-	// GetActorValue() gives the rank directly; esp presence still gates the feature.
-	static constexpr std::uint32_t kAVFormID = 0x0000080Fu;
+	// The rank is the 10-rank HC_AdrenalinePerk, not the HC_Adrenaline actor value (a kill counter). AdrenalineRedone.esp
+	// drives it, so esp presence still gates the feature.
+	static constexpr std::uint32_t kPerkFormID = 0x00000811u;
 
-	static bool                s_espFound{ false };
-	static RE::ActorValueInfo* s_adrenalineAV{ nullptr };
+	static bool         s_espFound{ false };
+	static RE::BGSPerk* s_adrenalinePerk{ nullptr };
 
 	using namespace AdrenalineJitter;
 
@@ -44,8 +44,9 @@ namespace
 		if (rank <= peakRank) {
 			t = static_cast<float>(rank) / static_cast<float>(peakRank);
 		} else {
-			const float tLinear = 1.0f - static_cast<float>(rank - peakRank)
-			                           / static_cast<float>(std::max(1, kMaxRank - peakRank));
+			// Ranks past kMaxRank go negative, and pow() of that is NaN (vanishing viewmodel).
+			const float tLinear = std::clamp(1.0f - static_cast<float>(rank - peakRank)
+			                                 / static_cast<float>(std::max(1, kMaxRank - peakRank)), 0.f, 1.f);
 			t = std::pow(tLinear, kFallCurveExp);
 		}
 		t = std::clamp(t, 0.f, 1.f);
@@ -54,10 +55,8 @@ namespace
 
 	static int GetAdrenalineRank()
 	{
-		if (!s_adrenalineAV) return 0;
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		if (!player) return 0;
-		return static_cast<int>(player->GetActorValue(*s_adrenalineAV));
+		if (!s_adrenalinePerk) return 0;
+		return SpecialScaling::GetPlayerPerkRank(s_adrenalinePerk);
 	}
 
 	// kSimPerceptionRank previews fire suppression at a chosen Perception, like kSimRank does for rank.
@@ -173,23 +172,15 @@ void AdrenalineJitter::Install()
 
 	s_espFound = true;
 
-	auto* avForm   = RE::TESForm::GetFormByID(kAVFormID);
-	s_adrenalineAV = avForm ? avForm->As<RE::ActorValueInfo>() : nullptr;
+	s_adrenalinePerk = RE::TESForm::GetFormByID<RE::BGSPerk>(kPerkFormID);
 
-	if (s_adrenalineAV) {
+	if (s_adrenalinePerk) {
 		F4SE::log::info("AdrenalineJitter::Install - ready");
 		ReportEspStatus(true, "AdrenalineRedone.esp found - Adrenaline Jitter can be active.");
-	} else if (avForm) {
-		F4SE::log::warn("AdrenalineJitter::Install - form {:08X} is not ActorValueInfo (type={}); disabled",
-		                kAVFormID, static_cast<int>(avForm->GetFormType()));
-		s_espFound = false;
-		ReportEspStatus(false, "AdrenalineRedone.esp found, but its HC_Adrenaline record is invalid - "
-			"Adrenaline Jitter cannot be active.");
 	} else {
-		F4SE::log::warn("AdrenalineJitter::Install - HC_Adrenaline ({:08X}) not in form DB; disabled",
-		                kAVFormID);
+		F4SE::log::warn("AdrenalineJitter::Install - HC_AdrenalinePerk ({:08X}) not found; disabled", kPerkFormID);
 		s_espFound = false;
-		ReportEspStatus(false, "AdrenalineRedone.esp found, but HC_Adrenaline is missing - "
+		ReportEspStatus(false, "AdrenalineRedone.esp found, but HC_AdrenalinePerk is missing - "
 			"Adrenaline Jitter cannot be active.");
 	}
 }
@@ -217,10 +208,10 @@ void AdrenalineJitter::Tick(float a_dt)
 	const float combatPressure = Flinch::GetCombatPressure();
 
 	// Gated on kEnabled here, not at the top of Tick, so the shiver contribution below still runs with adrenaline jitter off.
-	// Simulate toggles bypass kEnabled/esp/AV, and every Scaling toggle also enables kSimMaxJitter.
+	// Simulate toggles bypass kEnabled/esp/perk, and every Scaling toggle also enables kSimMaxJitter.
 	float adrenAmp = 0.0f;
 	if (kSimMaxJitter || kSimRank || ProximityBrace::IsSystemSimulated(ProximityBrace::SystemType::kJitter) ||
-		(kEnabled && s_espFound && s_adrenalineAV)) {
+		(kEnabled && s_espFound && s_adrenalinePerk)) {
 		adrenAmp = ComputeAdrenAmp(weaponLerp, armLerp, percLerp, armCond, combatPressure).ampScale;
 	}
 

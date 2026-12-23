@@ -28,6 +28,8 @@ namespace SpecialScaling
 	float ComputeStatCurve(float a_statValue);
 
 	// --- Perk Reads (raw ranks/flags only — owning features hold the tuning) ---
+	// Player's current rank in a perk (0 = not owned).
+	int  GetPlayerPerkRank(RE::BGSPerk* a_perk);
 	// Sniper (Fallout4.esm 0004C92A/B/C): highest rank currently owned, 0-3.
 	int  GetSniperPerkRank();
 	// Aquaboy/Aquagirl (Fallout4.esm 000E36F9 / 000E9453 — gender-specific forms, same effect):

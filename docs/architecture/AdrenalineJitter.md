@@ -6,7 +6,7 @@ adrenaline-rank-driven one (`adrenAmp`, requires `AdrenalineRedone.esp` and rank
 driver values once per tick (`weaponLerp`, `armLerp`, `armCond`, `combatPressure`; `percLerp` feeds
 `adrenAmp` only) but apply them through separate, independently tunable constant sets.
 
-- `adrenAmp`'s gate (`kEnabled && s_espFound && s_adrenalineAV`) is checked *inside* the adrenaline
+- `adrenAmp`'s gate (`kEnabled && s_espFound && s_adrenalinePerk`) is checked *inside* the adrenaline
   branch rather than as an early return, so shiver keeps running with adrenaline jitter disabled. The
   gate is bypassed by `kSimMaxJitter`, `kSimRank` or ProximityBrace's jitter simulate.
 - **`0.91473` magic constant** (`OnFire()`, `Tick()`, `GetDebugData()`, in
@@ -28,7 +28,7 @@ driver values once per tick (`weaponLerp`, `armLerp`, `armCond`, `combatPressure
   `constexpr` from runtime-mutable degrees).
 - `kEnabled` is a `GAHTunable<bool>`; the overlay binds `&AdrenalineJitter::kEnabled.value`.
 - **Page-level status:** `Install()` calls `Registry::SetPageStatus("Adrenaline Jitter", …)` on every
-  exit path (esp not found, `TESDataHandler` unavailable, `HC_Adrenaline` missing/invalid, success).
+  exit path (esp not found, `TESDataHandler` unavailable, `HC_AdrenalinePerk` missing, success).
   See `TunableRegistry.md`.
 
 ## Simulate mechanisms (all `transient`)
@@ -64,3 +64,14 @@ their combined effect. Neutrals differ per term: `weaponLerp`/`armLerp`/`percLer
 penalty as "neutral". `braceMult` (`ProximityBrace::GetStabilityBuff`) is isolated too (neutral 1.0); it
 used to read live state so a braced player saw a shrunken preview. Derive the neutral per formula; don't
 assume the pattern carries over.
+
+## Rank comes from the perk, not `HC_Adrenaline`
+
+The `HC_Adrenaline` actor value is a kill counter, not the rank: `HC_ManagerScript.ModAdrenaline` clamps it to
+0..`KillsForAdrenalinePerkLevel` x 10 (3 x 10 = 30 under Adrenaline Redone). The rank is that divided by
+kills-per-rank, held as the 10-rank perk `HC_AdrenalinePerk` (`00000811`), which `GetAdrenalineRank()` reads.
+Reading the perk stays right if a mod changes kills-per-rank. Don't go back to the actor value: it peaked and
+died out far too early.
+
+**Invariant:** `BellCurve`'s fall-off input is clamped to [0,1] **before** `pow`. A value over 10 once made
+it NaN, which reached the 1st-person camera and hid the viewmodel; Reset Mod Systems could not help.

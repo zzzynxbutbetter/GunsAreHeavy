@@ -170,6 +170,11 @@ namespace SpecialScaling
 
 	// --- Perk Reads ---
 
+	int GetPlayerPerkRank(RE::BGSPerk* a_perk)
+	{
+		return GetActorPerkRank(RE::PlayerCharacter::GetSingleton(), a_perk);
+	}
+
 	int GetSniperPerkRank()
 	{
 		return s_sniperPerkRank;
