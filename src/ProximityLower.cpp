@@ -24,6 +24,7 @@ namespace
     static float s_lowerVelocity = 0.0f;
     static bool  s_fastRaiseActive = false;
     static bool  s_npcDominant     = false;
+    static bool  s_buttonOwned     = false; // Button-Toggled Lowering is using the pose, even if this feature is off
 
     static FidgetSound::SettleFidgetState s_fidgetState{}; // see ARCHITECTURE.md#FidgetSound
 
@@ -197,6 +198,7 @@ namespace ProximityLower
 
     void Reset()
     {
+        s_buttonOwned = false;
         s_lowerFactor     = 0.0f;
         s_lowerVelocity   = 0.0f;
         s_fastRaiseActive = false;
@@ -206,10 +208,19 @@ namespace ProximityLower
 
     void Tick(float dt)
     {
-        if (!kEnabled) return;
+        const bool buttonPose = RelaxedLower::IsPoseLowered();
+        if (buttonPose) s_buttonOwned = true;
+        if (!kEnabled && !s_buttonOwned) {
+            s_lowerFactor = 0.0f;
+            s_lowerVelocity = 0.0f;
+            s_fastRaiseActive = false;
+            return;
+        }
 
-        float proxFactor, npcFactor;
-        if (IsSimulatingProximity()) {
+        float proxFactor = 0.0f, npcFactor = 0.0f;
+        if (!kEnabled) {
+            // only the button can lower
+        } else if (IsSimulatingProximity()) {
             proxFactor = kSimWall ? 1.0f : 0.0f;
             npcFactor  = kSimNPC  ? 1.0f : 0.0f;
         } else {
@@ -218,9 +229,9 @@ namespace ProximityLower
         }
         s_npcDominant = (npcFactor > proxFactor);
 
-        float target = std::max(proxFactor, npcFactor);
+        float target = buttonPose ? 1.0f : std::max(proxFactor, npcFactor);
 
-        if (RelaxedLower::IsActive() || RaiseSuppression::IsHardLowered() ||
+        if ((RelaxedLower::IsActive() && !buttonPose) || RaiseSuppression::IsHardLowered() ||
             RaiseSuppression::IsADSActive() || RaiseSuppression::IsSprinting() || RaiseSuppression::IsFireSuppressActive()) {
             target = 0.0f;
         }
@@ -246,12 +257,16 @@ namespace ProximityLower
 
         s_lowerFactor = std::clamp(s_lowerFactor, -0.1f, 1.1f);
 
+        if (!buttonPose && std::fabs(s_lowerFactor) < 0.001f && std::fabs(s_lowerVelocity) < 0.001f) {
+            s_buttonOwned = false;
+        }
+
         FidgetSound::TryTriggerSettleFidget(s_fidgetState, std::fabs(s_lowerVelocity), kFidgetSettleSpeedThreshold);
     }
 
     void GetNodeContribution(RE::NiPoint3& outTranslate, RE::NiMatrix3& outRotate)
     {
-        if (!kEnabled) {
+        if (!kEnabled && !s_buttonOwned) {
             outTranslate = { 0.f, 0.f, 0.f };
             outRotate.MakeIdentity();
             return;
@@ -316,8 +331,9 @@ namespace ProximityLower
             proxFactor = kSimWall ? 1.0f : 0.0f;
             npcFactor  = kSimNPC  ? 1.0f : 0.0f;
         }
-        float target = std::max(proxFactor, npcFactor);
-        if (RelaxedLower::IsActive() || RaiseSuppression::IsHardLowered() ||
+        const bool buttonPose = RelaxedLower::IsPoseLowered();
+        float target = buttonPose ? 1.0f : std::max(proxFactor, npcFactor);
+        if ((RelaxedLower::IsActive() && !buttonPose) || RaiseSuppression::IsHardLowered() ||
             RaiseSuppression::IsADSActive() || RaiseSuppression::IsSprinting() || RaiseSuppression::IsFireSuppressActive()) {
             target = 0.0f;
         }

@@ -23,3 +23,8 @@ scaling). Pistol pose: `PistolPoseOverride.md`. Steep-pitch ground/water/flat-su
 - **Bounds:** `kMaxDist` and `kFriendlyMaxDist` `hardMin = 1` (`kMaxDist` is also the ray length); spring
   K/damping `hardMin = 0` (feed `CriticalDamping`'s `sqrt`); `kPowerCurveExponent` `hardMin = 0` (a negative
   exponent on a base approaching 0 blows the target up). Pose angles/translations unbounded.
+
+## Button-toggled use of the pose
+
+`RelaxedLower`'s "Use Proximity Lowered Pose" drives this feature's spring to 1, even with `kEnabled` off. See
+`RelaxedLower.md`.

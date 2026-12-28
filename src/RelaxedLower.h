@@ -33,6 +33,15 @@ namespace RelaxedLower
 		.onChanged = [](TunableRegistry::GAHTunable<bool>& self) { SetSimulatedLowered(self.value); },
 	}};
 
+	// Latched when the weapon is lowered, so changing this while lowered still raises correctly.
+	inline TunableRegistry::GAHTunable<bool> kUseProximityPose{{
+		.section = "Button-Toggled Lowering", .group = "Core", .key = "UseProximityPose",
+		.label = "Use Proximity Lowered Pose",
+		.description = "Lowers into the Proximity-based Lowering pose instead of the game's GunDown "
+			"animation. Set the pose and its speed on that page. Firing raises the weapon.",
+		.defaultValue = false,
+	}};
+
 	// Keyboard or mouse-button hotkey with an optional paired modifier; see HotkeyBinding.h and
 	// ARCHITECTURE.md#CQBAiming. Unbound by default so a fresh install never claims a key in use.
 	inline TunableRegistry::GAHTunable<int> kHotkeyCode{{
@@ -424,6 +433,7 @@ namespace RelaxedLower
 	void Reset();
 
 	bool IsActive() noexcept;
+	bool IsPoseLowered() noexcept; // lowered with ProximityLower's pose
 	bool IsGatingADS() noexcept;
 	// True only during the brief spring transition itself, not IsActive()'s raw toggle state.
 	bool IsTransitioning() noexcept;

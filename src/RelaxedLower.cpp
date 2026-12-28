@@ -20,6 +20,7 @@ namespace
 
 	// ---- State Variables ----
 	static bool  s_active          = false;
+	static bool  s_usingPose       = false; // this lowering uses ProximityLower's pose, not GunDown
 	static float s_lowerFactor     = 0.0f;
 	static float s_lowerVelocity   = 0.0f;
 
@@ -163,7 +164,10 @@ namespace RelaxedLower
 		// Checked first — must win over fire-suppress/sprint below, which Reset() silently with no GunUp notify.
 		if (WaterRaise::GetRaiseFactor() > WaterRaise::kInputBlockThreshold)
 		{
-			if (s_active || s_lowerFactor > 0.05f) {
+			if (s_usingPose) {
+				s_active = false;
+			}
+			else if (s_active || s_lowerFactor > 0.05f) {
 				s_active = false;
 				s_raising = true; // mirrors Toggle()'s raise setup, unlike the ADS branch below, so Update() keeps tracking
 				s_lowering = false;
@@ -208,7 +212,10 @@ namespace RelaxedLower
 		}
 		else if (RaiseSuppression::IsADSActive())
 		{
-			if (s_active || s_lowerFactor > 0.05f) {
+			if (s_usingPose) {
+				s_active = false;
+			}
+			else if (s_active || s_lowerFactor > 0.05f) {
 				s_active = false;
 
 				s_raising = false;
@@ -296,6 +303,18 @@ namespace RelaxedLower
 		if (!player) return;
 
 		s_active = !s_active;
+
+		// No animation change in pose mode: ProximityLower reads IsPoseLowered() and springs the weapon itself.
+		if (s_active) {
+			s_usingPose = kUseProximityPose;
+		}
+		if (s_usingPose) {
+			s_transitionTimer = 0.0f;
+			s_lowering = false;
+			s_raising = false;
+			return;
+		}
+
 		s_transitionTimer = kTransitionDuration;
 
 		s_lowering = s_active;
@@ -346,6 +365,7 @@ namespace RelaxedLower
 	void Reset()
 	{
 		s_active           = false;
+		s_usingPose        = false;
 		s_lowerFactor      = 0.0f;
 		s_lowerVelocity    = 0.0f;
 		s_fidgetState      = {};
@@ -368,6 +388,7 @@ namespace RelaxedLower
 	}
 
 	bool IsActive() noexcept { return kEnabled && s_active; }
+	bool IsPoseLowered() noexcept { return IsActive() && s_usingPose; }
 	// Hard-gated to false when disabled — CameraHooks reads this to close the ADS-follower tracking gate, so it
 	// must never get stuck true regardless of internal transition-timer state.
 	bool IsGatingADS() noexcept { return kEnabled && s_transitionTimer > 0.0f; }

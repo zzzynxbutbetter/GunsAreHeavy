@@ -36,7 +36,8 @@ namespace
                         }
 
                         // Block vanilla raise intents if relaxed lower is active or hard lowered
-                        if (RelaxedLower::IsActive() || RaiseSuppression::IsHardLowered()) {
+                        const bool gunDown = RelaxedLower::IsActive() && !RelaxedLower::IsPoseLowered();
+                        if (gunDown || RaiseSuppression::IsHardLowered()) {
                             if (a_eventName == "GunUp" || a_eventName == "WPNReady" || 
                                 a_eventName == "WeapRaise" || a_eventName == "RaiseWeap" || 
                                 a_eventName == "RaiseWeapon") {

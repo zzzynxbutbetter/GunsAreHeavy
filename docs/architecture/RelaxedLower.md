@@ -16,6 +16,18 @@ teleport-rejection pattern of `SprintTransition`/`ReloadADSHold`.
 - **Fast Raise was removed (dead code).** `s_fastRaiseActive` was only ever reset, never set; firing from
   GunDown isn't allowed by the game, so fire suppression (and sprint) just `Reset()`s the pose.
 
+## "Use Proximity Lowered Pose" (`kUseProximityPose`, default off)
+
+Skips GunDown/GunUp; `ProximityLower` reads `IsPoseLowered()` and springs to factor 1, using its own pose tunables
+(rifle/pistol) and normal spring. The choice is latched per lowering (`s_usingPose`), so changing the option while
+lowered still raises the right way. It works with Proximity-based Lowering disabled (`s_buttonOwned` keeps that
+feature ticking until the pose settles; no detection runs).
+
+- No animation change, so no pose-lock transition, no `HardLowered`, and LoweringBlock does not block raise events.
+- The weapon is engine-ready while posed, so fire would shoot from the lowered pose. `InputBlockHooks` eats an
+  attack/melee/throw press and toggles back up; the proximity input block threshold then holds fire until raised.
+- ADS, sprint, fire suppression and water clear it as they do the GunDown mode.
+
 ## Hotkey
 
 `kHotkeyCode` (default unbound, -1) is a `Kind::kKey` with paired `kHotkeyModifierCode`, accepting keyboard

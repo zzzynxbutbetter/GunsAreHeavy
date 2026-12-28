@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "InputBlockHooks.h"
 #include "ProximityLower.h"
+#include "RelaxedLower.h"
+#include "AnimEventHook.h"
 #include "Misc.h"
 #include "RaiseSuppression.h"
 #include "WaterRaise.h"
@@ -85,6 +87,12 @@ namespace InputBlockHooks
 		return false;
 	}
 
+	static bool IsGunOut()
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		return player && player->weaponState == RE::WEAPON_STATE::kDrawn && !AnimEventHook::IsMeleeEquipped();
+	}
+
 	static void HookedPerformInputProcessing(RE::PlayerControls* a_this, const RE::InputEvent* a_queueHead)
 	{
 		for (auto adsEvent = a_queueHead; adsEvent; adsEvent = adsEvent->next) {
@@ -126,6 +134,24 @@ namespace InputBlockHooks
 			++s_adsButtonZeroStreak;
 			if (s_adsButtonHeld && s_adsButtonZeroStreak >= kAdsReleaseDebounceFrames) {
 				s_adsButtonHeld = false;
+			}
+		}
+
+		// Button-toggled proximity pose: an attack press raises the weapon instead of firing from the lowered pose.
+		if (RelaxedLower::IsPoseLowered() && IsGunOut()) {
+			for (auto event = a_queueHead; event; event = event->next) {
+				if (event->eventType != RE::INPUT_EVENT_TYPE::kButton) continue;
+				const auto* btn = event->As<RE::ButtonEvent>();
+				if (!btn || btn->value <= 0.0f || btn->strUserEvent.empty()) continue;
+				const char* evName = btn->strUserEvent.c_str();
+				if (std::strcmp(evName, "PrimaryAttack") != 0 && std::strcmp(evName, "Melee") != 0 &&
+					std::strcmp(evName, "Throw") != 0) continue;
+				auto* modifiableEvent = const_cast<RE::ButtonEvent*>(btn);
+				modifiableEvent->value = 0.0f;
+				modifiableEvent->heldDownSecs = 0.0f;
+				modifiableEvent->disabled = true;
+				RelaxedLower::Toggle();
+				break;
 			}
 		}
 
