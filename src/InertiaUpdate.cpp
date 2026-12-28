@@ -1474,8 +1474,9 @@ void InertiaUpdate::GetTotalDeviationMatrix(RE::NiMatrix3& outRotate)
 	RE::NiMatrix3 sprintHold; // identity when not sprinting
 	InertiaUpdate::GetSprintRotation(sprintHold);
 
-	// sprint × legacy × orbited × barrelPose, mirroring CameraHooks' camera write — see ARCHITECTURE.md#InertiaUpdate.
+	// sprint × legacy × orbited × other mods × barrelPose, mirroring CameraHooks' camera write — see ARCHITECTURE.md#InertiaUpdate.
 	// Do NOT decompose into scalars added onto world xAngle/zAngle (breaks down near vertical
 	// pitch) — callers compose via MathUtils::ComposeWorldAimAngles instead.
-	outRotate = MathUtils::MatMul(sprintHold, MathUtils::MatMul(legacyRot, MathUtils::MatMul(orbitedRot, barrelPoseRot)));
+	outRotate = MathUtils::MatMul(sprintHold, MathUtils::MatMul(legacyRot, MathUtils::MatMul(orbitedRot,
+		MathUtils::MatMul(CameraHooks::GetExternalCameraRotation(), barrelPoseRot))));
 }

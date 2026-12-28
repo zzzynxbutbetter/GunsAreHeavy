@@ -48,7 +48,7 @@ inside `lowerRot`.
 
 ## `GetTotalDeviationMatrix` order
 
-Composes `sprintHold × legacy × orbited × barrelPose` so the bullet aims where the composited barrel actually
+Composes `sprintHold × legacy × orbited × otherMods × barrelPose` so the bullet aims where the composited barrel actually
 points. The mod rotates the viewmodel *camera*, so the on-screen barrel is the animation pose seen through
 the inverse of that camera rotation. Inverting reverses `sprint × legacy × orbited`; the bullet's column read
 (`MatVecMul(D, forward)`) is a second transpose that restores it and puts the (already-transposed) barrel
@@ -57,6 +57,8 @@ overlay's comparison ring (dots converged after RelaxedLower's transition settle
 tracked better mid-transition; with a settled RelaxedLower pitch plus extreme CrouchLower roll both dots
 missed). The new order was confirmed in-game in both cases. ReloadADSHold's rotation is not included.
 
+- `otherMods` is `CameraHooks::GetExternalCameraRotation` (Gun Mover's tilt): a camera write that sits under
+  GAH's own, so it goes innermost among them. Identity when no other mod rotates the camera.
 - Uses the jitter-*excluded* rotation directly rather than calling `GetOrbitedRotation` and cancelling
   jitter algebraically.
 - The barrel-pose fold-in (`CameraHooks::GetBarrelPoseDeviation`) measures live weapon-node orientation

@@ -659,6 +659,7 @@ namespace
                 ImGui::Text("P-Scope:       %s", sp.pivotHasScope ? "found" : "not found");
                 ImGui::Text("Depth:         %+.2f", sp.pivotDepth);
                 ImGui::Text("Pivot:         %s", sp.pivotAtSight ? "sight depth" : "Weapon node");
+                ImGui::Text("Other mods' camera rotation: %.2f deg", sp.externalCamRotDeg);
         }
 
         if (s_selectedSystemIndex == 11) {

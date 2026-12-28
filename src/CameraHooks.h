@@ -25,6 +25,9 @@ namespace CameraHooks
 
 	bool IsADSTracking();
 
+	// Camera-local rotation other mods (e.g. Gun Mover) added to the viewmodel camera this frame.
+	const RE::NiMatrix3& GetExternalCameraRotation();
+
 	// {FLT_MAX,...} until the first muzzle flash has fired.
 	RE::NiPoint3 GetMuzzleCamRelRenderPos();
 
@@ -106,6 +109,8 @@ namespace CameraHooks
 		bool  pivotHasScope = false;
 		bool  pivotAtSight = false;
 		float pivotDepth = 0.f;        // P-Scope forward offset in Weapon node space
+
+		float externalCamRotDeg = 0.f; // see GetExternalCameraRotation
 	};
 
 	DebugData GetDebugData();

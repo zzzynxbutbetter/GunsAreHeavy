@@ -47,6 +47,20 @@ keeps screen coverage constant as the node moves with the ADS weapon raise. Requ
 (forces FOV back to hipfire but doesn't undo the ADS raise). Gated to ADS/CQB only: on flinch/hit
 motion it would drag toward zero and collapse the vignette.
 
+**Other mods' camera rotation.** `Move1stPersonToOrigin` overwrites the viewmodel camera's `world.rotate`
+with the source camera's (pointer at `REL::ID 1444212`; confirmed by decompile). Gun Mover detours that
+function and left-multiplies its own rotation afterwards, so reading the viewmodel camera back after the call
+includes it. Overlays are laid out against the source camera's rotation (`s_engineCamR`), which keeps them
+screen-locked; using `s_origCamR` tilted the vignette with Gun Mover's rotation. The difference,
+`s_externalCamRot = s_origCamR * source^T`, feeds `GetTotalDeviationMatrix` so shots follow it. Gun Mover's
+*translation* needs neither: it edits the `Set1stPersonCameraLocation` argument, after `s_origCamT` is read.
+The muzzle origin needs both (`ApplyExternalCamera`): the shift is `s_origCamT - a_loc` after the call (the
+engine only reads `a_loc`), applied before the rotation because the camera turns about its shifted position,
+and both go in before GAH's own orbit, to the pivot as well. Gun Mover also shifts `fireNode` itself, only
+approximately; its untouched offset is read from the `_GM_ORIGPROJ` child it creates.
+This relies on GAH's hook being outermost (installed at `kGameLoaded`, Gun Mover at `kGameDataReady`).
+Confirmed in-game with Gun Mover 1.17 (vignette and muzzle position).
+
 **Cached source pose.** The engine doesn't refresh an overlay's `world` while the game is paused, but this
 hook keeps running, so reading `world` back compounded the camera delta every frame (overlays spun with the
 console open). Each geom caches its camera-frame source pose and the transform last written; while `world`

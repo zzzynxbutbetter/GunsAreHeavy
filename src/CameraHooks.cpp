@@ -297,6 +297,13 @@ namespace
 	static RE::NiPoint3    s_origCamT{ FLT_MAX, FLT_MAX, FLT_MAX };
 	static RE::NiMatrix3   s_origCamR;
 
+	// The engine copies this camera's rotation onto the viewmodel camera inside Move1stPersonToOrigin, so anything
+	// left over after the call was added by another mod's hook. See ARCHITECTURE.md#CameraHooks.
+	static REL::Relocation<RE::NiAVObject**> s_ptr_sourceCamera{ REL::ID(1444212) };
+	static RE::NiMatrix3   s_engineCamR;       // viewmodel camera rotation before other mods touched it
+	static RE::NiPoint3    s_externalCamShift{ 0.f, 0.f, 0.f }; // world offset the viewmodel appears moved by
+	static RE::NiMatrix3   s_externalCamRot;   // other mods' camera-local rotation, identity if none
+
 	inline bool CaseInsensitiveContains(const char* a_str, const char* a_pattern)
 	{
 		if (!a_str || !a_pattern) return false;
@@ -507,9 +514,30 @@ namespace
 			zoomFactor = std::clamp(zoomFactor, 0.001f, 2.0f);
 		}
 
-		RE::NiMatrix3 origCamRT = MathUtils::MatTranspose(s_origCamR);
+		RE::NiMatrix3 origCamRT = MathUtils::MatTranspose(s_engineCamR);
 
 		ProcessOverlaysRecursive(root, camR, camT, origCamRT, s_origCamT, zoomFactor, false, false);
+	}
+
+	// Where a camera-relative world point shows up once other mods have moved and rotated the viewmodel camera.
+	static RE::NiPoint3 ApplyExternalCamera(const RE::NiPoint3& a_rel)
+	{
+		return MathUtils::VecMatMul(MathUtils::MatVecMul(s_origCamR, a_rel + s_externalCamShift), s_engineCamR);
+	}
+
+	// Gun Mover shifts fireNode to approximate its own adjustment, keeping the original offset on a child node.
+	static RE::NiPoint3 GetUnshiftedMuzzleWorld(RE::NiNode* a_fireNode)
+	{
+		static const RE::BSFixedString kGunMoverOriginal{ "_GM_ORIGPROJ" };
+		const auto* original = a_fireNode->GetObjectByName(kGunMoverOriginal);
+		const auto* parent = a_fireNode->parent;
+		if (!original || !parent) {
+			return a_fireNode->world.translate;
+		}
+		const RE::NiPoint3 local = original->local.translate;
+		const float scale = parent->world.scale;
+		return parent->world.translate +
+		       MathUtils::VecMatMul(RE::NiPoint3{ local.x * scale, local.y * scale, local.z * scale }, parent->world.rotate);
 	}
 
 	void HookedSet1stPersonCameraLocation(RE::NiPoint3& a_loc)
@@ -520,6 +548,12 @@ namespace
 		// (s_procTranslate timing).
 		if (s_origSet1stPersonCameraLocation)
 			s_origSet1stPersonCameraLocation(a_loc);
+
+		// The engine only reads a_loc, so any change to it is another mod moving the viewmodel camera.
+		s_externalCamShift = s_origCamT - a_loc;
+		if (!PoseGuard::IsSane(s_externalCamShift, MotionLimits::kMaxPoseOffset)) {
+			s_externalCamShift = { 0.f, 0.f, 0.f };
+		}
 	}
 
 	// Runs from MainAccum, before the viewmodel is culled; the scope override must land here, since
@@ -562,6 +596,8 @@ namespace
 			// The camera stays the engine's; re-running the screen lock against it puts the overlays back.
 			if (*s_ptr_1stPersonCamera) {
 				s_origCamR = (*s_ptr_1stPersonCamera)->world.rotate;
+				s_engineCamR = s_origCamR;
+				s_externalCamRot.MakeIdentity();
 				ApplyScreenLock(RE::PlayerCharacter::GetSingleton());
 			}
 			return;
@@ -572,6 +608,13 @@ namespace
 		if (*s_ptr_1stPersonCamera) {
 			s_origCamR = (*s_ptr_1stPersonCamera)->world.rotate;
 			const RE::NiPoint3 engineCamPos = (*s_ptr_1stPersonCamera)->world.translate;
+
+			const auto* sourceCam = *s_ptr_sourceCamera;
+			s_engineCamR = sourceCam && PoseGuard::IsSane(sourceCam->world.rotate) ? sourceCam->world.rotate : s_origCamR;
+			s_externalCamRot = MathUtils::MatMul(s_origCamR, MathUtils::MatTranspose(s_engineCamR));
+			if (!PoseGuard::IsSane(s_externalCamRot)) {
+				s_externalCamRot.MakeIdentity();
+			}
 
 			RE::NiPoint3 adsTrans{ 0.f, 0.f, 0.f };
 			RE::NiPoint3 adsRot{ 0.f, 0.f, 0.f };
@@ -1441,11 +1484,8 @@ namespace
 				InertiaUpdate::GetOrbitedRotation(fireOrbitedRot);
 				const RE::NiMatrix3 fireLegacyRot = MathUtils::MatMul(fireSprintHold, s_procRotate);
 
-				const RE::NiPoint3 fireRelWorld = {
-					fireNode->world.translate.x - cameraNode->world.translate.x,
-					fireNode->world.translate.y - cameraNode->world.translate.y,
-					fireNode->world.translate.z - cameraNode->world.translate.z
-				};
+				const RE::NiPoint3 fireRelWorld = ApplyExternalCamera(
+					GetUnshiftedMuzzleWorld(fireNode) - cameraNode->world.translate);
 				// world -> screen (X=Right, Y=Fwd, Z=Up)
 				const RE::NiPoint3 relScreenGame = MathUtils::VecMatMul(fireRelWorld, MathUtils::MatTranspose(fireCamRender));
 				RE::NiPoint3 relScreen = { relScreenGame.z, relScreenGame.x, relScreenGame.y };
@@ -1457,14 +1497,13 @@ namespace
 				RE::NiMatrix3 fireRelaxedRot; fireRelaxedRot.MakeIdentity();
 				RelaxedLower::GetNodeContribution(fireRelaxedTrans, fireRelaxedRot);
 
-				const RE::NiPoint3 firePivotWorld = s_currentWeaponNode
-					? GetOrbitPivot(s_currentWeaponNode)
-					: cameraNode->world.translate;
-				const RE::NiPoint3 firePivotRelWorld = {
-					cameraNode->world.translate.x - firePivotWorld.x,
-					cameraNode->world.translate.y - firePivotWorld.y,
-					cameraNode->world.translate.z - firePivotWorld.z
-				};
+				// Camera minus pivot, both as other mods leave them.
+				RE::NiPoint3 firePivotRelWorld{ 0.f, 0.f, 0.f };
+				if (s_currentWeaponNode) {
+					const RE::NiPoint3 pivotRel = ApplyExternalCamera(
+						GetOrbitPivot(s_currentWeaponNode) - cameraNode->world.translate);
+					firePivotRelWorld = { -pivotRel.x, -pivotRel.y, -pivotRel.z };
+				}
 				const RE::NiPoint3 firePivotRelScreenGame = MathUtils::VecMatMul(firePivotRelWorld, MathUtils::MatTranspose(fireCamRender));
 				const RE::NiPoint3 firePivotRelScreen = { firePivotRelScreenGame.z, firePivotRelScreenGame.x, firePivotRelScreenGame.y };
 				RE::NiPoint3 firePivotRelNode = { firePivotRelScreen.y, firePivotRelScreen.z, firePivotRelScreen.x };
@@ -1534,11 +1573,15 @@ namespace CameraHooks
 		d.pivotHasScope = s_scopeFound;
 		d.pivotAtSight = kSightDepthPivot && s_scopeFound && std::abs(s_scopeDepth) <= kSightPivotMaxDepth;
 		d.pivotDepth = s_scopeDepth;
+		const float trace = s_externalCamRot.entry[0].pt[0] + s_externalCamRot.entry[1].pt[1] + s_externalCamRot.entry[2].pt[2];
+		d.externalCamRotDeg = std::acos(std::clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f)) * 57.29578f;
 		return d;
 	}
 #endif
 
 	RE::NiPoint3  GetMuzzleCamRelRenderPos()    { return s_muzzleCamRelRenderPos; }
+
+	const RE::NiMatrix3& GetExternalCameraRotation() { return s_externalCamRot; }
 
 	RE::NiPoint3  GetWeaponNodeCamRelRenderPos() { return s_weaponNodeCamRelRenderPos; }
 
@@ -1624,6 +1667,8 @@ namespace CameraHooks
 
 		s_procRotate.MakeIdentity();
 		s_origCamR.MakeIdentity();
+		s_engineCamR.MakeIdentity();
+		s_externalCamRot.MakeIdentity();
 
 		const MH_STATUS initStatus = MH_Initialize();
 		if (initStatus != MH_OK && initStatus != MH_ERROR_ALREADY_INITIALIZED) {
