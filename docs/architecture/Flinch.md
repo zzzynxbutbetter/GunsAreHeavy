@@ -39,6 +39,9 @@ overlay alpha entirely; (3) a separate decaying `s_explosionVignetteLevel` combi
 unnecessary duplicate accumulator. Final: explosions rise the shared accumulator.
 `kFlinchVignetteDuration` was removed (Install()-time only, never a live tunable).
 
+**Stacking is intended:** every IMOD trigger starts a new engine instance, and overlapping instances are the
+desired look. Don't throttle, dedupe or reuse them.
+
 ## Framerate independence
 
 - **Rise constants are per-second rates.** `kFlinchAccumRisePerEvent`, `kCombatPressureRisePerEvent`,
