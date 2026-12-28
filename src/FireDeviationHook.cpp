@@ -87,6 +87,11 @@ namespace
 					InertiaUpdate::GetTotalDeviationMatrix(s_cachedDeviationRotate);
 				}
 
+				// Recoil and the other per-shot effects above still apply; only the launch itself stays vanilla.
+				if (!Misc::kPhysicalizedBallistics) {
+					return s_origLaunch(a_data);
+				}
+
 				// Absolute SET (not +=) so all pellets land at the same muzzle position.
 				const RE::NiPoint3 muzCamRel = CameraHooks::GetMuzzleCamRelRenderPos();
 				if (muzCamRel.x != FLT_MAX && s_shotCameraPos.x != FLT_MAX) {

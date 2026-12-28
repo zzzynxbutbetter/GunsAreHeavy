@@ -17,3 +17,10 @@ no longer fires into the ground or nearby cover.
 forces the scale to 1, so shots keep leaving the muzzle in ADS. It bypasses the blend at the point of use
 rather than changing the spring, so toggling mid-aim snaps the origin (nothing visible: only the projectile
 origin and `WaterRaise`'s muzzle probe read this offset). Unverified in-game until retested.
+
+## "Physicalized Ballistics: Enabled" (`Misc::kPhysicalizedBallistics`, default on)
+
+Miscellaneous > Ballistics. Off returns right after the per-shot effects (recoil, fire suppression, jitter,
+fidgets, DoF pulse) and before the origin override, angle deviation and cone-of-fire removal, so weapon handling
+is unchanged and only the projectile is vanilla. The fire counter still increments. "Fire From Muzzle in ADS" is
+grayed while off.

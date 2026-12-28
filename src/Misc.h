@@ -20,6 +20,15 @@ namespace Misc
 		.defaultValue = true,
 	}};
 
+	// See ARCHITECTURE.md#FireDeviationHook.
+	inline TunableRegistry::GAHTunable<bool> kPhysicalizedBallistics{{
+		.section = "Miscellaneous", .group = "Ballistics", .key = "PhysicalizedBallisticsEnabled",
+		.label = "Enabled",
+		.description = "Bullets leave the muzzle and go where the barrel points. Off uses the game's own "
+			"aiming and spread; recoil and weapon motion are unaffected.",
+		.defaultValue = true,
+	}};
+
 	// See ARCHITECTURE.md#ScopeBranchOverride.
 	inline TunableRegistry::GAHTunable<bool> kUseBlackScopeFix{{
 		.section = "Miscellaneous", .group = "Visual Fixes", .key = "UseBlackScopeFix",
@@ -38,6 +47,7 @@ namespace Misc
 			"Off by default: the camera origin keeps shots on the sights and avoids hitting the ground or nearby "
 			"cover when the barrel is lower than the eye.",
 		.defaultValue = false,
+		.isEnabled = [] { return kPhysicalizedBallistics.value; },
 	}};
 
 	// Turns off every transient bool via setNumeric(), so onChanged side effects still fire.
