@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include "Misc.h"
 #include "ViewmodelDoFShader.h"
 #include "CameraHooks.h"
 #include "RaiseSuppression.h"
@@ -601,7 +602,7 @@ namespace
 	// "Reticle:0"), no structural validation needed (see ARCHITECTURE.md#ViewmodelDoFShader).
 	RE::NiAVObject* ResolveReticleNode()
 	{
-		if (!ViewmodelDoFShader::kEnabled.value) return nullptr;
+		if (!Misc::kModEnabled || !ViewmodelDoFShader::kEnabled.value) return nullptr;
 
 		auto* playerCam = RE::PlayerCamera::GetSingleton();
 		const bool inFirstPerson = playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson;
@@ -904,7 +905,7 @@ namespace
 	// SetCurrentRenderTarget index crashed once.
 	bool HookedImageSpaceRenderMenus(RE::UI* a_ui, RE::BSFixedString* a_name, bool a_showMenus)
 	{
-		if (!ViewmodelDoFShader::kEnabled.value || !s_deviceAttached || !s_context) {
+		if (!Misc::kModEnabled || !ViewmodelDoFShader::kEnabled.value || !s_deviceAttached || !s_context) {
 			return s_origImageSpaceRenderMenus(a_ui, a_name, a_showMenus);
 		}
 
@@ -1198,7 +1199,7 @@ namespace ViewmodelDoFShader
 		}
 		s_fireElapsed += dt;
 
-		if (!kEnabled.value || !s_deviceAttached || !s_lastMainDSVTex) return;
+		if (!Misc::kModEnabled || !kEnabled.value || !s_deviceAttached || !s_lastMainDSVTex) return;
 
 		auto* playerCam = RE::PlayerCamera::GetSingleton();
 		const bool inFirstPerson = playerCam && playerCam->currentState && playerCam->currentState->id == RE::CameraStates::kFirstPerson;

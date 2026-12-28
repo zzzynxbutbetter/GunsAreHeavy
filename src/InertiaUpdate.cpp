@@ -40,6 +40,8 @@
 #include "SprintTransition.h"
 #include "SprintSpeedModulation.h"
 #include "FireDeviationHook.h"
+#include "Misc.h"
+#include "VignetteOverlay.h"
 #include "PoseGuard.h"
 #include "Plugin.h"
 
@@ -469,6 +471,22 @@ namespace
 		F4SE::log::info("InertiaUpdate: full mod reset performed");
 	}
 
+	// Hands everything the mod holds in the game back to vanilla. See ARCHITECTURE.md#Misc.
+	void ShutDownSystems()
+	{
+		Misc::ClearSimulateToggles();
+		if (RelaxedLower::IsActive()) {
+			RelaxedLower::Toggle(); // raises the weapon
+		}
+		ClipSpeed::Shutdown();
+		FovSmoothing::Release(); // before the reset, which re-seeds its target from the camera
+		FatigueSystem::Release();
+		LoweringBlock::Restore();
+		PerformFullReset();
+		VignetteOverlay::UpdateAlpha(0.0f);
+		F4SE::log::info("InertiaUpdate: mod disabled");
+	}
+
 	void DoUpdate()
 	{
 		if (s_fullResetRequested.exchange(false)) {
@@ -477,6 +495,18 @@ namespace
 			}
 			PerformFullReset();
 		}
+
+		static bool s_wasEnabled = true;
+		const bool enabled = Misc::kModEnabled;
+		if (enabled != s_wasEnabled) {
+			s_wasEnabled = enabled;
+			if (enabled) {
+				PerformFullReset();
+			} else {
+				ShutDownSystems();
+			}
+		}
+		if (!enabled) return;
 
 		const float dt = GetEngineDeltaTime();
 
@@ -587,7 +617,7 @@ namespace
 
 		void HandleEvent(const RE::ButtonEvent* a_event) override
 		{
-			if (!a_event->JustPressed()) {
+			if (!Misc::kModEnabled || !a_event->JustPressed()) {
 				return;
 			}
 

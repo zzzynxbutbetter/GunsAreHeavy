@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "InputBlockHooks.h"
 #include "ProximityLower.h"
+#include "Misc.h"
 #include "RaiseSuppression.h"
 #include "WaterRaise.h"
 #include "WeaponUtils.h"
@@ -98,6 +99,19 @@ namespace InputBlockHooks
 			if (const auto* btn = adsEvent->As<RE::ButtonEvent>()) {
 				s_adsButtonHeldRaw = (btn->value > 0.0f);
 			}
+		}
+
+		// Mod off: drop queued synthetic presses; a Hold Aim release still in flight is allowed to finish.
+		if (!Misc::kModEnabled && !s_holdAimEngaged.load() && s_holdAimReleaseFramesRemaining == 0) {
+			s_pendingSyntheticPress = false;
+			s_awaitingHoldRestoreRelease = false;
+			s_pendingSneakToggle.store(false);
+			s_pendingJumpPress.store(false);
+			s_pendingFirePress.store(false);
+			s_pendingReadyWeaponPress.store(false);
+			s_adsButtonHeld = s_adsButtonHeldRaw;
+			s_origPerformInputProcessing(a_this, a_queueHead);
+			return;
 		}
 
 		// A synthetic sustained hold (Hold Aim / ADS Reloading's simulated reload) is a held ADS button

@@ -65,6 +65,7 @@ namespace FovSmoothing
 	void Tick(float dt);
 
 	void Reset();
+	void Release();
 
 	// See ARCHITECTURE.md#FovSmoothing.
 	[[nodiscard]] bool IsHipfireFovValid();

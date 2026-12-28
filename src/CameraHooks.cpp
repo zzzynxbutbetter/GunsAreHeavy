@@ -558,6 +558,15 @@ namespace
 		if (s_origMove1stPersonToOrigin)
 			s_origMove1stPersonToOrigin();
 
+		if (!Misc::kModEnabled) {
+			// The camera stays the engine's; re-running the screen lock against it puts the overlays back.
+			if (*s_ptr_1stPersonCamera) {
+				s_origCamR = (*s_ptr_1stPersonCamera)->world.rotate;
+				ApplyScreenLock(RE::PlayerCharacter::GetSingleton());
+			}
+			return;
+		}
+
 		FovSmoothing::Tick(GetEngineDeltaTime());
 
 		if (*s_ptr_1stPersonCamera) {
@@ -782,6 +791,23 @@ namespace
 		++s_frameCounter;
 
 		auto* player = RE::PlayerCharacter::GetSingleton();
+
+		static RE::NiAVObject* s_neutralizedRoot = nullptr;
+		if (!Misc::kModEnabled) {
+			// Zero the inserted stance bone once, then leave the skeleton alone.
+			auto* root1P = player ? player->firstPerson3D.get() : nullptr;
+			if (root1P && root1P != s_neutralizedRoot) {
+				if (auto* proxy = root1P->GetObjectByName(RE::BSFixedString(kStanceProxyName))) {
+					proxy->local.rotate.MakeIdentity();
+					proxy->local.translate = { 0.f, 0.f, 0.f };
+				}
+				s_neutralizedRoot = root1P;
+			}
+			if (s_origRunActorUpdates)
+				s_origRunActorUpdates(a_list, a_dt, a_instant);
+			return;
+		}
+		s_neutralizedRoot = nullptr;
 		RE::NiNode* cameraNode = nullptr;
 		RE::NiNode* weaponNode = nullptr;
 		RE::NiNode* leanNode = nullptr;

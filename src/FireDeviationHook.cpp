@@ -12,6 +12,7 @@
 #include "CameraHooks.h"
 #include "ViewmodelDoFShader.h"
 #include "MathUtils.h"
+#include "Misc.h"
 
 // MinHook on RE::ObjectRefHandle fn(ProjectileLaunchData*) at REL::ID 0x16292E (RIP-relative prologue). Fields:
 // +0x20 shooter, +0x4C zAngle (yaw), +0x50 xAngle (pitch).
@@ -36,7 +37,7 @@ namespace
 
 	RE::ObjectRefHandle HookedLaunch(RE::ProjectileLaunchData* a_data)
 	{
-		if (a_data && a_data->shooter) {
+		if (Misc::kModEnabled && a_data && a_data->shooter) {
 			auto* player = RE::PlayerCharacter::GetSingleton();
 
 			if (player && a_data->shooter == static_cast<RE::TESObjectREFR*>(player)) {

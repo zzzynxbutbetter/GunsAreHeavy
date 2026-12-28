@@ -265,6 +265,19 @@ void FatigueSystem::SetADS(bool a_active)
 	s_frozenAP  = -1.f;  // re-latch on next stationary tick
 }
 
+// Undoes the jump height override, which the controller otherwise keeps.
+void FatigueSystem::Release()
+{
+	auto* player = RE::PlayerCharacter::GetSingleton();
+	if (player && player->currentProcess && player->currentProcess->middleHigh) {
+		if (auto* charController = player->currentProcess->middleHigh->charController.get()) {
+			charController->jumpHeight = GetTrueBaseJumpHeight(charController);
+		}
+	}
+	s_prevJumping = false;
+	s_frozenAP    = -1.f;
+}
+
 void FatigueSystem::Tick(float a_dt)
 {
 	RefreshScaling();

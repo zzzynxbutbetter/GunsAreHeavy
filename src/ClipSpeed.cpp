@@ -16,6 +16,7 @@
 #include "SharedTuning.h"
 #include "InputBlockHooks.h"
 #include "FireDeviationHook.h"
+#include "Misc.h"
 
 #include <algorithm>
 #include <atomic>
@@ -869,6 +870,11 @@ namespace
 	}
 }
 
+namespace
+{
+	bool IsSystemOn() { return ClipSpeed::kEnabled && Misc::kModEnabled; }
+}
+
 namespace ClipSpeed
 {
 	TuningParams BuildChamberTuning()
@@ -1022,7 +1028,7 @@ namespace ClipSpeed
 
 	void OnBeginDraw()
 	{
-		if (!kEnabled) {
+		if (!IsSystemOn()) {
 			return;
 		}
 
@@ -1050,7 +1056,7 @@ namespace ClipSpeed
 
 	void OnBeginSheathe()
 	{
-		if (!kEnabled) {
+		if (!IsSystemOn()) {
 			return;
 		}
 
@@ -1078,7 +1084,7 @@ namespace ClipSpeed
 
 	void OnBeginChamber()
 	{
-		if (!kEnabled) {
+		if (!IsSystemOn()) {
 			return;
 		}
 
@@ -1114,7 +1120,7 @@ namespace ClipSpeed
 	bool ShouldSuppressCasingEject()
 	{
 		// Live probe, not s_chamber.active — see ARCHITECTURE.md#ClipSpeed.
-		if (!kEnabled) {
+		if (!IsSystemOn()) {
 			s_chamberHasEjected = false;
 			return false;
 		}
@@ -1137,7 +1143,7 @@ namespace ClipSpeed
 
 	void OnBeginReload()
 	{
-		if (!kEnabled) {
+		if (!IsSystemOn()) {
 			return;
 		}
 
@@ -1204,6 +1210,25 @@ namespace ClipSpeed
 		REL::Relocation<SetCurrentStateID_t> setCurrentStateID{ REL::ID(656742) };
 		setCurrentStateID(target, 0);
 		return true;
+	}
+
+	// Restores any modified playback speed and clears tracking, so Is*Active() never reads stale.
+	void Shutdown()
+	{
+		if (!s_draw.active && !s_sheathe.active && !s_chamber.active && !s_reload.active) {
+			return;
+		}
+		auto* g = GetPlayerActiveBehaviorGraph();
+		RestoreAllOriginals(g);
+		s_draw.active = false;
+		s_sheathe.active = false;
+		s_drawDips = {};
+		if (s_chamber.active) {
+			EndChamberActive(g);
+		}
+		if (s_reload.active) {
+			EndReloadActive(g);
+		}
 	}
 
 	void Tick(float a_dt)
@@ -1287,21 +1312,7 @@ namespace ClipSpeed
 		}
 
 		if (!kEnabled) {
-			// Restores any modified playback speed and clears tracking left over from being
-			// disabled mid-cycle, so Is*Active() callers never see a stale "still active" signal.
-			if (s_draw.active || s_sheathe.active || s_chamber.active || s_reload.active) {
-				auto* g = GetPlayerActiveBehaviorGraph();
-				RestoreAllOriginals(g);
-				s_draw.active = false;
-				s_sheathe.active = false;
-				s_drawDips = {};
-				if (s_chamber.active) {
-					EndChamberActive(g);
-				}
-				if (s_reload.active) {
-					EndReloadActive(g);
-				}
-			}
+			Shutdown(); // disabled mid-cycle
 			return;
 		}
 

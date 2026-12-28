@@ -10,6 +10,16 @@
 
 namespace Misc
 {
+	// Mod-wide off switch. Keyed "ModEnabled", not "Enabled", which would gray out the rest of this page.
+	// See ARCHITECTURE.md#Misc.
+	inline TunableRegistry::GAHTunable<bool> kModEnabled{{
+		.section = "Miscellaneous", .group = "General", .key = "ModEnabled",
+		.label = "Enabled",
+		.description = "Turns every GunsAreHeavy system on or off. While off the game handles weapons as "
+			"if the mod were not installed; your settings are kept.",
+		.defaultValue = true,
+	}};
+
 	// See ARCHITECTURE.md#ScopeBranchOverride.
 	inline TunableRegistry::GAHTunable<bool> kUseBlackScopeFix{{
 		.section = "Miscellaneous", .group = "Visual Fixes", .key = "UseBlackScopeFix",
@@ -30,6 +40,17 @@ namespace Misc
 		.defaultValue = false,
 	}};
 
+	// Turns off every transient bool via setNumeric(), so onChanged side effects still fire.
+	inline void ClearSimulateToggles()
+	{
+		for (const auto& entry : TunableRegistry::Registry::Get().All()) {
+			if (entry.transient && entry.kind == TunableRegistry::Kind::kBool &&
+				entry.getNumeric && entry.getNumeric() != 0.0f) {
+				entry.setNumeric(0.0f);
+			}
+		}
+	}
+
 	// Generic sweep over the whole registry: turns off every transient bool via setNumeric() (so onChanged side effects
 	// still fire), then dries off Wet Shiver, whose simulations leave real build-up in the save.
 	inline TunableRegistry::GAHActionButton kDisableAllSimToggles{{
@@ -39,12 +60,7 @@ namespace Misc
 			"toggle can't accidentally carry into normal play. Also resets Wet Shiver's rain and "
 			"water build-up, so the mod is ready for gameplay.",
 		.invoke = [] {
-			for (const auto& entry : TunableRegistry::Registry::Get().All()) {
-				if (entry.transient && entry.kind == TunableRegistry::Kind::kBool &&
-					entry.getNumeric && entry.getNumeric() != 0.0f) {
-					entry.setNumeric(0.0f);
-				}
-			}
+			ClearSimulateToggles();
 			WetShiver::DryOff();
 		},
 	}};

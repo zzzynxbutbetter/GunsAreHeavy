@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "Misc.h"
 #include "AnimEventHook.h"
 #include "CameraHooks.h"
 #include "InertiaUpdate.h"
@@ -251,7 +252,9 @@ namespace
 			s_enterSinceLastExit = false;
 			// Vanilla also fires this on crouch/stand transitions during an already-active hold — ignored as a duplicate.
 			if (!s_isMeleeEquipped && !ReloadADSHold::IsActive()) {
-				ReloadADSHold::CaptureExitPose();
+				if (Misc::kModEnabled) {
+					ReloadADSHold::CaptureExitPose();
+				}
 
 				FatigueSystem::SetADS(false);
 				RaiseSuppression::SetADS(false);
@@ -264,7 +267,7 @@ namespace
 					// See ARCHITECTURE.md#AnimEventHook (Stance-transition continuation).
 					// Only a stance exit the engine re-entered is spurious; a real exit has no Enter after it.
 					const bool stanceTransition = CameraHooks::IsStanceTransitionActive() && s_enterSinceLastExit;
-					if (isReloading && (adsHeld || wasAiming) && !ReloadADSHold::IsSuppressedThisReload()) {
+					if (Misc::kModEnabled && isReloading && (adsHeld || wasAiming) && !ReloadADSHold::IsSuppressedThisReload()) {
 						FatigueSystem::SetADS(true);
 						RaiseSuppression::SetADS(true);
 						ProximityBrace::SetADS(true);

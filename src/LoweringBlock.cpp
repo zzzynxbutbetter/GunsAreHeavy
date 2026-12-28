@@ -3,6 +3,7 @@
 #include "RaiseSuppression.h"
 #include "RelaxedLower.h"
 #include "ProximityLower.h"
+#include "Misc.h"
 
 namespace
 {
@@ -26,7 +27,7 @@ namespace
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (a_holder == static_cast<RE::IAnimationGraphManagerHolder*>(player)) {
 
-                    if (ProximityLower::kEnabled) {
+                    if (LoweringBlock::IsBlockingVanillaLowering()) {
                         // Block vanilla lowering intents. 
                         if (a_eventName == "GunDown" || a_eventName == "WeapLower" || 
                             a_eventName == "WPNRelaxed" || a_eventName == "WPNLower" || 
@@ -56,6 +57,7 @@ namespace
         const char*  name;
         float        value;
         RE::Setting* setting = nullptr;
+        float        original = 0.0f;
     };
     static ForcedSetting s_forcedSettings[] = {
         { "fGunLoweredSeconds", 999999.0f },
@@ -80,7 +82,10 @@ namespace LoweringBlock
 
     void Tick(float)
     {
-        if (!ProximityLower::kEnabled) return;
+        if (!ProximityLower::kEnabled) {
+            Restore();
+            return;
+        }
 
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->currentProcess || !player->currentProcess->middleHigh) return;
@@ -93,6 +98,7 @@ namespace LoweringBlock
                 auto it = settings->settings.find(forced.name);
                 if (it != settings->settings.end()) {
                     forced.setting = (*it).second;
+                    forced.original = forced.setting->GetFloat();
                 }
             }
             s_settingsResolved = true;
@@ -105,7 +111,18 @@ namespace LoweringBlock
         }
     }
 
-    bool IsBlockingVanillaLowering() { return ProximityLower::kEnabled; }
+    // Puts the game's own lowering timers and distances back.
+    void Restore()
+    {
+        if (!s_settingsResolved) return;
+        for (const auto& forced : s_forcedSettings) {
+            if (forced.setting && forced.setting->GetFloat() == forced.value) {
+                forced.setting->SetFloat(forced.original);
+            }
+        }
+    }
+
+    bool IsBlockingVanillaLowering() { return Misc::kModEnabled && ProximityLower::kEnabled; }
     void SetInternalRequest(bool a_val) { s_internalRequest = a_val; }
 }
 

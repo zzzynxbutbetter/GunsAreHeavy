@@ -268,6 +268,7 @@ namespace FatigueSystem
 	void Install(); // idempotent
 	void SetADS(bool a_active);
 	void Tick(float a_dt); // a_dt clamped to [0.001, 0.1]
+	void Release();
 
 	[[nodiscard]] float GetAPRatio(); // [0,1], 0 = empty
 

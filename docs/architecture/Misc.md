@@ -1,8 +1,25 @@
 # Misc (`src/Misc.h`)
 
 The "Miscellaneous" menu page: home for menu-system functionality that belongs to no one feature's tab.
-Header-only (like `SharedTuning.h`): a single `GAHActionButton`, no `.cpp`, `#include`d from `main.cpp` so
-its self-registration links in.
+Header-only (like `SharedTuning.h`): no `.cpp`, `#include`d from `main.cpp` so its self-registration links in.
+
+## Mod-wide "Enabled" (`kModEnabled`, group General, default on)
+
+Keyed `ModEnabled`, not `"Enabled"`, so it does not gray out the rest of the page (see the LimbPain note below).
+"Off" means vanilla, not frozen, so gating is at the choke points rather than per feature:
+
+- `InertiaUpdate::DoUpdate` stops ticking. On the on->off edge `ShutDownSystems()` (game thread) undoes what the
+  mod holds: clears simulate toggles, raises a GunDown'd weapon, `ClipSpeed::Shutdown()`,
+  `FovSmoothing::Release()` (before the reset, which would re-seed from our own smoothed value),
+  `FatigueSystem::Release()` (jump height), `LoweringBlock::Restore()` (game settings), `PerformFullReset()`
+  (springs, sprint speed modifier, reload hold), and zeroes the vignette. Off->on runs `PerformFullReset()`.
+- Hooks pass through: camera (the screen lock still runs against the engine camera so overlays go back; the
+  inserted stance bone is zeroed once), fire launch, input (a Hold Aim release in flight still completes),
+  vanilla-lowering block, crosshair, viewmodel DoF, hotkeys.
+- The anim event hook keeps tracking draw/melee/ADS state so re-enabling starts correct; only its reload-hold
+  side effects are gated.
+
+**A new system that writes persistent game state, or a new hook, must join this list.**
 
 ## "Disable All Simulation Toggles": a generic registry sweep
 

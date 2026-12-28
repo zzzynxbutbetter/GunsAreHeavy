@@ -102,6 +102,17 @@ void FovSmoothing::Tick(float dt)
 	s_lastParkedFov       = s_currentFov;
 }
 
+// Gives the camera back its real zoom target; a spring stopped mid-transition would otherwise strand it.
+void FovSmoothing::Release()
+{
+	auto* cam = RE::PlayerCamera::GetSingleton();
+	if (cam && FovSmoothing::kEnabled && s_initialized) {
+		cam->fovAdjustTarget = s_trueTarget;
+		cam->adjustFOV       = true;
+	}
+	s_initialized = false;
+}
+
 bool FovSmoothing::IsHipfireFovValid()
 {
 	return s_hipfireFovValid;

@@ -13,5 +13,6 @@ namespace LoweringBlock
     void SetInternalRequest(bool a_val);
 
     void Tick(float dt);
+    void Restore();
 }
 

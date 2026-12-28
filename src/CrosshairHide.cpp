@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "Misc.h"
 #include "CrosshairHide.h"
 #include "ReloadADSHold.h"
 #include <MinHook.h>
@@ -20,7 +21,7 @@ namespace CrosshairHide
 
 		void HookedUpdateAlpha(void* a_hud)
 		{
-			if (ReloadADSHold::IsActive() || ReloadADSHold::IsLingering()) {
+			if (Misc::kModEnabled && (ReloadADSHold::IsActive() || ReloadADSHold::IsLingering())) {
 				auto* alpha = AlphaSetting();
 				const float saved = *alpha;
 				*alpha = 0.f;

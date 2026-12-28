@@ -742,6 +742,7 @@ namespace ClipSpeed
 	void OnReloadInterrupt(); // AnimEventHook: ReloadEnd / cancel — restore speed
 	bool IsReloadActive();   // AnimEventHook: guard against double-trigger
 
+	void Shutdown();
 	void Tick(float a_dt);   // InertiaUpdate::DoUpdate, every frame
 
 	bool IsDrawActive();    // true while the draw Havok clip is confirmed active
