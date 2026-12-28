@@ -11,6 +11,10 @@ namespace MotionLimits
 	inline constexpr float kRotSpikeRad    = 0.5f;   // per axis, per frame
 	inline constexpr float kAdsRotSpikeRad = 1.2f;   // the ADS follower's own (looser) base
 
+	// PoseGuard's "this is broken, not motion" bounds.
+	inline constexpr float kMaxPoseOffset = 500.0f;  // units from the engine's own pose
+	inline constexpr float kMaxFovAdjust  = 180.0f;  // degrees
+
 	// The one configurable source that creates camera rotation is Bodycam lag on the stance proxy (up to its max
 	// angle per frame). Zero while Bodycam lag isn't in use.
 	inline float ConfiguredStanceRotPerFrameRad()

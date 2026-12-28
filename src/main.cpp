@@ -43,6 +43,7 @@
 #include "TunableRegistry.h"
 #include "TransitionTuning.h"
 #include "Misc.h"
+#include "PoseGuard.h"
 #include "F4SEMenuFrameworkIntegration.h"
 
 
@@ -113,6 +114,8 @@ namespace
 		case F4SE::MessagingInterface::kPostLoadGame:
 			VignetteOverlay::Invalidate();
 			WetShiver::SetWorldReady(true);  // world fully loaded — safe to scan again (after settle)
+			InertiaUpdate::RequestFullReset(); // pose state must not carry across saves
+			PoseGuard::Rearm();
 			break;
 
 		case F4SE::MessagingInterface::kNewGame:

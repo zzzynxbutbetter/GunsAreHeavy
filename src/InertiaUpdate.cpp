@@ -40,6 +40,8 @@
 #include "SprintTransition.h"
 #include "SprintSpeedModulation.h"
 #include "FireDeviationHook.h"
+#include "PoseGuard.h"
+#include "Plugin.h"
 
 // Internal types and state
 namespace
@@ -415,6 +417,40 @@ namespace
 	// Set from the menu thread, consumed on the game thread at the top of DoUpdate.
 	std::atomic<bool> s_fullResetRequested{ false };
 
+	// Written before a menu-requested reset, so it captures the state the player is seeing.
+	void LogSnapshot()
+	{
+		using PoseGuard::Format;
+		F4SE::log::info("[Snapshot] begin v{}.{}.{} dt={}", Plugin::Version[0], Plugin::Version[1], Plugin::Version[2],
+			GetEngineDeltaTime());
+		F4SE::log::info("[Snapshot] weaponDrawn={} melee={} ads={} incapacitated={} pipboy={} cqb={} sprint={} reloadHold={}",
+			AnimEventHook::IsWeaponDrawn(), AnimEventHook::IsMeleeEquipped(), RaiseSuppression::IsADSActive(),
+			AnimEventHook::IsIncapacitated(), s_pipboyActive, CQBAiming::IsActive(), SprintTransition::IsTracking(),
+			ReloadADSHold::IsActive());
+		if (const auto* cam = RE::PlayerCamera::GetSingleton()) {
+			F4SE::log::info("[Snapshot] fovAdjust current={} target={} adjustFOV={} cameraState={}",
+				cam->fovAdjustCurrent, cam->fovAdjustTarget, cam->adjustFOV,
+				cam->currentState ? static_cast<int>(cam->currentState->id.get()) : -1);
+		}
+
+		const std::pair<const char*, const SpringState*> springs[] = {
+			{ "ads", &s_adsState }, { "adsRot", &s_adsRotState }, { "recoilRot", &s_recoilRotState },
+			{ "recoilTrans", &s_recoilTransState }, { "stance", &s_stanceState }, { "stanceRot", &s_stanceRotState },
+			{ "sprint", &s_sprintState }, { "sprintRot", &s_sprintRotState }, { "reloadHold", &s_reloadHoldState },
+			{ "reloadHoldRot", &s_reloadHoldRotState }, { "flinchRot", &s_flinchRotState },
+			{ "flinchTrans", &s_flinchTransState }, { "explosionRot", &s_explosionRotState },
+			{ "explosionTrans", &s_explosionTransState },
+		};
+		for (const auto& [name, state] : springs) {
+			F4SE::log::info("[Snapshot] spring {} offset={} velocity={}", name, Format(state->offset), Format(state->velocity));
+		}
+
+		F4SE::log::info("[Snapshot] sway={} instability={} oscillator={} pipboyFader={:.3f}", Format(s_proceduralSwayTrans),
+			Format(s_instabilityOscTrans), Format(s_translationOscillatorTrans), s_pipboyFader);
+		CameraHooks::LogPoseSnapshot();
+		F4SE::log::info("[Snapshot] end");
+	}
+
 	void PerformFullReset()
 	{
 		InertiaUpdate::ResetSpring(); // includes the stance spring, unlike ResetWeaponSprings
@@ -436,6 +472,9 @@ namespace
 	void DoUpdate()
 	{
 		if (s_fullResetRequested.exchange(false)) {
+			if (PoseGuard::ConsumeSnapshotRequest()) {
+				LogSnapshot();
+			}
 			PerformFullReset();
 		}
 

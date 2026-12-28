@@ -43,6 +43,8 @@ namespace CameraHooks
 	// Drops every cached pose baseline (neutral barrel pose, ADS/frame trackers, stance rest) so they re-learn. Game thread only.
 	void ResetTrackingState();
 
+	void LogPoseSnapshot(); // PoseGuard snapshot; game thread only
+
 	std::uint64_t GetFrameCounter();
 
 	// 1.0 at natural FOV, increasing with scope zoom — see SharedTuning::kMaxZoomMagnification.

@@ -3,6 +3,7 @@
 #include "TunableRegistry.h"
 #include "WetShiver.h"
 #include "InertiaUpdate.h"
+#include "PoseGuard.h"
 
 // Misc — a small "Miscellaneous" menu page for functionality that isn't specific to any one
 // gameplay feature. See ARCHITECTURE.md#Misc.
@@ -56,6 +57,9 @@ namespace Misc
 		.description = "Resets every system's runtime state (springs, followers, cached poses, fire deviation) "
 			"without touching your settings. Use it if bullets stop landing where the weapon points and "
 			"sheathing and redrawing doesn't fix it.",
-		.invoke = [] { InertiaUpdate::RequestFullReset(); },
+		.invoke = [] {
+			PoseGuard::RequestSnapshot();
+			InertiaUpdate::RequestFullReset();
+		},
 	}};
 }

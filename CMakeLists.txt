@@ -62,6 +62,7 @@ set(SOURCES
     src/LookInertia.cpp
     src/WetShiver.cpp
     src/FovSmoothing.cpp
+    src/PoseGuard.cpp
     src/WaterRaise.cpp
     src/PitchLeveling.cpp
     src/LimbPainOverride.cpp

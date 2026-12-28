@@ -5,6 +5,8 @@
 #include "CameraHooks.h"
 #include "CQBAiming.h"
 #include "RaiseSuppression.h"
+#include "PoseGuard.h"
+#include "MotionLimits.h"
 
 namespace
 {
@@ -19,14 +21,33 @@ namespace
 	static bool  s_hipfireFovValid  = false;
 
 	static bool s_wasADSActiveForHipfireGate = true;
+
+	// A bad value in the engine's camera outlives save loads and nothing else restores it, so it is zeroed here.
+	void SanitizeCameraFov(RE::PlayerCamera* a_cam)
+	{
+		const float current = a_cam->fovAdjustCurrent;
+		const float target  = a_cam->fovAdjustTarget;
+		if (PoseGuard::IsSane(current, MotionLimits::kMaxFovAdjust) && PoseGuard::IsSane(target, MotionLimits::kMaxFovAdjust)) {
+			return;
+		}
+		PoseGuard::Report(PoseGuard::Source::kFov, fmt::format(
+			"camera current={} target={}; spring fov={} velocity={} target={}",
+			current, target, s_currentFov, s_velocity, s_trueTarget));
+		a_cam->fovAdjustCurrent = 0.0f;
+		a_cam->fovAdjustTarget  = 0.0f;
+		s_initialized = false;
+		s_hipfireFovValid = false;
+	}
 }
 
 void FovSmoothing::Tick(float dt)
 {
-	if (!FovSmoothing::kEnabled) return;
-
 	auto* cam = RE::PlayerCamera::GetSingleton();
 	if (!cam) return;
+
+	SanitizeCameraFov(cam); // before the kEnabled gate: turning the feature off must not strand a bad value
+
+	if (!FovSmoothing::kEnabled) return;
 
 	if (!s_initialized) {
 		s_currentFov    = cam->fovAdjustTarget;
@@ -67,6 +88,14 @@ void FovSmoothing::Tick(float dt)
 		s_currentFov  = std::clamp(s_currentFov, s_trueTarget - kSpringMaxOffset.value, s_trueTarget + kSpringMaxOffset.value);
 	});
 
+	if (!PoseGuard::IsSane(s_currentFov, MotionLimits::kMaxFovAdjust)) {
+		PoseGuard::Report(PoseGuard::Source::kFov, fmt::format(
+			"spring fov={} velocity={} target={} kScale={} dt={}", s_currentFov, s_velocity, s_trueTarget, kScale, dt));
+		s_initialized = false; // re-seeded from the camera next frame
+		s_hipfireFovValid = false;
+		return;
+	}
+
 	cam->fovAdjustCurrent = s_currentFov;
 	cam->fovAdjustTarget  = s_currentFov;
 	cam->adjustFOV        = true;
@@ -81,6 +110,7 @@ bool FovSmoothing::IsHipfireFovValid()
 void FovSmoothing::Reset()
 {
 	auto* cam = RE::PlayerCamera::GetSingleton();
+	if (cam) SanitizeCameraFov(cam);
 	const float fov = cam ? cam->fovAdjustTarget : 0.0f;
 	s_currentFov    = fov;
 	s_velocity      = 0.0f;

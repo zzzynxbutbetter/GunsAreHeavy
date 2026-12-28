@@ -16,6 +16,7 @@
 #include "ReloadADSHold.h"
 #include "ScopeBranchOverride.h"
 #include "ReloadBlurOverride.h"
+#include "PoseGuard.h"
 #include "CQBAiming.h"
 #include "Flinch.h"
 #include "RelaxedLower.h"
@@ -533,6 +534,25 @@ namespace
 			s_origAdd1stPersonGeomToCuller();
 	}
 
+	// Puts the engine's own pose back if the mod's composition produced a broken one.
+	static void GuardViewmodelCamera(const RE::NiPoint3& a_enginePos, const RE::NiMatrix3& a_engineRot)
+	{
+		auto& world = (*s_ptr_1stPersonCamera)->world;
+		if (!PoseGuard::IsSane(a_enginePos, FLT_MAX) || !PoseGuard::IsSane(a_engineRot)) {
+			PoseGuard::Report(PoseGuard::Source::kEngineCamera, fmt::format(
+				"pos={} rot={}", PoseGuard::Format(a_enginePos), PoseGuard::Format(a_engineRot)));
+			return;
+		}
+		const RE::NiPoint3 offset = world.translate - a_enginePos;
+		if (PoseGuard::IsSane(offset, MotionLimits::kMaxPoseOffset) && PoseGuard::IsSane(world.rotate)) {
+			return;
+		}
+		PoseGuard::Report(PoseGuard::Source::kCamera, fmt::format("offset={} rot={} procTranslate={} dt={}",
+			PoseGuard::Format(offset), PoseGuard::Format(world.rotate), PoseGuard::Format(s_procTranslate), GetEngineDeltaTime()));
+		world.translate = a_enginePos;
+		world.rotate    = a_engineRot;
+	}
+
 	void HookedMove1stPersonToOrigin()
 	{
 		if (s_origMove1stPersonToOrigin)
@@ -542,6 +562,7 @@ namespace
 
 		if (*s_ptr_1stPersonCamera) {
 			s_origCamR = (*s_ptr_1stPersonCamera)->world.rotate;
+			const RE::NiPoint3 engineCamPos = (*s_ptr_1stPersonCamera)->world.translate;
 
 			RE::NiPoint3 adsTrans{ 0.f, 0.f, 0.f };
 			RE::NiPoint3 adsRot{ 0.f, 0.f, 0.f };
@@ -625,6 +646,8 @@ namespace
 			// around newCamRot here — tried, confirmed worse. See ARCHITECTURE.md#CameraHooks.
 			(*s_ptr_1stPersonCamera)->world.translate = newCamPos + reloadHoldPosDelta;
 			(*s_ptr_1stPersonCamera)->world.rotate    = MathUtils::MatMul(finalProc, newCamRot);
+
+			GuardViewmodelCamera(engineCamPos, s_origCamR);
 		}
 
 		// Natural-FOV base tracking — see ARCHITECTURE.md#CameraHooks.
@@ -1021,8 +1044,19 @@ namespace
 					MathUtils::MatMul(MathUtils::MatTranspose(raw.rot), bodycamStanceRotNodeFrame), raw.rot);
 				const RE::NiMatrix3 finalStanceRot = MathUtils::MatMul(bodycamStanceRot, easedRot);
 
-				stanceProxy->local.rotate    = finalStanceRot;
-				stanceProxy->local.translate = raw.pos + easedTrans - ApplyNodeRot(finalStanceRot, raw.pos);
+				const RE::NiPoint3 proxyTrans = raw.pos + easedTrans - ApplyNodeRot(finalStanceRot, raw.pos);
+				if (PoseGuard::IsSane(proxyTrans, MotionLimits::kMaxPoseOffset) && PoseGuard::IsSane(finalStanceRot)) {
+					stanceProxy->local.rotate    = finalStanceRot;
+					stanceProxy->local.translate = proxyTrans;
+				} else {
+					PoseGuard::Report(PoseGuard::Source::kStanceProxy, fmt::format(
+						"trans={} rot={} rawPos={} crouchNeg={} restPos={} dt={}",
+						PoseGuard::Format(proxyTrans), PoseGuard::Format(finalStanceRot), PoseGuard::Format(raw.pos),
+						PoseGuard::Format(s_crouchNeg), PoseGuard::Format(s_stanceRestPos), dt));
+					stanceProxy->local.rotate.MakeIdentity();
+					stanceProxy->local.translate = { 0.f, 0.f, 0.f };
+					ResetStanceNegation(); // re-learn the rest pose; a bad one would fail again every frame
+				}
 			}
 
 			// Does NOT propagate to descendants (confirmed via diagnostics) — nothing below should
@@ -1342,6 +1376,12 @@ namespace
 			}
 
 			InertiaUpdate::GetProceduralTransform(s_procTranslate, s_procRotate);
+			if (!PoseGuard::IsSane(s_procTranslate, MotionLimits::kMaxPoseOffset) || !PoseGuard::IsSane(s_procRotate)) {
+				PoseGuard::Report(PoseGuard::Source::kProceduralPose, fmt::format("trans={} rot={} dt={}",
+					PoseGuard::Format(s_procTranslate), PoseGuard::Format(s_procRotate), dt));
+				s_procTranslate = { 0.f, 0.f, 0.f };
+				s_procRotate.MakeIdentity();
+			}
 
 			RE::NiNode* fireNode = nullptr;
 			if (player->currentProcess) {
@@ -1504,6 +1544,24 @@ namespace CameraHooks
 		s_adsEnterTrackTimer       = 0.f;
 		s_adsExitTrackTimer        = 0.f;
 		ResetStanceNegation();
+	}
+
+	void LogPoseSnapshot()
+	{
+		using PoseGuard::Format;
+		if (auto* cam = *s_ptr_1stPersonCamera) {
+			F4SE::log::info("[Snapshot] viewmodel camera pos={} rot={} vfovRad={:.4f}",
+				Format(cam->world.translate), Format(cam->world.rotate), GetCurrentVerticalFovRad());
+		}
+		F4SE::log::info("[Snapshot] engine camera pos={} rot={}", Format(s_origCamT), Format(s_origCamR));
+		F4SE::log::info("[Snapshot] procTranslate={} procRotate={}", Format(s_procTranslate), Format(s_procRotate));
+		F4SE::log::info("[Snapshot] weaponRel={} muzzleRel={} barrelEuler={}",
+			Format(s_weaponNodeCamRelRenderPos), Format(s_muzzleCamRelRenderPos), Format(s_barrelPoseEuler));
+		F4SE::log::info("[Snapshot] stance rest={} restValid={} crouchNeg={} crouchVec={} disp={} bodyLean={}",
+			Format(s_stanceRestPos), s_stanceRestValid, Format(s_crouchNeg), Format(s_crouchVec),
+			Format(s_camStanceDispWorld), Format(s_bodyLeanOffset));
+		F4SE::log::info("[Snapshot] adsOriginBlend={:.3f} zoom={:.3f} lockBaseFov={:.4f} lockBaseDist={:.3f} scopeFound={} scopeDepth={:.3f}",
+			s_adsOriginBlend, s_currentZoomMagnification, s_lockBaseTanHalfFOV, s_lockBaseForwardDist, s_scopeFound, s_scopeDepth);
 	}
 
 	std::uint64_t GetFrameCounter()            { return s_frameCounter; }

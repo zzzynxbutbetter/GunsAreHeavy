@@ -102,6 +102,7 @@ src/
   MovementScaling.cpp/.h       — centralized per-frame speed calculation/storage
   PitchLeveling.cpp/.h         — pitch-leveling engagement spring
   Plugin.h                     — version/name constants
+  PoseGuard.cpp/.h             — catches invalid camera/FOV/pose values; opt-in diagnostic logging
   ProcRecoil.cpp/.h            — per-shot spring impulse (sway velocity + RNG direction)
   ProximityBrace.cpp/.h        — wall/corner/ledge brace detection
   ProximityLower.cpp/.h        — raycast + NPC-proximity contextual lowering

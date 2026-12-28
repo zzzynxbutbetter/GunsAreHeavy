@@ -71,3 +71,4 @@ public modding audience. Source files keep short comments describing *what*/*how
 | [Fidgets](docs/architecture/Fidgets.md) · [FidgetSound](docs/architecture/FidgetSound.md) | Post-fire fidgets, settle sound/anim triggers |
 | [ViewmodelDoFShader](docs/architecture/ViewmodelDoFShader.md) | Depth-of-field pipeline, masks, D3D11 hooking environment |
 | [Misc](docs/architecture/Misc.md) | "Miscellaneous" page, Disable All Simulation Toggles |
+| [PoseGuard](docs/architecture/PoseGuard.md) | Invalid-value checks, recovery, opt-in diagnostic logging and snapshot |
